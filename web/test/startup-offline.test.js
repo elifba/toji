@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import test, { after } from "node:test"
 import { serve } from "./server.ts"
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { join, resolve as resolvePath } from "node:path"
 import { build, preview } from "vite"
 import { chromium, devices } from "playwright"
@@ -257,6 +257,8 @@ test("Cold startup reaches the landing page before workspace code loads", { time
     await navigation
     await page.unroute(entry)
     await page.locator(".drop-zone").waitFor()
+    for (const path of requests)
+      if (path.startsWith("/composer/assets/")) await access(join(outDir, path.slice("/composer/".length)))
     assert.equal(
       requests.some((path) => route.test(path)),
       false,

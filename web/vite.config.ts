@@ -292,7 +292,9 @@ export default defineConfig({
               const files = new Set(entry.dynamicImports)
               for (const name of files) {
                 const chunk = context.bundle[name]
-                if (chunk?.type === "chunk") {
+                // Vite removes CSS-only JavaScript chunks but keeps their names in dynamicImports.
+                if (!chunk) files.delete(name)
+                else if (chunk.type === "chunk") {
                   for (const dependency of chunk.imports) files.add(dependency)
                   for (const stylesheet of chunk.viteMetadata?.importedCss ?? []) files.add(stylesheet)
                 }

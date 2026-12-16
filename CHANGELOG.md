@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Toji no longer requests a missing JavaScript file at startup.
+
 ## 1.0.0 - 2026-12-11
 
 ### Added
