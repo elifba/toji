@@ -123,8 +123,10 @@ test(
       const ready = () =>
         page.waitForFunction(
           () =>
-            !document.querySelector(".composer[aria-busy=true], .composer [aria-busy=true]") &&
-            !document.querySelector(".header-feedback .style-progress"),
+            // Hidden PDF panes resume rendering only when they have a visible width.
+            !Array.from(document.querySelectorAll(".composer[aria-busy=true], .composer [aria-busy=true]")).some(
+              (element) => element.checkVisibility(),
+            ) && !document.querySelector(".header-feedback .style-progress"),
         )
       const open = async (buffer) => {
         const count = Number((await input.locator(".input-heading .count").allTextContents())[0] ?? 0)

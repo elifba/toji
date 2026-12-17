@@ -298,6 +298,7 @@ test(
       assert.equal(await selection.inputValue(), "1,3")
       await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
       await page.locator('.composer[data-view="output"]').waitFor()
+      await output.locator(".list-row").nth(9).waitFor({ state: "attached" })
       assert.equal(await output.locator(".list-row").count(), 10)
       await page.locator(".composer[data-drag]").waitFor({ state: "detached" })
       await views.getByRole("button", { name: "Input", exact: true }).click()

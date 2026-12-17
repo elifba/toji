@@ -1,6 +1,6 @@
 // Checks workspace downloads, style validation reuse, cover fill, and TOC preservation.
 
-import { setup, outputCount, tab, fixture, checkStatus } from "./browser.js"
+import { setup, outputCount, tab, fixture, checkStatus, waitForWorkspaceLayout } from "./browser.js"
 import { engines, launch } from "./browsers.js"
 import assert from "node:assert/strict"
 import test from "node:test"
@@ -500,6 +500,7 @@ test(
           document.documentElement.style.fontSize = value
           scrollTo(0, 0)
         }, text)
+        await waitForWorkspaceLayout(page)
         assert.notEqual(
           await banner.evaluate((element) => getComputedStyle(element).color),
           await page.locator(".footnote").evaluate((element) => getComputedStyle(element).color),
@@ -547,6 +548,7 @@ test("Demo Cover is first and its fill survives Download and reopening", { timeo
             },
             { theme, text },
           )
+          await waitForWorkspaceLayout(page)
           assert.equal(
             await cover.evaluate((element) => {
               const style = getComputedStyle(element)
@@ -587,17 +589,20 @@ test("Demo Cover is first and its fill survives Download and reopening", { timeo
               "Widget right edges stay at the group edge",
             )
           }
-          const heading = await coverGroup.locator(":scope > summary").boundingBox()
           const presentation = await coverGroup.locator(":scope > summary").evaluate((summary) => {
             const title = getComputedStyle(summary.querySelector("span > span:first-child"))
+            const heading = summary.getBoundingClientRect()
+            const labelTop = summary.parentElement.querySelector(".control-label label").getBoundingClientRect().top
             return {
+              height: heading.height,
+              gap: labelTop - heading.bottom,
               transform: title.textTransform,
               spacing: parseFloat(title.letterSpacing),
             }
           })
           assert.equal(presentation.transform, "uppercase", "Group names are distinct from object titles")
           assert.ok(
-            presentation.spacing > 0 && heading.height >= 44,
+            presentation.spacing > 0 && presentation.height >= 44,
             "Group headings retain their tracking and tap target",
           )
           const groupTitle = await coverGroup
@@ -611,7 +616,7 @@ test("Demo Cover is first and its fill survives Download and reopening", { timeo
             `${width}px, ${theme}, ${text}: the disclosure arrow stays centered on the group title`,
           )
           assert.ok(
-            label.y - heading.y - heading.height <= 24,
+            presentation.gap >= 0 && presentation.gap <= 24,
             "The first individual control has a compact heading gap",
           )
           const summaries = await input.locator(".quartet-text > span:last-child").evaluateAll((values) =>

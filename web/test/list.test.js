@@ -730,7 +730,7 @@ test("List details stay anchored and row highlights remain flat", { timeout: 900
               }
             }
             const number = pane.getByRole("button", { name: `Details for ${name} page 1`, exact: true })
-            await number.click()
+            await number.press("Enter")
             const details = pane.locator(".card-menu-options:popover-open")
             await details.waitFor()
             const panel = await details.boundingBox(),

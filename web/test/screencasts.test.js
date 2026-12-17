@@ -257,7 +257,7 @@ test("Screencasts open from static paths with native playback", { timeout: 12000
       }
       await page.goto(`${url}help/`)
       await page.getByRole("navigation", { name: "Screencasts", exact: true }).waitFor()
-      await page.keyboard.press("Tab")
+      await page.keyboard.press(engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab")
       assert.equal(
         await page
           .getByRole("link", { name: "Toji home", exact: true })

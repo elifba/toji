@@ -100,7 +100,7 @@ test(
           const rememberedScroll = await pane.locator(".page-list").evaluate((element) => element.scrollTop)
           await tab(pane, "Grid")
           let card = await gridPage(pane, current + 1)
-          await card.click({ modifiers: ["Control"] })
+          await card.click({ modifiers: ["ControlOrMeta"] })
           assert.equal(await selection.inputValue(), "1,3")
           await pane.getByRole("button", { name: `Next ${name} page`, exact: true }).click()
           current++
@@ -794,7 +794,7 @@ test(
       await selection.fill("8")
       const open = output.getByRole("button", { name: "Unfold all Output sections", exact: true })
       if (await open.isVisible()) await open.click()
-      await output.locator('.list-heading[data-page="6"]').click({ modifiers: ["Control"] })
+      await output.locator('.list-heading[data-page="6"]').click({ modifiers: ["ControlOrMeta"] })
       assert.equal(await output.getByRole("tab", { name: "Page", exact: true }).getAttribute("aria-selected"), "true")
       assert.equal(await selection.inputValue(), "8")
       await tab(output, "List")

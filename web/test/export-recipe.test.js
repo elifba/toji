@@ -867,7 +867,7 @@ test(
               label,
             )
             assert.ok(bounds.row && bounds.peers && bounds.overflow <= 1, `${label}: ${JSON.stringify(bounds)}`)
-            await action.click()
+            await action.press("Enter")
             const panel = page.getByRole("dialog", { name: "Export recipe", exact: true })
             await panel.locator("th").nth(1).waitFor()
             const layout = await panel.evaluate((element) => {
@@ -905,8 +905,9 @@ test(
               `${label}: ${JSON.stringify(layout)}`,
             )
             if (width === 320 && text === 2) {
-              await panel.locator(".recipe-table").focus()
-              await page.keyboard.press("ArrowRight")
+              const table = panel.locator(".recipe-table")
+              await table.evaluate((element) => (element.scrollLeft = 0))
+              await table.press("ArrowRight", { delay: 100 })
               await page.waitForFunction(() => document.querySelector(".recipe-table").scrollLeft > 0)
             }
             await page.screenshot({ path: join(screenshots, `${label}-${colorScheme}.png`), fullPage: true })

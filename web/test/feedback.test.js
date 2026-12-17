@@ -529,7 +529,7 @@ test(
         await notice.getByRole("status").getByRole("button").click()
         assert.match(await notice.locator(".message-details:popover-open p").innerText(), /open it from your apps/)
         await notice.getByRole("button", { name: "Dismiss notification", exact: true }).focus()
-        await notice.getByRole("button", { name: "Dismiss notification", exact: true }).click()
+        await page.keyboard.press("Enter")
         await page.locator(".header-actions .help-button:focus").waitFor()
         await page
           .locator("input[type=file]")

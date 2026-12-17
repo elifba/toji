@@ -303,7 +303,7 @@ test("Recipe Input checks share policy and preserve explicit alignment intent", 
             path: fileURLToPath(new URL(`${entry.id}-${engine.name()}-${width}.png`, screenshots)),
             fullPage: true,
           })
-          await details.locator(".binding-file").click()
+          await details.press("Enter")
           await dialog.waitFor()
           assert.deepEqual(await geometry(), before, "Opening explanations does not move the row, cover, or PDF box")
           assert.equal(

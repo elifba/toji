@@ -781,7 +781,7 @@ test(
       await tour.waitFor()
       await page.locator(".header-note").click()
       await tour.waitFor({ state: "hidden" })
-      assert.equal(await help.evaluate((element) => element === document.activeElement), true)
+      await help.and(page.locator(":focus")).waitFor()
     } finally {
       await browser.close()
     }

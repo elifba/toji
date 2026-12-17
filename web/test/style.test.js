@@ -228,7 +228,7 @@ test(
             { sameTone: true, framed: true, joined: true, aligned: true, fills: true },
             `${engine.name()}, ${width}: profile actions share one field frame`,
           )
-          await options.click()
+          await options.press("Enter")
           assert.equal(await perFile.isChecked(), false)
           const panel = input.locator(".profile-options:popover-open")
           const bounds = await panel.boundingBox()
@@ -590,7 +590,7 @@ test("Authored details share one panel across Style owners and omit blank guidan
             alignment.width >= 44 && alignment.height >= 44 && Math.abs(alignment.x) < 1 && Math.abs(alignment.y) < 1,
             JSON.stringify({ engine: engine.name(), name, width, size, alignment }),
           )
-          await trigger.click()
+          await trigger.press("Enter")
           const panel = input.getByRole("region", { name, exact: true })
           await panel.waitFor()
           assert.equal(await panel.locator(".guidance-text").innerText(), text)
@@ -632,13 +632,15 @@ test("Authored details share one panel across Style owners and omit blank guidan
           annotations.parameters["guides-stroke-color"].details,
         )
         const information = input.getByRole("region", { name: "Guide Color information", exact: true })
-        const scroll = await information.evaluate((panel) => {
+        await information.focus()
+        const scroll = await information.evaluate(async (panel) => {
+          const scrolled = new Promise((resolve) => panel.addEventListener("scrollend", resolve, { once: true }))
           panel.scrollTop = panel.scrollHeight
+          if (panel.scrollTop > 0) await scrolled
           return { top: panel.scrollTop, height: panel.clientHeight, total: panel.scrollHeight }
         })
         assert.ok(scroll.top > 0 && scroll.height <= 500 && scroll.top + scroll.height >= scroll.total - 1)
-        await information.focus()
-        await page.keyboard.press("Home")
+        await page.keyboard.press("Home", { delay: 100 })
         await page.waitForFunction(() => document.activeElement.scrollTop === 0)
         await page.keyboard.press("Escape")
         assert.equal(await information.isVisible(), false)

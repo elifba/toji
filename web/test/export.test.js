@@ -657,6 +657,8 @@ test("Print receives the generated Output PDF and its selected filename", { time
         if (location.protocol === "http:") localStorage.setItem("toji:onboarding", "19")
         window.printRequests = []
         if (apple) {
+          // Exercise the download fallback even when the host provides native sharing.
+          Object.defineProperty(navigator, "canShare", { value: undefined })
           Object.defineProperty(navigator, "vendor", { get: () => "Apple Computer, Inc." })
           const open = window.open
           window.open = (...args) => {

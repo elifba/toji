@@ -44,12 +44,17 @@ export async function selectPane(button, activation = "click") {
   if ((await button.isVisible()) && (await button.getAttribute("aria-pressed")) === "false") await button[activation]()
 }
 
+export async function waitForWorkspaceLayout(page) {
+  const compact = await paneButton(page, "Output").isVisible()
+  // The switcher responds to CSS before the workspace mounts its matching controls.
+  await page.locator(compact ? ".composer[data-compact]" : ".composer:not([data-compact])").waitFor()
+  return compact
+}
+
 export async function outputAction(page, name) {
   const workspace = page.locator(".composer")
   const switcher = paneButton(page, "Output")
-  const compact = await switcher.isVisible()
-  // The switcher responds to CSS before the workspace mounts its matching controls.
-  await workspace.and(page.locator(compact ? "[data-compact]" : ":not([data-compact])")).waitFor()
+  const compact = await waitForWorkspaceLayout(page)
   await selectPane(switcher)
   const action = workspace.getByRole("button", { name, exact: true })
   if (compact && !(await action.isVisible())) await switcher.click()
