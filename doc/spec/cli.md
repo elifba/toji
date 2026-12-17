@@ -1,3 +1,9 @@
+---
+state: active
+created: 2026-12-05
+updated: 2026-12-17
+---
+
 # `toji` command contract
 
 `toji` is the batch interface for PDF operations and native SVG production. This document owns command syntax, request

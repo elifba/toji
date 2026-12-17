@@ -1,3 +1,9 @@
+---
+state: active
+created: 2026-12-06
+updated: 2026-12-17
+---
+
 # Toji workspace
 
 Toji builds one Output from selected pages of local PDFs. The workspace supports extraction, duplication, repetition,

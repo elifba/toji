@@ -1,3 +1,9 @@
+---
+state: active
+created: 2026-12-05
+updated: 2026-12-17
+---
+
 # Toji PDF contract
 
 This document defines the version 1 Toji file contract: editable paint, page metadata, and their PDF representation.

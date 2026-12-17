@@ -1,3 +1,9 @@
+---
+state: active
+created: 2026-12-06
+updated: 2026-12-17
+---
+
 # Toji graphical interface
 
 This document owns visual rules, layout references, focus presentation, motion, and the [UI glossary](#ui-glossary). The

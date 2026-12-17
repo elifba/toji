@@ -1,3 +1,9 @@
+---
+state: active
+created: 2026-12-11
+updated: 2026-12-17
+---
+
 # Toji library contract
 
 The library implements one C++20/QPDF processor for native and WebAssembly hosts, plus a native SVG Imprinter. This

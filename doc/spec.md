@@ -1,3 +1,9 @@
+---
+state: active
+created: 2026-12-05
+updated: 2026-12-17
+---
+
 # Toji specification
 
 Toji composes PDF pages and changes declared paint without the source drawing. In the browser, Toji works with local
