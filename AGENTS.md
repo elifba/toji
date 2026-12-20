@@ -23,7 +23,7 @@ and generated files. Update the owning documents and make sure that relative lin
 ## Ownership and files
 
 Follow the [component boundaries](doc/spec.md#ownership). Keep shared CLI file policy in `cli/src/command.*` and real
-Sumi and Kata integrations in their repositories. The root `Rakefile` runs the component Minitest suites.
+Onyx and Kata integrations in their repositories. The root `Rakefile` runs the component Minitest suites.
 
 Keep project inputs in Git. Keep dependency checkouts in `.local/src/`, builds and retained evidence in `.local/var/`,
 disposable outputs in `.local/tmp/`, and one-off scripts in `.local/bin/`. Follow

@@ -4,7 +4,7 @@
 require "fileutils"
 require "json"
 require "open3"
-require "sumi"
+require "onyx/toplevel"
 
 kata = File.expand_path(ARGV.fetch(0))
 cli = File.expand_path(ARGV.fetch(1))
@@ -27,11 +27,11 @@ def command(*arguments)
 end
 
 command(cli, "compose", File.join(__dir__, "culpa.json"), "--inputs", bindings, "--output", path)
-Sumi::Sundries::Export.metadata!(
+Onyx::Sundries::Export.metadata!(
   path,
   description: "Full and partial crosshatch practice sheets for consistent stroke direction, controlled intersections, and repeated pen movements"
 )
-Kata::Pdf.normalize(path, shell: Sumi::F)
+Kata::Pdf.normalize(path, shell: Onyx::F)
 command("qpdf", "--check", path)
 command(cli, "verify", path)
 description = JSON.parse(command(cli, "describe", path))

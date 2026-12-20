@@ -5,7 +5,7 @@ require "fileutils"
 require "hexapdf"
 require "json"
 require "open3"
-require "sumi"
+require "onyx/toplevel"
 require "tempfile"
 
 kata = File.expand_path(ARGV.fetch(0))
@@ -139,7 +139,7 @@ Kata::Task.with_source(kata, shared: true) do
     svg = cover_svg.sub("</svg>", "#{stamp}</svg>")
     svg = svg.gsub("##{book.fetch(:color)}", "#21478e") if name == "cover-blue-native"
     target = File.join(directory, "#{name}.pdf")
-    Sumi::Sundries::Export.call(svg, target, declaration:, fallback: false)
+    Onyx::Sundries::Export.call(svg, target, declaration:, fallback: false)
     target
   end
 
@@ -148,18 +148,18 @@ Kata::Task.with_source(kata, shared: true) do
     drawing = catalog.render(product)
     svg = sample_svg(drawing.svg, watermark)
     page = File.join(directory, "#{code}.pdf")
-    Sumi::Sundries::Export.call(
+    Onyx::Sundries::Export.call(
       svg,
       page,
       declaration: sample_declaration(drawing.declaration, watermark_declaration),
       fallback: false
     )
-    Kata::Pdf.normalize(page, shell: Sumi::F)
+    Kata::Pdf.normalize(page, shell: Onyx::F)
     original = File.join(directory, "#{code}-native.pdf")
-    Sumi::Sundries::Export.call(svg, original)
+    Onyx::Sundries::Export.call(svg, original)
     native << original
     original = File.join(directory, "#{code}-outline-native.pdf")
-    Sumi::Sundries::Export.call(sample_svg(drawing.svg, outline), original)
+    Onyx::Sundries::Export.call(sample_svg(drawing.svg, outline), original)
     outlines << original
     css = reference_css("inkjet", product.fetch(:family)).gsub("#C0C0C0", "#6B7F99")
     # Fixed marks and frame retain their authored Outlined paint in both profiles.
@@ -169,20 +169,20 @@ Kata::Task.with_source(kata, shared: true) do
     inkjet_svg = drawing.svg.sub("</svg>", "<style>#{css}\n#{fixed_styles.join("\n")}</style></svg>")
     inkjet_svg = sample_svg(inkjet_svg, watermark)
     original = File.join(directory, "#{code}-inkjet-native.pdf")
-    Sumi::Sundries::Export.call(inkjet_svg, original)
+    Onyx::Sundries::Export.call(inkjet_svg, original)
     inkjet << original
     page
   end
 
-  Kata::Pdf.unite([cover, *pages], path, export: Sumi::Sundries::Export)
-  Kata::Pdf.unite([native_cover, *native], reference, export: Sumi::Sundries::Export)
-  Kata::Pdf.unite([native_cover, *inkjet], inkjet_reference, export: Sumi::Sundries::Export)
-  Kata::Pdf.unite([outline_cover, *outlines], outline_reference, export: Sumi::Sundries::Export)
-  Kata::Pdf.unite([blue_cover, *native], cover_reference, export: Sumi::Sundries::Export)
+  Kata::Pdf.unite([cover, *pages], path, export: Onyx::Sundries::Export)
+  Kata::Pdf.unite([native_cover, *native], reference, export: Onyx::Sundries::Export)
+  Kata::Pdf.unite([native_cover, *inkjet], inkjet_reference, export: Onyx::Sundries::Export)
+  Kata::Pdf.unite([outline_cover, *outlines], outline_reference, export: Onyx::Sundries::Export)
+  Kata::Pdf.unite([blue_cover, *native], cover_reference, export: Onyx::Sundries::Export)
 end
 
 [path, reference, inkjet_reference, outline_reference, cover_reference].each { |pdf|
-  Kata::Pdf.normalize(pdf, shell: Sumi::F)
+  Kata::Pdf.normalize(pdf, shell: Onyx::F)
 }
 
 Tempfile.create([".kata-pdf-", ".pdf"], directory) do |temporary|
@@ -198,8 +198,8 @@ Tempfile.create([".kata-pdf-", ".pdf"], directory) do |temporary|
   File.rename(temporary.path, path)
 end
 
-Sumi::Sundries::Export.metadata!(path, **metadata)
-Kata::Pdf.normalize(path, shell: Sumi::F)
+Onyx::Sundries::Export.metadata!(path, **metadata)
+Kata::Pdf.normalize(path, shell: Onyx::F)
 command("qpdf", "--check", path)
 command(cli, "verify", path)
 FileUtils.cp(path, output)

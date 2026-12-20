@@ -14,7 +14,7 @@ The frame and letter outlines stay fixed. Page names are `COVER` and the three u
 ## Production
 
 Use the explicit `dolor` task in the [demo guide](../README.md#explicit-production). `dolor.rb` renders the four
-selected pages through Kata and Sumi. The `toji` command verifies the resulting prepared PDF. The script accepts Kata
+selected pages through Kata and Onyx. The `toji` command verifies the resulting prepared PDF. The script accepts Kata
 and CLI paths, plus an optional output path for integration checks.
 
 Kata's `test/integration/sample.rb` compares profile edits, protected content, reset, and watermark outlines against

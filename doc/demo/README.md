@@ -53,7 +53,7 @@ collection. No large PDF enters the production assets or offline cache.
 
 - Reading samples: ConTeXt LMTX with EB Garamond, QPDF, and `toji` for lorem's metadata-only manifest.
 - Use Kata's locked Ruby dependencies and renderer for the practice samples and Recipe. Put the checkouts at `../kata`
-  and `../sumi`. The `dolor` task requires Sumi to run `toji imprint`.
+  and `../onyx`. The `dolor` task requires Onyx to run `toji imprint`.
 - Recipe covers: Poppler's `pdftoppm`.
 - Magna: `toji` and QPDF. It needs no renderer when the retained dolor PDF is available.
 
