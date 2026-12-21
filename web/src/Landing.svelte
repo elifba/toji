@@ -2,7 +2,8 @@
 
 <script lang="ts">
   import Icon from "./Icon.svelte"
-  import Logo, { parallax } from "./Logo.svelte"
+  import { Hero } from "@roktas/alef-ui"
+  import Logo from "./Logo.svelte"
   let {
     loading,
     updating,
@@ -27,7 +28,10 @@
   }}
 />
 
-<section
+<Hero
+  product="Toji"
+  summary="Select and repeat PDF pages. Style prepared PDFs for your printer."
+  {replay}
   class="drop-zone"
   aria-label="Open a local PDF"
   ondragenter={(event) => {
@@ -52,45 +56,41 @@
     if (event.dataTransfer?.files && !loading && !updating) void open(event.dataTransfer.files)
   }}
 >
-  <div class="welcome">
-    <p class="brand-title">Toji</p>
-    <h1>
-      Select pages and style
-      <a href="https://github.com/roktas/toji/blob/HEAD/doc/spec/pdf.md#prepared-pdfs" title="About prepared PDFs"
-        >prepared</a
-      > PDFs.
-    </h1>
-    <p>Select and repeat PDF pages. Style prepared PDFs for your printer.</p>
-    <div class="buttons">
-      <label class="file-picker primary"
-        ><Icon name="pdf" /><span>PDF</span><input
-          type="file"
-          accept="application/pdf,.pdf"
-          aria-label="Open PDF"
-          disabled={loading || updating}
-          onchange={(event) => {
-            if (event.currentTarget.files) void open(event.currentTarget.files)
-            event.currentTarget.value = ""
-          }}
-        /></label
-      >
-      <span class="landing-or">or</span>
-      <label class="landing-recipe" title="Open a saved recipe"
-        ><Icon name="json" /><span>Recipe</span><input
-          type="file"
-          accept="application/json,.json"
-          aria-label="Open recipe"
-          disabled={loading || updating}
-          onchange={(event) => {
-            const file = event.currentTarget.files?.[0]
-            if (file) recipe(file)
-            event.currentTarget.value = ""
-          }}
-        /></label
-      >
-    </div>
-  </div>
-  {#key replay}<div class="hero-mark" {@attach parallax}><Logo /></div>{/key}
+  {#snippet headline()}
+    Select pages and style
+    <a href="https://github.com/roktas/toji/blob/HEAD/doc/spec/pdf.md#prepared-pdfs" title="About prepared PDFs"
+      >prepared</a
+    > PDFs.
+  {/snippet}
+  {#snippet actions()}
+    <label class="file-picker primary"
+      ><Icon name="pdf" /><span>PDF</span><input
+        type="file"
+        accept="application/pdf,.pdf"
+        aria-label="Open PDF"
+        disabled={loading || updating}
+        onchange={(event) => {
+          if (event.currentTarget.files) void open(event.currentTarget.files)
+          event.currentTarget.value = ""
+        }}
+      /></label
+    >
+    <span class="landing-or">or</span>
+    <label class="landing-recipe" title="Open a saved recipe"
+      ><Icon name="json" /><span>Recipe</span><input
+        type="file"
+        accept="application/json,.json"
+        aria-label="Open recipe"
+        disabled={loading || updating}
+        onchange={(event) => {
+          const file = event.currentTarget.files?.[0]
+          if (file) recipe(file)
+          event.currentTarget.value = ""
+        }}
+      /></label
+    >
+  {/snippet}
+  {#snippet artwork()}<Logo />{/snippet}
   <a class="landing-help" href={`${import.meta.env.BASE_URL}help/`}
     ><Icon name="video" /><span>Get started with short screencasts</span></a
   >
@@ -99,4 +99,4 @@
       <strong>Drop a PDF to open</strong>
       <span>Your files stay on this device.</span>
     </div>{/if}
-</section>
+</Hero>

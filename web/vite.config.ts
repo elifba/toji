@@ -113,6 +113,7 @@ function prepare() {
   collect(`${wasm}/notices`, "notices")
   collect("node_modules/pdfjs-dist/LICENSE", "pdfjs/LICENSE")
   collect("node_modules/svelte/LICENSE.md", "notices/svelte.txt")
+  collect("node_modules/@roktas/alef-ui/LICENSE", "notices/alef.txt")
   contents.set(
     "manifest.webmanifest",
     Buffer.from(

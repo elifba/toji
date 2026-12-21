@@ -17,6 +17,7 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
+    "@roktas/alef-ui": "https://github.com/roktas/alef/releases/download/ui-v0.1.0/roktas-alef-ui-0.1.0.tgz",
     "pdfjs-dist": "6.5.438",
     "svelte": "5.60.2"
   },

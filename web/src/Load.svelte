@@ -17,7 +17,8 @@
   import { Processor } from "./processor.ts"
   import Guidance from "./Guidance.svelte"
   import Icon from "./Icon.svelte"
-  import Logo, { parallax } from "./Logo.svelte"
+  import { Mark } from "@roktas/alef-ui"
+  import Logo from "./Logo.svelte"
   import Check from "./Check.svelte"
   import Feedback from "./Feedback.svelte"
   import type { Alignment } from "./Align.svelte"
@@ -319,7 +320,7 @@
             /></label
           >
         </div>{/if}
-      {#key replay}<div class="hero-mark load-mark" {@attach parallax}><Logo /></div>{/key}
+      <Mark class="load-mark" {replay}><Logo /></Mark>
     </div>
     {#if inputs}
       {#if count}

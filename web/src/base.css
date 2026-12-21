@@ -1,93 +1,23 @@
-/* Sets theme tokens, document defaults, and native control behavior. */
+/* Adds Toji workspace tokens and sets document defaults and native control behavior. */
 
-@property --grid-gutter {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --list-gutter {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --grid-fit-columns {
-  syntax: "*";
-  inherits: false;
-}
+@import "@roktas/alef-ui/theme.css";
 
 @layer tokens {
   :root {
-    color-scheme: light dark;
-    --paper: light-dark(oklch(100% 0 none), oklch(17.76% 0 none));
-    --surface: light-dark(oklch(100% 0 none), oklch(25.2% 0 none));
-    --soft: light-dark(oklch(98.51% 0 none), oklch(21.7787% 0 none));
-    --ink: light-dark(oklch(21.7787% 0 none), oklch(92.1906% 0 none));
-    --muted: light-dark(oklch(46.4002% 0 none), oklch(71.5474% 0 none));
     --info: var(--muted);
-    --border: light-dark(oklch(92.1906% 0 none), oklch(32.1093% 0 none));
-    --edge: light-dark(oklch(63.3429% 0 none), oklch(65.0041% 0 none));
-    --divider: light-dark(var(--border), color-mix(in oklch, var(--border) 65%, var(--edge)));
     --page-surround: color-mix(in oklch, var(--border) 90%, var(--muted));
-    --accent-light: oklch(42.0914% 0.193453 328.3634);
-    --accent-dark: oklch(83.6851% 0.064657 70.6014);
-    --accent: light-dark(var(--accent-light), var(--accent-dark));
-    --secondary: light-dark(oklch(51.077905% 0.067592 242.365855), oklch(77.509101% 0.04764 237.42351));
-    --keyboard-focus: light-dark(oklch(0% 0 none), oklch(100% 0 none));
-    --tint: light-dark(oklch(94.4501% 0.030653 325.817), oklch(26.9988% 0.016373 67.0387));
-    --on-accent: light-dark(oklch(100% 0 none), oklch(17.76% 0 none));
-    --hover: light-dark(oklch(34.3158% 0.157716 328.3634), oklch(88.9958% 0.049265 71.1138));
-    --danger-fill: oklch(50.0336% 0.182051 29.5127);
-    --danger: light-dark(var(--danger-fill), oklch(71.1607% 0.181221 22.8389));
-    --shadow: light-dark(oklch(0% 0 none / 0.05), oklch(0% 0 none / 0.3));
-    --gap: clamp(0.75rem, 0.6rem + 0.4vi, 1rem);
     --page-inset: clamp(0px, calc((100% - 264px) / 2), calc(1.5 * var(--gap)));
-    --gutter: clamp(1rem, 0.6rem + 1.6vi, 1.75rem);
-    --radius: 4px;
-    --icon-size: 1.125rem;
     --action-width: 9.5rem;
     --action-height: max(46px, calc(2.75rem + 2px));
-    --small: clamp(0.6875rem, 0.66rem + 0.06vi, 0.75rem);
-    --body: clamp(0.8125rem, 0.78rem + 0.08vi, 0.875rem);
-    --heading: clamp(1rem, 0.93rem + 0.14vi, 1.125rem);
-    --font-sans: ui-sans-serif, system-ui, -apple-system, sans-serif;
-    --font-mono: ui-monospace, monospace;
-    --font-serif: "EB Garamond", ui-serif, Georgia, serif;
     --logo-horizontal-opacity: 0.35;
-    --glow-tight: 22%;
-    --glow-soft: 14%;
-    --glow-box: 15%;
-    --glow-box-active: 24%;
     @media (prefers-color-scheme: dark) {
       --logo-horizontal-opacity: 0.2;
-      --glow-tight: 85%;
-      --glow-soft: 70%;
-      --glow-box: 30%;
-      --glow-box-active: 45%;
     }
-    --ease-out: ease-out;
-    --ease-in-out: ease-in-out;
-    font-family: var(--font-sans);
-    font-synthesis: none;
-    line-height: 1.5;
-    color: var(--ink);
-    background: var(--paper);
-    accent-color: var(--accent);
-    font-size: 100%;
     &[data-theme="light"] {
-      color-scheme: light;
       --logo-horizontal-opacity: 0.35;
-      --glow-tight: 22%;
-      --glow-soft: 14%;
-      --glow-box: 15%;
-      --glow-box-active: 24%;
     }
     &[data-theme="dark"] {
-      color-scheme: dark;
       --logo-horizontal-opacity: 0.2;
-      --glow-tight: 85%;
-      --glow-soft: 70%;
-      --glow-box: 30%;
-      --glow-box-active: 45%;
     }
   }
 }

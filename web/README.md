@@ -35,6 +35,9 @@ layout and interaction requirements.
 | [preview.svelte.ts](src/preview.svelte.ts)                        | Input preview processing, cancellation, and handoff.  |
 | [pdf.ts](src/pdf.ts) and [processor.ts](src/processor.ts)         | PDF.js resources and cancellable processor workers.   |
 
+[Alef UI](https://github.com/roktas/alef/tree/ui-v0.1.0/ui) supplies the landing page layout, logo motion, theme control
+and palette. Toji owns the logo artwork, file handling, workspace and offline behavior.
+
 Set up the [root build dependencies](../AGENTS.md#build-and-validation). Use the Node.js version in
 [`.node-version`](../.node-version). Run from the repository root.
 
@@ -48,3 +51,18 @@ pages with eight Output occurrences. See the [fixture guide](test/fixtures/READM
 
 Restart Vite after changing packaged WASM, public files, or demo assets. See [AGENTS.md](../AGENTS.md#web) for web
 checks and preview rules. See the [test guide](../doc/test.md#asset-snapshots) for asset snapshots.
+
+### Test local Alef UI changes
+
+The lockfile pins the GitHub release archive. For local work, run `npm --prefix ui run setup` in the adjacent Alef
+checkout once and after its dependencies change. After each UI change, stop Vite and run these commands from the Toji
+root.
+
+```sh
+npm --prefix ../alef/ui run build
+npm --prefix .local/var/js install --offline --no-save ../alef/.local/var/js/roktas-alef-ui-0.1.0.tgz
+npm run dev -- --force
+```
+
+This installs the local archive without changing the release pin. Run `bundle exec rake setup:web` to restore the locked
+dependencies.

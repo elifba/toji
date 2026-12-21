@@ -4,12 +4,12 @@ import catalog from "../public/help/catalog.json"
 import { mount } from "svelte"
 import Icon from "./Icon.svelte"
 import Logo from "./Logo.svelte"
-import Theme from "./Theme.svelte"
+import { Theme } from "@roktas/alef-ui"
 import "./shell.css"
 import "./screencasts.css"
 
 mount(Logo, { target: document.querySelector(".brand")! })
-mount(Theme, { target: document.querySelector(".header-actions")! })
+mount(Theme, { props: { storageKey: "toji:theme" }, target: document.querySelector(".header-actions")! })
 
 const root = new URL(".", document.baseURI)
 const id = new URL(location.href).pathname.match(/\/help\/([^/]+?)(?:\.html)?\/?$/)?.[1] ?? ""

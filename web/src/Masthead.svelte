@@ -14,7 +14,7 @@
   import Logo from "./Logo.svelte"
   import Scroll from "./Scroll.svelte"
   import Settings from "./Settings.svelte"
-  import Theme from "./Theme.svelte"
+  import { Theme } from "@roktas/alef-ui"
 
   let {
     header = $bindable(),
@@ -191,7 +191,9 @@
         {onboarding}
         change={onTourChange}
         hint={onHint}
-      /><Settings bind:magnification {workspace} {hasInput} install={() => help?.showInstallation()} /><Theme />
+      /><Settings bind:magnification {workspace} {hasInput} install={() => help?.showInstallation()} /><Theme
+        storageKey="toji:theme"
+      />
     </div>
   </div>
 </header>
