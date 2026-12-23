@@ -64,15 +64,15 @@ namespace {
         std::string_view path;
         std::string width, stroke_op, fill_op, stroke_alpha, fill_alpha;
         std::vector<std::string> stroke, fill;
-        JSON baseline;
         bool closed {false};
     };
     struct Edit {
         std::size_t first, last;
         std::string bytes;
     };
-    Box extent(const std::vector<Operation>& ops, std::size_t start, std::size_t end, const Matrix& matrix)
+    Box extent(const Content& content, std::size_t start, std::size_t end, const Matrix& matrix)
     {
+        const auto& ops = content.operations;
         constexpr auto infinity = std::numeric_limits<double>::infinity();
         Box box {infinity, infinity, -infinity, -infinity};
         auto point = [&](double x, double y) {
@@ -83,37 +83,39 @@ namespace {
         };
         for (auto i = start; i < end; ++i) {
             const auto& op = ops[i];
-            if (op.op == "re") {
-                auto x = operand(op, 0), y = operand(op, 1), w = operand(op, 2), h = operand(op, 3);
+            if (op.kind == OpKind::re) {
+                auto x = operand(content, op, 0), y = operand(content, op, 1), w = operand(content, op, 2),
+                     h = operand(content, op, 3);
                 point(x, y);
                 point(x + w, y);
                 point(x + w, y + h);
                 point(x, y + h);
             } else
-                for (std::size_t j = 0; j < op.operands.size(); j += 2)
-                    point(operand(op, j), operand(op, j + 1));
+                for (std::uint32_t j = 0; j < op.op_count; j += 2)
+                    point(operand(content, op, j), operand(content, op, j + 1));
         }
         require(std::isfinite(box[0]), "Empty editable path.", "imprinter-error");
         return box;
     }
-    bool closed(const std::vector<Operation>& ops, std::size_t start, std::size_t end, std::string_view paint)
+    bool closed(const Content& content, std::size_t start, std::size_t end, OpKind paint)
     {
+        const auto& ops = content.operations;
         std::vector<bool> subpaths;
         for (auto i = start; i < end; ++i) {
             if (empty_move(ops, i, end))
                 continue;
-            if (ops[i].op == "m" || ops[i].op == "re")
-                subpaths.push_back(ops[i].op == "re");
+            if (ops[i].kind == OpKind::m || ops[i].kind == OpKind::re)
+                subpaths.push_back(ops[i].kind == OpKind::re);
             else {
                 require(!subpaths.empty(), "Path has no initial point.", "pdf-syntax");
-                subpaths.back() = ops[i].op == "h";
+                subpaths.back() = ops[i].kind == OpKind::h;
             }
         }
-        if (!subpaths.empty() && (paint == "s" || paint == "b" || paint == "b*"))
+        if (!subpaths.empty() && (paint == OpKind::s || paint == OpKind::b || paint == OpKind::b_star))
             subpaths.back() = true;
         return !subpaths.empty() && std::all_of(subpaths.begin(), subpaths.end(), [](bool value) { return value; });
     }
-    void prove_width(const std::vector<Operation>& ops, std::size_t start, std::size_t end, const State& state,
+    void prove_width(const Content& content, std::size_t start, std::size_t end, const State& state,
         const std::vector<Bound>& bounds, JSON schema)
     {
         uniform_scale(state.matrix);
@@ -132,7 +134,7 @@ namespace {
         }
         require(std::isfinite(maximum) && maximum > 0, "A width binding needs a finite positive maximum.",
             "imprinter-error");
-        auto box = extent(ops, start, end, state.matrix);
+        auto box = extent(content, start, end, state.matrix);
         auto radius = maximum * (72 / 25.4) * std::max(std::sqrt(2.0), state.miter) / 2;
         require(std::isfinite(radius), "Stroke extent arithmetic overflow.", "unsupported-context");
         box = {box[0] - radius, box[1] - radius, box[2] + radius, box[3] + radius};
@@ -225,109 +227,98 @@ namespace {
             bool clipping = false;
             for (std::size_t i = 0; i < ops.size(); ++i) {
                 const auto& op = ops[i];
-                require(
-                    op.op != "inline-image", "Inline images in editable source are unsupported.", "imprinter-error");
-                if (path_op(op.op)) {
+                require(op.kind != OpKind::inline_image, "Inline images in editable source are unsupported.",
+                    "imprinter-error");
+                if (is_path_kind(op.kind)) {
                     if (!start)
                         start = i;
-                    count(op,
-                        op.op == "h"                                        ? 0
-                            : op.op == "c"                                  ? 6
-                            : op.op == "re" || op.op == "v" || op.op == "y" ? 4
-                                                                            : 2);
-                } else if (paint_op(op.op)) {
-                    count(op, 0);
+                    count(content, op, path_arity(op.kind));
+                } else if (is_paint_kind(op.kind)) {
+                    const auto op_str = op_view(content, op);
+                    count(content, op, 0);
                     require(start.has_value() && !clipping && state.normal && !state.mask && !state.stroke_overprint
                             && !state.fill_overprint && !state.alpha_shape && state.groups,
                         "Unsupported editable painting context.", "unsupported-context");
                     for (auto j = *start; j < i; ++j)
-                        require(path_op(ops[j].op), "Non-path instruction interrupts editable geometry.",
+                        require(is_path_kind(ops[j].kind), "Non-path instruction interrupts editable geometry.",
                             "imprinter-error");
-                    if (strokes(op.op) && width_schema)
-                        prove_width(ops, *start, i, state, bounds, *width_schema);
+                    if (strokes(op_str) && width_schema)
+                        prove_width(content, *start, i, state, bounds, *width_schema);
                     auto stroke_alpha = decimal(state.stroke_alpha);
-                    auto fill_alpha = fills(op.op) ? decimal(state.fill_alpha) : std::string("0");
-                    auto baseline = dictionary({{"paint", JSON::makeString(std::string(op.op))},
-                        {"width", JSON::makeString(state.width)},
-                        {"stroke",
-                            dictionary({{"operator", JSON::makeString(state.stroke_op)},
-                                {"operands", strings(state.stroke)}})},
-                        {"fill",
-                            dictionary(
-                                {{"operator", JSON::makeString(state.fill_op)}, {"operands", strings(state.fill)}})},
-                        {"strokeOpacity", JSON::makeString(stroke_alpha)},
-                        {"fillOpacity", JSON::makeString(fill_alpha)}, {"display", JSON::makeString(display)},
-                        {"fillRule", JSON::makeString(op.op.ends_with('*') ? "evenodd" : "nonzero")}});
+                    auto fill_alpha = fills(op_str) ? decimal(state.fill_alpha) : std::string("0");
                     auto first = ops[*start].begin;
-                    paints.push_back({first, op.end, std::string(op.op),
-                        latent ? geometry(ops, *start, i, state.matrix) : std::string {},
+                    paints.push_back({first, op.end, std::string(op_str),
+                        latent ? geometry(content, *start, i, state.matrix) : std::string {},
                         std::string_view(*content.bytes).substr(first, op.begin - first), state.width, state.stroke_op,
                         state.fill_op, std::move(stroke_alpha), std::move(fill_alpha), state.stroke, state.fill,
-                        baseline, latent && closed(ops, *start, i, op.op)});
+                        latent && closed(content, *start, i, op.kind)});
                     start.reset();
                     clipping = false;
-                } else if (op.op == "W" || op.op == "W*") {
-                    count(op, 0);
+                } else if (op.kind == OpKind::W || op.kind == OpKind::W_star) {
+                    count(content, op, 0);
                     require(start.has_value(), "Clip has no path.", "pdf-syntax");
                     for (auto j = *start; j < i; ++j)
-                        require(
-                            path_op(ops[j].op), "Non-path instruction interrupts clip geometry.", "imprinter-error");
-                    state.clips.push_back(extent(ops, *start, i, state.matrix));
+                        require(is_path_kind(ops[j].kind), "Non-path instruction interrupts clip geometry.",
+                            "imprinter-error");
+                    state.clips.push_back(extent(content, *start, i, state.matrix));
                     clipping = true;
-                } else if (op.op == "n") {
-                    count(op, 0);
+                } else if (op.kind == OpKind::n) {
+                    count(content, op, 0);
                     start.reset();
                     clipping = false;
-                } else if (op.op == "q") {
-                    count(op, 0);
+                } else if (op.kind == OpKind::q) {
+                    count(content, op, 0);
                     require(stack.size() < 64, "Graphics state exceeds depth 64.", "limit-exceeded");
                     stack.push_back(state);
-                } else if (op.op == "Q") {
-                    count(op, 0);
+                } else if (op.kind == OpKind::Q) {
+                    count(content, op, 0);
                     require(!stack.empty(), "Graphics-state underflow.", "pdf-syntax");
                     state = stack.back();
                     stack.pop_back();
-                } else if (op.op == "cm") {
-                    count(op, 6);
+                } else if (op.kind == OpKind::cm) {
+                    count(content, op, 6);
                     Matrix local {};
                     for (std::size_t j = 0; j < 6; ++j)
-                        local[j] = operand(op, j);
+                        local[j] = operand(content, op, j);
                     state.matrix = multiply(state.matrix, local);
-                } else if (op.op == "w" || op.op == "M") {
-                    count(op, 1);
-                    auto n = operand(op, 0);
+                } else if (op.kind == OpKind::w || op_view(content, op) == "M") {
+                    count(content, op, 1);
+                    auto n = operand(content, op, 0);
                     require(n >= 0, "Negative line style.", "pdf-syntax");
-                    if (op.op == "w")
+                    if (op.kind == OpKind::w)
                         state.width = decimal(n);
                     else
                         state.miter = n;
-                } else if (op.op == "G" || op.op == "RG" || op.op == "g" || op.op == "rg") {
-                    count(op, op.op.size() == 1 ? 1 : 3);
+                } else if (op.kind == OpKind::G || op.kind == OpKind::RG || op.kind == OpKind::g
+                    || op.kind == OpKind::rg) {
+                    const auto op_str = op_view(content, op);
+                    count(content, op, op_str.size() == 1 ? 1 : 3);
                     std::vector<std::string> values;
-                    values.reserve(op.operands.size());
-                    for (std::size_t j = 0; j < op.operands.size(); ++j)
-                        values.push_back(decimal(operand(op, j)));
-                    if (op.op == "G" || op.op == "RG") {
-                        state.stroke_op = op.op;
+                    values.reserve(op.op_count);
+                    for (std::uint16_t j = 0; j < op.op_count; ++j)
+                        values.push_back(decimal(operand(content, op, j)));
+                    if (op.kind == OpKind::G || op.kind == OpKind::RG) {
+                        state.stroke_op = op_str;
                         state.stroke = std::move(values);
                     } else {
-                        state.fill_op = op.op;
+                        state.fill_op = op_str;
                         state.fill = std::move(values);
                     }
-                } else if (op.op == "gs") {
-                    count(op, 1);
-                    apply_graphics_state(resources, name(op, 0), state);
-                } else if (op.op == "Do") {
-                    count(op, 1);
+                } else if (op.kind == OpKind::gs) {
+                    count(content, op, 1);
+                    apply_graphics_state(resources, name(content, op, 0), state);
+                } else if (op.kind == OpKind::Do) {
+                    count(content, op, 1);
                     require(!start && !clipping, "Form interrupts a path.", "imprinter-error");
                     auto objects = resources.getKey("/XObject");
-                    auto child = objects.getKey(name(op, 0));
+                    auto child_key = name(content, op, 0);
+                    auto child = objects.getKey(child_key);
                     require(child.isStream(), "Missing XObject.", "pdf-syntax");
                     require(child.getDict().getKey("/Subtype").isNameAndEquals("/Form"),
                         "Images in editable source are unsupported.", "unsupported-context");
                     require(!active.contains(child.getObjGen()), "Cyclic Form invocation.", "imprinter-error");
                     auto isolated = child.copyStream();
-                    replaced_forms.insert(name(op, 0));
+                    replaced_forms.insert(child_key);
                     auto resource = "/TojiForm" + std::to_string(edits.size());
                     require(!objects.hasKey(resource), "Generated Form resource conflicts.", "imprinter-error");
                     objects.replaceKey(resource, isolated);
@@ -341,10 +332,11 @@ namespace {
                     this->form(isolated, state, child_path, bounds, std::move(next_active));
                     edits.push_back({op.begin, op.end, "\n" + resource + " Do\n"});
                 } else {
-                    require(op.op != "BT", "Text in editable source is unsupported.", "unsupported-context");
-                    require(op.op != "sh", "Shading in editable source is unsupported.", "unsupported-context");
-                    require(op.op != "K" && op.op != "k" && op.op != "CS" && op.op != "cs" && op.op != "SC"
-                            && op.op != "sc" && op.op != "SCN" && op.op != "scn",
+                    const auto op_str = op_view(content, op);
+                    require(op_str != "BT", "Text in editable source is unsupported.", "unsupported-context");
+                    require(op_str != "sh", "Shading in editable source is unsupported.", "unsupported-context");
+                    require(op_str != "K" && op_str != "k" && op_str != "CS" && op_str != "cs" && op_str != "SC"
+                            && op_str != "sc" && op_str != "SCN" && op_str != "scn",
                         "Unsupported editable color space.", "unsupported-context");
                 }
             }
@@ -352,7 +344,7 @@ namespace {
             for (const auto& key : replaced_forms)
                 resources.getKey("/XObject").removeKey(key);
             emit_paints(paints, resources, path, edits);
-            splice_stream(form, *content.bytes, edits);
+            splice_stream(form, *content.bytes, edits, budget.remaining);
         }
 
     private:
@@ -406,28 +398,67 @@ namespace {
             auto baselines = manifest.getDictItem("baselines");
             auto records = manifest.getDictItem("regions").getDictItem(region).getDictItem("records");
             const bool hidden = display == "none";
+            const std::size_t path_json_len = encode(path, json_limit).size();
+            constexpr std::size_t record_shell
+                = std::string_view("{\"baseline\":\"\",\"fill\":\"\",\"marker\":\"\",\"path\":}").size();
             std::map<std::pair<std::string, std::string>, std::string> alphas;
+            std::string baseline_key;
+            baseline_key.reserve(64);
             for (std::size_t i = 0; i < paints.size(); ++i) {
                 const auto& paint = paints[i];
-                auto fill = fills(paint.op)                                 ? "existing"
+                std::string_view fill = fills(paint.op)                     ? "existing"
                     : latent && paint.closed && !filled.contains(paint.key) ? "latent"
                                                                             : "none";
                 auto marker = "P" + std::to_string(i);
                 require(!properties.hasKey("/" + marker), "Paint resource conflicts.", "imprinter-error");
                 properties.replaceKey("/" + marker, Object::newDictionary());
-                auto encoded_baseline = encode(paint.baseline, json_limit);
-                auto found = budget.baselines.find(encoded_baseline);
-                auto baseline_id
-                    = found != budget.baselines.end() ? found->second : "B" + std::to_string(budget.baselines.size());
-                if (found == budget.baselines.end()) {
-                    metadata(encoded_baseline.size() + baseline_id.size() + 4);
-                    budget.baselines.emplace(std::move(encoded_baseline), baseline_id);
-                    baselines.addDictionaryMember(baseline_id, paint.baseline);
+                baseline_key.clear();
+                baseline_key += paint.op;
+                baseline_key.push_back('\0');
+                baseline_key += paint.width;
+                baseline_key.push_back('\0');
+                baseline_key += paint.stroke_op;
+                for (const auto& s : paint.stroke) {
+                    baseline_key.push_back('\0');
+                    baseline_key += s;
+                }
+                baseline_key.push_back('\1');
+                baseline_key += paint.fill_op;
+                for (const auto& s : paint.fill) {
+                    baseline_key.push_back('\0');
+                    baseline_key += s;
+                }
+                baseline_key.push_back('\1');
+                baseline_key += paint.stroke_alpha;
+                baseline_key.push_back('\0');
+                baseline_key += paint.fill_alpha;
+                baseline_key.push_back('\0');
+                baseline_key += display;
+                auto found = budget.baselines.find(baseline_key);
+                std::string baseline_id;
+                if (found != budget.baselines.end())
+                    baseline_id = found->second;
+                else {
+                    baseline_id = "B" + std::to_string(budget.baselines.size());
+                    auto baseline
+                        = dictionary({{"paint", JSON::makeString(paint.op)}, {"width", JSON::makeString(paint.width)},
+                            {"stroke",
+                                dictionary({{"operator", JSON::makeString(paint.stroke_op)},
+                                    {"operands", strings(paint.stroke)}})},
+                            {"fill",
+                                dictionary({{"operator", JSON::makeString(paint.fill_op)},
+                                    {"operands", strings(paint.fill)}})},
+                            {"strokeOpacity", JSON::makeString(paint.stroke_alpha)},
+                            {"fillOpacity", JSON::makeString(paint.fill_alpha)}, {"display", JSON::makeString(display)},
+                            {"fillRule", JSON::makeString(paint.op.ends_with('*') ? "evenodd" : "nonzero")}});
+                    metadata(encode(baseline, json_limit).size() + baseline_id.size() + 4);
+                    budget.baselines.emplace(baseline_key, baseline_id);
+                    baselines.addDictionaryMember(baseline_id, baseline);
                 }
                 require(++budget.records <= 500000, "Paint records exceed 500000.", "limit-exceeded");
                 auto record = dictionary({{"path", path}, {"marker", JSON::makeString(marker)},
-                    {"baseline", JSON::makeString(baseline_id)}, {"fill", JSON::makeString(fill)}});
-                metadata(encode(record, json_limit).size() + 1);
+                    {"baseline", JSON::makeString(baseline_id)}, {"fill", JSON::makeString(std::string(fill))}});
+                metadata(record_shell + baseline_id.size() + fill.size() + marker.size() + path_json_len + 1);
                 records.addArrayElement(record);
                 const std::string ca = hidden ? "0" : paint.stroke_alpha;
                 const std::string fa = hidden ? "0" : paint.fill_alpha;
@@ -471,7 +502,8 @@ namespace {
                 edits.push_back({paint.start, paint.end, std::move(replacement)});
             }
         }
-        static void splice_stream(Object form, const std::string& source, std::vector<Edit>& edits)
+        static void splice_stream(
+            Object form, const std::string& source, std::vector<Edit>& edits, std::size_t& remaining)
         {
             std::string bytes;
             bytes.reserve(source.size() + edits.size() * 96);
@@ -490,7 +522,8 @@ namespace {
                 offset = edit.last;
             }
             append(std::string_view(source).substr(offset));
-            form.replaceStreamData(bytes, Object::newNull(), Object::newNull());
+            auto compressed = flate_fast(bytes, pdf_limit, remaining);
+            form.replaceStreamData(compressed, Object::newName("/FlateDecode"), Object::newNull());
         }
         QPDF& document;
         JSON manifest;

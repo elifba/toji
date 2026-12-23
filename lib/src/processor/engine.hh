@@ -15,6 +15,7 @@
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -49,21 +50,27 @@ struct ObjGenHash {
             ^ static_cast<std::size_t>(static_cast<unsigned int>(gen.getGen()));
     }
 };
-struct PathKey {
-    Matrix matrix;
-    std::string_view path;
-    bool operator==(const PathKey& other) const noexcept { return matrix == other.matrix && path == other.path; }
+struct PathRef {
+    std::shared_ptr<const Content> content;
+    std::uint32_t start {0};
+    std::uint32_t end {0};
+    std::uint64_t hash {0};
 };
-struct PathKeyHash {
-    std::size_t operator()(const PathKey& key) const noexcept
+struct PathHashKey {
+    Matrix matrix {};
+    std::uint64_t hash {0};
+    bool operator==(const PathHashKey& other) const noexcept { return hash == other.hash && matrix == other.matrix; }
+};
+struct PathHashKeyHash {
+    std::size_t operator()(const PathHashKey& key) const noexcept
     {
-        std::size_t hash = std::hash<std::string_view> {}(key.path);
+        std::size_t h = static_cast<std::size_t>(key.hash ^ (key.hash >> 32U));
         for (double value : key.matrix) {
             std::uint64_t bits = 0;
             std::memcpy(&bits, &value, sizeof(bits));
-            hash ^= std::hash<std::uint64_t> {}(bits) + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U);
+            h ^= std::hash<std::uint64_t> {}(bits) + 0x9e3779b97f4a7c15ULL + (h << 6U) + (h >> 2U);
         }
-        return hash;
+        return h;
     }
 };
 struct Index {
@@ -101,29 +108,58 @@ struct FormVisitKey {
     bool track_latent {false};
     auto operator<=>(const FormVisitKey&) const = default;
 };
-struct OwnedPathKey {
+struct OwnedPathRef {
     Matrix matrix {};
-    std::string path;
+    PathRef ref;
 };
 struct ValidatedForm {
     std::size_t consumed_bytes {0};
     std::size_t visits {0};
     std::vector<std::pair<std::size_t, double>> matched;
-    std::vector<OwnedPathKey> fills;
-    std::vector<OwnedPathKey> latents;
+    std::vector<OwnedPathRef> fills;
+    std::vector<OwnedPathRef> latents;
     std::optional<Object> copy;
 };
 enum class FillKind : std::uint8_t { none, latent, existing };
+struct ParsedBaseline {
+    std::size_t key {0};
+    JSON json;
+    std::string width;
+    std::string stroke_op;
+    std::string fill_op;
+    std::string paint;
+    std::string stroke_alpha;
+    std::string fill_alpha;
+    std::string display;
+    std::string fill_rule;
+    std::vector<std::string> stroke;
+    std::vector<std::string> fill;
+    double width_num {0};
+    double stroke_alpha_num {0};
+    double fill_alpha_num {0};
+    std::array<double, 3> stroke_nums {};
+    std::array<double, 3> fill_nums {};
+    bool strokes {true};
+};
+struct ParsedLocator {
+    std::string marker;
+    std::string baseline_slot;
+    FillKind fill {FillKind::none};
+    std::size_t fill_text_size {0};
+    std::vector<Step> path;
+    std::size_t resource_bytes {0};
+    JSON json;
+};
 struct Record {
     std::size_t region_idx {0};
     std::size_t page {0};
     std::size_t target_idx {0};
-    std::string marker;
+    std::string_view marker;
     FillKind fill {FillKind::none};
     std::size_t baseline_key {0};
     bool strokes {true};
-    std::vector<Step> path;
-    JSON locator, baseline;
+    std::span<const Step> path;
+    JSON locator;
     double scale {1}, unit {1};
     std::size_t found {0};
 };
@@ -134,8 +170,41 @@ struct Replacement {
 struct Style {
     std::string width, stroke_op, fill_op, paint, stroke_alpha, fill_alpha;
     std::vector<std::string> stroke, fill;
+    std::string base_prefix;
     double width_num {0}, stroke_alpha_num {0}, fill_alpha_num {0};
     std::array<double, 3> stroke_nums {}, fill_nums {};
+};
+struct StyleKey {
+    std::size_t target_idx {0};
+    std::size_t baseline_key {0};
+    FillKind fill {FillKind::none};
+    bool editing {false};
+    double scale {1};
+    double unit {1};
+    bool operator==(const StyleKey&) const noexcept = default;
+};
+struct StyleKeyHash {
+    std::size_t operator()(const StyleKey& key) const noexcept
+    {
+        auto mix = [](std::size_t seed, std::size_t value) noexcept {
+            return seed ^ (value + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U));
+        };
+        std::size_t h = std::hash<std::size_t> {}(key.target_idx);
+        h = mix(h, std::hash<std::size_t> {}(key.baseline_key));
+        h = mix(h, (static_cast<std::size_t>(key.fill) << 1U) | (key.editing ? 1U : 0U));
+        std::uint64_t sb = 0, ub = 0;
+        std::memcpy(&sb, &key.scale, sizeof(sb));
+        std::memcpy(&ub, &key.unit, sizeof(ub));
+        h = mix(h, std::hash<std::uint64_t> {}(sb));
+        h = mix(h, std::hash<std::uint64_t> {}(ub));
+        return h;
+    }
+};
+struct CachedForm {
+    Object original;
+    Object resources;
+    std::string attr_key;
+    Object result;
 };
 bool qpdf_limit_message(std::string_view);
 bool empty_dictionary(Object);
@@ -207,12 +276,16 @@ private:
     std::vector<std::size_t> region_page;
     std::vector<std::size_t> region_shape;
     std::unordered_map<std::string, std::size_t> target_ids;
+    std::vector<ParsedBaseline> parsed_baselines;
+    std::unordered_map<std::string, std::vector<ParsedLocator>> parsed_sets;
+    std::deque<std::vector<ParsedLocator>> inline_locators;
     std::vector<Record> records;
     std::vector<std::map<std::vector<Step>, std::unordered_map<std::string_view, std::size_t>>> shape_locators;
     std::vector<std::size_t> regions_found;
     std::vector<std::vector<std::size_t>> record_order;
     std::vector<std::vector<std::size_t>> region_records;
     std::vector<std::uint8_t> region_locator_changed;
+    bool locators_dirty {false};
     std::map<FormVisitKey, ValidatedForm> validated_forms;
     std::map<FormVisitKey, ValidatedForm> edited_forms;
     ValidatedForm* recording_form {nullptr};
@@ -222,13 +295,11 @@ private:
     std::vector<std::map<std::string, JSON>> choices, original_choices;
     std::vector<bool> target_width_bound;
     std::set<QPDFObjGen> ancestors;
-    std::unordered_set<PathKey, PathKeyHash> fills, latent_paths;
-    std::vector<std::shared_ptr<const Content>> page_contents;
-    std::deque<std::string> page_path_storage;
+    std::unordered_map<PathHashKey, std::vector<PathRef>, PathHashKeyHash> fills, latent_paths;
     std::unordered_set<std::size_t> latent_pages, changed_pages, changed_targets;
     std::vector<std::set<std::vector<Step>>> changed_paths;
     std::map<std::string, std::vector<std::size_t>> parameter_records;
-    std::map<std::tuple<std::size_t, std::size_t, FillKind, double, double, bool>, Style> styles;
+    std::unordered_map<StyleKey, Style, StyleKeyHash> styles;
     std::map<std::string, JSON> summaries;
     std::shared_ptr<const Index> previous;
     Index index;
@@ -236,7 +307,7 @@ private:
     std::unordered_map<QPDFObjGen, std::unordered_set<std::string>, ObjGenHash> verified_markers;
     std::unordered_map<QPDFObjGen, std::unordered_map<std::string, std::pair<double, double>>, ObjGenHash>
         resource_alphas;
-    std::map<std::pair<std::string, std::string>, Object> forms;
+    std::unordered_map<std::string, std::vector<CachedForm>> forms;
     std::size_t form_bytes {0};
     std::vector<Object> load_document(const std::string& input, bool validated);
     void load_manifest(Object spec, bool validated);
@@ -247,17 +318,17 @@ private:
     void attachments(Object, std::set<QPDFObjGen>&, std::set<std::string>&, std::vector<Object>&, std::size_t);
     void load_previews(bool validate);
     JSON image(const std::string& file);
-    void verify_marker(Object resources, const std::string& key, bool editing);
+    void verify_marker(Object properties, const std::string& key);
     void traverse(bool editing, const std::set<std::size_t>* active_pages = nullptr);
     std::optional<std::string> owner(const std::shared_ptr<const Content>&, Object, State, std::size_t page,
         std::optional<std::size_t> region, const std::vector<Step>& path, double unit, bool editing, std::size_t depth,
-        bool* locator_changed = nullptr);
+        bool* locator_changed = nullptr, bool* resources_changed = nullptr);
     const Style& paint_style(const Record&, bool editing);
-    void record_path_key(std::string_view path_key, const Matrix&, bool latent);
-    void record_path(const std::vector<Operation>&, std::size_t start, std::size_t end, const Matrix&, bool latent);
-    std::string inspect(Record&, const Content&, std::size_t begin, std::size_t end, Object, const State&,
-        std::map<std::string, std::pair<double, double>>&, std::map<std::string, std::string>&, std::size_t&,
-        std::vector<Replacement>&, bool);
+    void record_path_ref(const std::shared_ptr<const Content>&, std::uint32_t start, std::uint32_t end,
+        std::uint64_t hash, const Matrix&, bool latent);
+    std::string_view inspect(Record&, const std::shared_ptr<const Content>&, std::size_t begin, std::size_t end,
+        Object states, const State&, std::unordered_map<std::string, std::pair<double, double>>&,
+        std::map<std::string, std::string>&, std::size_t&, std::vector<Replacement>&, bool);
     std::optional<JSON> baseline(const Record&, const std::string&);
     JSON summary(const std::string&, JSON);
     JSON retained(const std::map<std::size_t, std::size_t>& indexes);

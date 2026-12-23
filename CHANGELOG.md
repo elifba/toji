@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce styled output PDF sizes by keeping
+  single-use Form replacements in place.
+
 ### Fixed
 
 - Toji no longer requests a missing JavaScript file at startup.

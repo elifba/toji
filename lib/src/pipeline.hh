@@ -5,6 +5,7 @@
 #include <exception>
 #include <qpdf/Pipeline.hh>
 #include <string>
+#include <string_view>
 
 namespace toji::detail {
 class Buffer : public Pipeline {
@@ -15,13 +16,24 @@ public:
         , remaining(remaining)
     {
     }
+    void append(std::string_view chunk)
+    {
+        require(chunk.size() <= limit - bytes.size(), "Buffer exceeds its byte limit.", "limit-exceeded");
+        require(chunk.size() <= remaining, "Pipeline byte budget exceeded.", "limit-exceeded");
+        remaining -= chunk.size();
+        bytes.append(chunk);
+    }
+    void push(char ch)
+    {
+        require(bytes.size() < limit, "Buffer exceeds its byte limit.", "limit-exceeded");
+        require(remaining > 0, "Pipeline byte budget exceeded.", "limit-exceeded");
+        --remaining;
+        bytes.push_back(ch);
+    }
     void write(const unsigned char* p, std::size_t n) override
     {
         try {
-            require(n <= limit - bytes.size(), "Buffer exceeds its byte limit.", "limit-exceeded");
-            require(n <= remaining, "Pipeline byte budget exceeded.", "limit-exceeded");
-            remaining -= n;
-            bytes.append(reinterpret_cast<const char*>(p), n);
+            append(std::string_view(reinterpret_cast<const char*>(p), n));
         } catch (...) {
             failure = std::current_exception();
             throw;

@@ -102,12 +102,15 @@ namespace {
     }
     void embed(QPDF& document, JSON root)
     {
-        manifest(root, 1);
         auto payload = detail::encode(root, manifest_limit);
-        auto attachment = QPDFEFStreamObjectHelper::createEFStream(document, payload);
-        attachment.setSubtype("application/json");
-        QPDFEmbeddedFileDocumentHelper(document).replaceEmbeddedFile(
-            "toji.json", QPDFFileSpecObjectHelper::createFileSpec(document, "toji.json", attachment));
+        std::size_t remaining = pdf_limit;
+        auto compressed = detail::flate_fast(payload, manifest_limit, remaining);
+        auto stream = document.newStream();
+        stream.replaceStreamData(compressed, Object::newName("/FlateDecode"), Object::newNull());
+        stream.getDict().replaceKey("/Type", Object::newName("/EmbeddedFile"));
+        stream.getDict().replaceKey("/Subtype", Object::newName("/application/json"));
+        QPDFEmbeddedFileDocumentHelper(document).replaceEmbeddedFile("toji.json",
+            QPDFFileSpecObjectHelper::createFileSpec(document, "toji.json", QPDFEFStreamObjectHelper(stream)));
     }
     Document finish(QPDF& document)
     {
@@ -115,6 +118,7 @@ namespace {
         Buffer output(pdf_limit, remaining);
         QPDFWriter writer(document);
         writer.setOutputPipeline(&output);
+        writer.setDecodeLevel(qpdf_dl_none);
         writer.setMinimumPDFVersion("1.7");
         writer.setDeterministicID(true);
         writer.write();
@@ -168,23 +172,21 @@ Document imprint(const std::string& svg, const std::string& bytes, const Imprint
         resources.replaceKey("/Properties", properties);
         page.replaceKey("/Resources", resources);
         std::string content;
-        std::size_t runs = 0, rendered = 0;
         imprinter::CaptureBudget budget;
-        auto [width, height] = imprinter::render(
-            svg, source.getDictItem("targets"), options, [&](std::string pdf, const std::string& target) {
-                require(pdf.size() <= pdf_limit - rendered && runs < 65536, "Rendered source exceeds its limit.",
-                    "limit-exceeded");
-                rendered += pdf.size();
-                QPDF layer;
-                layer.setSuppressWarnings(true);
-                layer.setAttemptRecovery(false);
-                layer.setImmediateCopyFrom(true);
-                layer.processMemoryFile("Cairo SVG layer", pdf.data(), pdf.size());
-                auto pages = QPDFPageDocumentHelper(layer).getAllPages();
-                require(pages.size() == 1, "Rendered layer must have one page.", "imprinter-error");
-                if (runs == 0)
-                    page.replaceKey("/MediaBox", pages[0].getMediaBox().shallowCopy());
-                auto form = document.copyForeignObject(pages[0].getFormXObjectForPage());
+        auto rendered = imprinter::render(svg, source.getDictItem("targets"), options);
+        if (!rendered.targets.empty()) {
+            QPDF layer;
+            layer.setSuppressWarnings(true);
+            layer.setAttemptRecovery(false);
+            layer.setImmediateCopyFrom(true);
+            layer.processMemoryFile("Cairo SVG layer", rendered.pdf.data(), rendered.pdf.size());
+            auto layer_pages = QPDFPageDocumentHelper(layer).getAllPages();
+            require(layer_pages.size() == rendered.targets.size(), "Rendered layer page count disagrees.",
+                "imprinter-error");
+            page.replaceKey("/MediaBox", layer_pages[0].getMediaBox().shallowCopy());
+            for (std::size_t run_idx = 0; run_idx < rendered.targets.size(); ++run_idx) {
+                const auto& target = rendered.targets[run_idx];
+                auto form = document.copyForeignObject(layer_pages[run_idx].getFormXObjectForPage());
                 // Cairo's synthetic page group is not an authored compositing boundary between source runs.
                 auto group = form.getDict().getKey("/Group");
                 require(group.isNull()
@@ -193,7 +195,7 @@ Document imprint(const std::string& svg, const std::string& bytes, const Imprint
                             && group.getKey("/I").getBoolValue() && !group.hasKey("/K")),
                     "Unexpected Cairo page compositing context.", "unsupported-context");
                 form.getDict().removeKey("/Group");
-                auto resource = "L" + std::to_string(runs), region = "R" + std::to_string(runs++);
+                auto resource = "L" + std::to_string(run_idx), region = "R" + std::to_string(run_idx);
                 objects.replaceKey("/" + resource, form);
                 if (!target.empty()) {
                     auto records = JSON::makeArray();
@@ -210,12 +212,13 @@ Document imprint(const std::string& svg, const std::string& bytes, const Imprint
                 content += "q /" + resource + " Do Q\n";
                 if (!target.empty())
                     content += "EMC\n";
-                require(layer.getWarnings().empty(), "Rendered PDF contains warnings.", "pdf-syntax");
-            });
+            }
+            require(layer.getWarnings().empty(), "Rendered PDF contains warnings.", "pdf-syntax");
+        }
         if (!page.hasKey("/MediaBox"))
             page.replaceKey("/MediaBox",
-                Object::newArray({Object::newInteger(0), Object::newInteger(0), Object::newReal(decimal(width)),
-                    Object::newReal(decimal(height))}));
+                Object::newArray({Object::newInteger(0), Object::newInteger(0),
+                    Object::newReal(decimal(rendered.width)), Object::newReal(decimal(rendered.height))}));
         page.replaceKey("/Contents", document.newStream(content));
         QPDFPageDocumentHelper(document).addPage(QPDFPageObjectHelper(document.makeIndirectObject(page)), false);
         auto attach_preview = [&](QPDF& target, JSON& manifest_root) {

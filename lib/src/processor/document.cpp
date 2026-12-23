@@ -16,7 +16,6 @@
 #include <qpdf/global.hh>
 #include <string_view>
 #include <utility>
-#include <zlib.h>
 
 namespace toji::detail {
 static void configure_qpdf_limits()
@@ -40,15 +39,7 @@ bool qpdf_limit_message(std::string_view message)
         || message.find("exceeds PL_Flate memory limit") != std::string_view::npos
         || message.find("too many filters") != std::string_view::npos;
 }
-bool empty_dictionary(Object dict)
-{
-    for (const auto& [key, val] : dict.ditems()) {
-        (void)key;
-        if (!val.isNull())
-            return false;
-    }
-    return true;
-}
+bool empty_dictionary(Object dict) { return dict.getKeys().empty(); }
 static bool decode_parms_exceed_limit(Object parms)
 {
     auto check_dict = [](Object dict) {
@@ -95,15 +86,7 @@ std::string decode(Object stream, Budget& budget, std::size_t limit)
 }
 void compress(Object stream, const std::string& data, Budget& budget)
 {
-    require(data.size() <= stream_limit, "Stream exceeds 32 MiB.", "limit-exceeded");
-    auto size = compressBound(static_cast<uLong>(data.size()));
-    std::string output(size, '\0');
-    auto status = compress2(reinterpret_cast<Bytef*>(output.data()), &size, reinterpret_cast<const Bytef*>(data.data()),
-        static_cast<uLong>(data.size()), Z_BEST_SPEED);
-    require(status != Z_MEM_ERROR, "Stream compression allocation failed.", "limit-exceeded");
-    require(status == Z_OK, "Cannot compress PDF stream.", "pdf-syntax");
-    output.resize(size);
-    budget.consume(output.size());
+    auto output = flate_fast(data, stream_limit, budget.remaining);
     stream.replaceStreamData(output, Object::newName("/FlateDecode"), Object::newNull());
 }
 JSON copy_object(JSON original)
@@ -359,15 +342,6 @@ static void reject_signed_objects(QPDF& document, unsigned long limit_errors)
         throw;
     }
 }
-struct ParsedLocator {
-    std::string marker;
-    std::string baseline_slot;
-    FillKind fill {FillKind::none};
-    std::size_t fill_text_size {0};
-    std::vector<Step> path;
-    std::size_t resource_bytes {0};
-    JSON json;
-};
 static std::vector<ParsedLocator> parse_locator_array(const std::vector<JSON>& items)
 {
     std::vector<ParsedLocator> parsed_items;
@@ -457,7 +431,7 @@ void Engine::load_manifest(Object spec, bool validated)
         "Manifest media type is not application/json.");
     auto encoded = decode(payload, budget, manifest_limit);
     // Exact validated Input bytes reuse manifest and painting validation.
-    manifest = validated ? JSON::parse(encoded) : parse(encoded, "manifest");
+    manifest = validated ? parse_validated(encoded) : parse(encoded, "manifest");
     try {
         if (!validated)
             detail::manifest(manifest, pages.size());
@@ -494,17 +468,38 @@ void Engine::index_manifest(bool validated)
     }
     original_choices = choices;
     auto regions = object(manifest.getDictItem("regions"));
-    struct BaselineEntry {
-        std::size_t key {0};
-        JSON json;
-        bool strokes {true};
-    };
-    std::unordered_map<std::string, BaselineEntry> baselines;
-    for (const auto& [id, baseline] : object(manifest.getDictItem("baselines"))) {
-        auto paint = text(baseline.getDictItem("paint"));
-        baselines.emplace(id, BaselineEntry {baselines.size(), baseline, paint != "f" && paint != "f*"});
+    std::unordered_map<std::string, std::size_t> baseline_index;
+    auto baseline_map = object(manifest.getDictItem("baselines"));
+    parsed_baselines.reserve(baseline_map.size());
+    for (const auto& [id, b] : baseline_map) {
+        ParsedBaseline entry;
+        entry.key = parsed_baselines.size();
+        entry.json = b;
+        entry.width = text(b.getDictItem("width"));
+        entry.width_num = pdf_number(entry.width);
+        auto stroke_obj = b.getDictItem("stroke");
+        entry.stroke_op = text(stroke_obj.getDictItem("operator"));
+        for (const auto& item : array(stroke_obj.getDictItem("operands")))
+            entry.stroke.push_back(text(item));
+        for (std::size_t i = 0; i < entry.stroke.size(); ++i)
+            entry.stroke_nums[i] = pdf_number(entry.stroke[i]);
+        auto fill_obj = b.getDictItem("fill");
+        entry.fill_op = text(fill_obj.getDictItem("operator"));
+        for (const auto& item : array(fill_obj.getDictItem("operands")))
+            entry.fill.push_back(text(item));
+        for (std::size_t i = 0; i < entry.fill.size(); ++i)
+            entry.fill_nums[i] = pdf_number(entry.fill[i]);
+        entry.paint = text(b.getDictItem("paint"));
+        entry.stroke_alpha = text(b.getDictItem("strokeOpacity"));
+        entry.stroke_alpha_num = pdf_number(entry.stroke_alpha);
+        entry.fill_alpha = text(b.getDictItem("fillOpacity"));
+        entry.fill_alpha_num = pdf_number(entry.fill_alpha);
+        entry.display = text(b.getDictItem("display"));
+        entry.fill_rule = text(b.getDictItem("fillRule"));
+        entry.strokes = entry.paint != "f" && entry.paint != "f*";
+        baseline_index.emplace(id, entry.key);
+        parsed_baselines.push_back(std::move(entry));
     }
-    std::unordered_map<std::string, std::vector<ParsedLocator>> parsed_sets;
     if (auto record_sets = manifest.getDictItem("recordSets"); !record_sets.isNull())
         for (const auto& [set_id, items] : object(record_sets))
             parsed_sets.emplace(set_id, parse_locator_array(array(items)));
@@ -537,7 +532,6 @@ void Engine::index_manifest(bool validated)
             auto marker = text(region.getDictItem("marker"));
             require(page_markers.emplace(std::make_pair(page, std::move(marker)), rid).second,
                 "Ambiguous page region marker.");
-            std::vector<ParsedLocator> inline_locators;
             const std::vector<ParsedLocator>* items = nullptr;
             std::unordered_map<std::string, std::string> refs;
             bool shared = region.getDictItem("records").isNull();
@@ -550,7 +544,7 @@ void Engine::index_manifest(bool validated)
                 ref_keys.reserve(ref_objs.size());
                 for (const auto& [slot, baseline] : ref_objs) {
                     auto bname = text(baseline);
-                    ref_keys.emplace_back(slot, baselines.at(bname).key);
+                    ref_keys.emplace_back(slot, baseline_index.at(bname));
                     refs.emplace(slot, std::move(bname));
                 }
                 auto [it, fresh] = shared_shapes.try_emplace(
@@ -559,8 +553,8 @@ void Engine::index_manifest(bool validated)
                 if (fresh)
                     shape_exemplar.push_back(rid);
             } else {
-                inline_locators = parse_locator_array(array(region.getDictItem("records")));
-                items = &inline_locators;
+                inline_locators.push_back(parse_locator_array(array(region.getDictItem("records"))));
+                items = &inline_locators.back();
                 shape_id = shape_exemplar.size();
                 shape_exemplar.push_back(rid);
             }
@@ -571,7 +565,7 @@ void Engine::index_manifest(bool validated)
                 const auto& baseline_id = shared ? refs.at(loc.baseline_slot) : loc.baseline_slot;
                 consume_locator(id.size() + target.size() + loc.marker.size() + loc.fill_text_size + baseline_id.size()
                     + loc.resource_bytes);
-                const auto& base = baselines.at(baseline_id);
+                const auto& base = parsed_baselines[baseline_index.at(baseline_id)];
                 if (loc.fill == FillKind::latent)
                     latent_pages.insert(page);
                 const auto record_idx = records.size();
@@ -582,8 +576,8 @@ void Engine::index_manifest(bool validated)
                         parameter_records[parameter_id].push_back(record_idx);
                 }
                 reg_recs.push_back(record_idx);
-                records.push_back({rid, page, tid, loc.marker, loc.fill, base.key, base.strokes, loc.path, loc.json,
-                    base.json, 1, 1, 0});
+                records.push_back(
+                    {rid, page, tid, loc.marker, loc.fill, base.key, base.strokes, loc.path, loc.json, 1, 1, 0});
             }
         }
     }
@@ -593,7 +587,8 @@ void Engine::index_manifest(bool validated)
         const auto& exemplar = region_records[shape_exemplar[s]];
         for (std::size_t local = 0; local < exemplar.size(); ++local) {
             const auto& rec = records[exemplar[local]];
-            auto& bucket = shape_locators[s][rec.path];
+            std::vector<Step> path_key(rec.path.begin(), rec.path.end());
+            auto& bucket = shape_locators[s][std::move(path_key)];
             require(bucket.emplace(rec.marker, local).second, "Ambiguous paint marker.");
         }
     }
@@ -891,6 +886,7 @@ std::optional<std::string> Engine::extract(JSON request)
             }
         }
     }
+    locators_dirty = true;
     if (empty_object(manifest))
         return save(std::nullopt);
     if (!empty_object(next.getDictItem("regions")) || annotated(next.getDictItem("pages")))
@@ -916,8 +912,20 @@ std::optional<std::string> Engine::extract(JSON request)
 std::string Engine::save(std::optional<JSON> next)
 {
     prune_previews(document, managed_previews, next ? next->getDictItem("pages") : JSON::makeArray());
-    if (next)
-        compress(payload, encode(share_records(*next, budget), manifest_limit, budget.remaining), budget);
+    if (next) {
+        bool needs_share = locators_dirty;
+        if (!needs_share) {
+            auto regions = next->getDictItem("regions");
+            if (regions.isDictionary()) {
+                regions.forEachDictItem([&](const std::string&, JSON region) {
+                    if (!needs_share && !region.getDictItem("records").isNull())
+                        needs_share = true;
+                });
+            }
+        }
+        auto saved = needs_share ? share_records(*next, budget) : *next;
+        compress(payload, encode(saved, manifest_limit, budget.remaining), budget);
+    }
     Buffer output(pdf_limit, budget.remaining);
     QPDFWriter writer(document);
     writer.setOutputPipeline(&output);

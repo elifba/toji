@@ -3,6 +3,7 @@
 #include "pipeline.hh"
 #include <algorithm>
 #include <cairo-pdf.h>
+#include <charconv>
 #include <cmath>
 #include <exception>
 #include <librsvg/rsvg.h>
@@ -10,7 +11,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <regex>
 #include <set>
 #include <string_view>
 
@@ -224,11 +224,10 @@ namespace {
         }
         return false;
     }
-    std::string materialization_css(const std::map<xmlNode*, std::string>& owners)
+    std::string materialization_css(const std::set<xmlNode*>& hidden_owners)
     {
         std::string css;
-        for (const auto& [node, target] : owners) {
-            (void)target;
+        for (auto* node : hidden_owners) {
             auto id = attribute(node, "id");
             // CSS escapes make arbitrary authored use IDs safe in the materialization rule.
             css += '#';
@@ -247,6 +246,164 @@ namespace {
             css += " { display: inline !important; }\n";
         }
         return css;
+    }
+    bool is_ident_start(char c) noexcept { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
+    bool is_ident_char(char c) noexcept { return is_ident_start(c) || (c >= '0' && c <= '9') || c == '-'; }
+    bool is_ascii_space(char c) noexcept
+    {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
+    }
+    bool parse_selector(std::string_view expr, std::string_view& id, std::string_view& cls)
+    {
+        id = {};
+        cls = {};
+        if (expr.size() < 2 || expr[0] != '#' || !is_ident_start(expr[1]))
+            return false;
+        std::size_t pos = 2;
+        while (pos < expr.size() && is_ident_char(expr[pos]))
+            ++pos;
+        id = expr.substr(1, pos - 1);
+        if (pos == expr.size())
+            return true;
+        while (pos < expr.size() && is_ascii_space(expr[pos]))
+            ++pos;
+        if (pos == expr.size() || expr[pos] != '>')
+            return false;
+        ++pos;
+        while (pos < expr.size() && is_ascii_space(expr[pos]))
+            ++pos;
+        if (expr.substr(pos, 4) != "use.")
+            return false;
+        pos += 4;
+        if (pos == expr.size() || !is_ident_start(expr[pos]))
+            return false;
+        const auto cls_start = pos++;
+        while (pos < expr.size() && is_ident_char(expr[pos]))
+            ++pos;
+        if (pos != expr.size())
+            return false;
+        cls = expr.substr(cls_start, pos - cls_start);
+        return true;
+    }
+    bool contains_ci(std::string_view haystack, std::string_view needle) noexcept
+    {
+        if (needle.size() > haystack.size())
+            return false;
+        auto lower = [](char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+        for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+            bool match = true;
+            for (std::size_t j = 0; j < needle.size(); ++j)
+                if (lower(haystack[i + j]) != needle[j]) {
+                    match = false;
+                    break;
+                }
+            if (match)
+                return true;
+        }
+        return false;
+    }
+    bool css_selector_blocks_use_dedup(std::string_view css)
+    {
+        if (css.find('[') != css.npos || css.find('\\') != css.npos || contains_ci(css, "display")
+            || contains_ci(css, "visibility"))
+            return true;
+        int brace_depth = 0;
+        for (std::size_t i = 0; i < css.size(); ++i) {
+            const char c = css[i];
+            if (c == '{')
+                ++brace_depth;
+            else if (c == '}' && brace_depth > 0)
+                --brace_depth;
+            else if (brace_depth == 0) {
+                if (c == ':')
+                    return true;
+                if (c == 'u' && css.substr(i, 3) == "use") {
+                    const bool left_ok = (i == 0) || !is_ident_char(css[i - 1]);
+                    const bool right_ok = (i + 3 == css.size()) || !is_ident_char(css[i + 3]);
+                    if (left_ok && right_ok)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+    bool css_mentions_any(std::string_view css, std::string_view id, std::string_view class_attr)
+    {
+        if (css.empty())
+            return false;
+        if (!id.empty()) {
+            std::size_t pos = 0;
+            while ((pos = css.find('#', pos)) != css.npos) {
+                ++pos;
+                if (css.substr(pos, id.size()) == id) {
+                    const auto end = pos + id.size();
+                    if (end == css.size() || !is_ident_char(css[end]))
+                        return true;
+                }
+            }
+        }
+        constexpr std::string_view xml_space = " \t\r\n\f";
+        std::size_t pos = 0;
+        while (pos < class_attr.size()) {
+            pos = class_attr.find_first_not_of(xml_space, pos);
+            if (pos == class_attr.npos)
+                break;
+            auto end = class_attr.find_first_of(xml_space, pos);
+            auto token = class_attr.substr(pos, end == class_attr.npos ? class_attr.size() - pos : end - pos);
+            std::size_t cpos = 0;
+            while ((cpos = css.find('.', cpos)) != css.npos) {
+                ++cpos;
+                if (css.substr(cpos, token.size()) == token) {
+                    const auto tend = cpos + token.size();
+                    if (tend == css.size() || !is_ident_char(css[tend]))
+                        return true;
+                }
+            }
+            if (end == class_attr.npos)
+                break;
+            pos = end;
+        }
+        return false;
+    }
+    bool is_pure_translation_use(xmlNode* node, std::string& href_out)
+    {
+        if (!named(node, "use"))
+            return false;
+        href_out.clear();
+        for (auto* attr = node->properties; attr; attr = attr->next) {
+            if (!attr->name)
+                continue;
+            const std::string_view aname(reinterpret_cast<const char*>(attr->name));
+            const bool no_ns = !attr->ns;
+            const bool is_xlink
+                = attr->ns && attr->ns->href && xmlStrEqual(attr->ns->href, BAD_CAST "http://www.w3.org/1999/xlink");
+            if (aname == "id" && no_ns)
+                continue;
+            if (aname == "class" && no_ns)
+                continue;
+            if (aname == "href" && (no_ns || is_xlink)) {
+                XmlText val(xmlNodeListGetString(node->doc, attr->children, 1), xmlFree);
+                if (!val)
+                    return false;
+                href_out.assign(reinterpret_cast<const char*>(val.get()));
+                if (!href_out.starts_with('#') || href_out.size() < 2)
+                    return false;
+                continue;
+            }
+            if ((aname == "x" || aname == "y") && no_ns) {
+                XmlText val(xmlNodeListGetString(node->doc, attr->children, 1), xmlFree);
+                if (!val)
+                    return false;
+                const std::string_view sv(reinterpret_cast<const char*>(val.get()));
+                double parsed = 0;
+                auto [end, err] = std::from_chars(sv.data(), sv.data() + sv.size(), parsed);
+                if (err != std::errc {} || end != sv.data() + sv.size() || !std::isfinite(parsed))
+                    return false;
+                continue;
+            }
+            return false;
+        }
+        return !href_out.empty();
     }
     struct Run {
         std::vector<std::string> ids;
@@ -274,26 +431,23 @@ namespace {
         }
         void prepare(JSON targets, const std::string& bytes)
         {
-            static const std::regex selector(
-                "^#([A-Za-z_][A-Za-z0-9_-]*)(?:\\s*>\\s*use\\.([A-Za-z_][A-Za-z0-9_-]*))?$");
             for (const auto& [target, definition] : object(targets)) {
                 auto display = definition.getDictItem("display");
                 const bool declared_visible = display.isNull() || text(display) != "none";
                 for (const auto& choice : array(definition.getDictItem("selectors"))) {
-                    std::smatch match;
                     auto expression = text(choice);
+                    std::string_view sel_id, sel_cls;
                     require(
-                        std::regex_match(expression, match, selector), "Unsupported SVG selector.", "imprinter-error");
-                    auto parent = ids.find(match[1].str());
+                        parse_selector(expression, sel_id, sel_cls), "Unsupported SVG selector.", "imprinter-error");
+                    auto parent = ids.find(std::string(sel_id));
                     std::vector<xmlNode*> selected;
                     if (parent != ids.end()) {
-                        if (!match[2].matched)
+                        if (sel_cls.empty())
                             selected.push_back(parent->second);
                         else {
-                            auto want_class = match[2].str();
                             for (auto child = parent->second->children; child; child = child->next)
                                 if (child->type == XML_ELEMENT_NODE && named(child, "use")
-                                    && has_class(attribute(child, "class"), want_class))
+                                    && has_class(attribute(child, "class"), sel_cls))
                                     selected.push_back(child);
                         }
                     }
@@ -312,8 +466,19 @@ namespace {
                         require(!branches.contains(node), "Overlapping target selections.", "imprinter-error");
                         auto authored_id = attribute(node, "id");
                         require(!authored_id.empty(), "Selected use placements need authored IDs.", "imprinter-error");
-                        visibility_checks.emplace_back("#" + authored_id, declared_visible);
+                        bool add_check = true;
+                        if (declared_visible && !css_blocks_use_dedup) {
+                            std::string href;
+                            if (is_pure_translation_use(node, href)
+                                && !css_mentions_any(combined_css, authored_id, attribute(node, "class"))) {
+                                add_check = verified_use_templates.emplace(node->parent, std::move(href)).second;
+                            }
+                        }
+                        if (add_check)
+                            visibility_checks.emplace_back("#" + authored_id, declared_visible);
                         owners.emplace(node, target);
+                        if (!declared_visible)
+                            hidden_owners.insert(node);
                         for (auto ancestor = node->parent; ancestor; ancestor = ancestor->parent)
                             branches.insert(ancestor);
                     }
@@ -335,32 +500,38 @@ namespace {
                 require(visible == declared_visible, "Authored display must agree with source visibility.",
                     "imprinter-error");
             }
-            auto css = materialization_css(owners);
-            if (!css.empty()) {
+            if (!hidden_owners.empty()) {
+                auto css = materialization_css(hidden_owners);
                 GError* error = nullptr;
                 auto ok = rsvg_handle_set_stylesheet(
                     svg.get(), reinterpret_cast<const guint8*>(css.data()), css.size(), &error);
                 success(ok, error);
             }
         }
-        std::string paint(const Run& run, const Viewport& viewport, std::size_t& remaining) const
+        std::string paint_all(const Viewport& viewport, std::size_t& remaining) const
         {
+            if (runs.empty())
+                return {};
             detail::Buffer output(pdf_limit, remaining);
             Surface surface(cairo_pdf_surface_create_for_stream(write, &output, viewport.width, viewport.height),
                 cairo_surface_destroy);
             Context context(cairo_create(surface.get()), cairo_destroy);
-            cairo_scale(context.get(), viewport.scale, viewport.scale);
-            for (const auto& id : run.ids) {
-                GError* raw_error = nullptr;
-                auto selector = "#" + id;
-                auto ok = rsvg_handle_render_layer(
-                    svg.get(), context.get(), selector.c_str(), &viewport.rectangle, &raw_error);
-                std::unique_ptr<GError, decltype(&g_error_free)> error(raw_error, g_error_free);
-                if (output.failure)
-                    std::rethrow_exception(output.failure);
-                require(ok, error ? error->message : "SVG rendering failed.", "imprinter-error");
+            for (const auto& run : runs) {
+                cairo_save(context.get());
+                cairo_scale(context.get(), viewport.scale, viewport.scale);
+                for (const auto& id : run.ids) {
+                    GError* raw_error = nullptr;
+                    auto selector = "#" + id;
+                    auto ok = rsvg_handle_render_layer(
+                        svg.get(), context.get(), selector.c_str(), &viewport.rectangle, &raw_error);
+                    std::unique_ptr<GError, decltype(&g_error_free)> error(raw_error, g_error_free);
+                    if (output.failure)
+                        std::rethrow_exception(output.failure);
+                    require(ok, error ? error->message : "SVG rendering failed.", "imprinter-error");
+                }
+                cairo_restore(context.get());
+                cairo_show_page(context.get());
             }
-            cairo_show_page(context.get());
             cairo_surface_finish(surface.get());
             if (output.failure)
                 std::rethrow_exception(output.failure);
@@ -377,8 +548,12 @@ namespace {
         xmlNode* root {};
         std::map<std::string, xmlNode*> ids;
         std::map<xmlNode*, std::string> owners;
+        std::set<xmlNode*> hidden_owners;
         std::set<xmlNode*> branches;
         std::vector<std::pair<std::string, bool>> visibility_checks;
+        std::set<std::pair<xmlNode*, std::string>> verified_use_templates;
+        std::string combined_css;
+        bool css_blocks_use_dedup {false};
         bool source_ids_required {false};
         bool mutated {false};
         std::size_t nodes {0};
@@ -412,6 +587,10 @@ namespace {
                     std::string_view css(reinterpret_cast<const char*>(bytes.get()));
                     source_ids_required = source_ids_required || css.find('[') != css.npos || css.find('\\') != css.npos
                         || css.find("TojiSource") != css.npos;
+                    if (css_selector_blocks_use_dedup(css))
+                        css_blocks_use_dedup = true;
+                    combined_css.append(css);
+                    combined_css.push_back('\n');
                 }
                 require(!bytes || !compositing(reinterpret_cast<const char*>(bytes.get()), true),
                     "Compositing CSS is unsupported.", "imprinter-error");
@@ -449,8 +628,7 @@ namespace {
         }
     };
 }
-std::pair<double, double> render(const std::string& bytes, JSON targets, const ImprintOptions& options,
-    const std::function<void(std::string, const std::string&)>& consume)
+RenderedLayers render(const std::string& bytes, JSON targets, const ImprintOptions& options)
 {
     Source source(bytes);
     source.prepare(targets, bytes);
@@ -458,8 +636,13 @@ std::pair<double, double> render(const std::string& bytes, JSON targets, const I
     source.verify(viewport);
     require(source.runs.size() <= 65536, "Rendered source exceeds its limit.", "limit-exceeded");
     std::size_t remaining = pdf_limit;
+    RenderedLayers result;
+    result.width = viewport.width;
+    result.height = viewport.height;
+    result.pdf = source.paint_all(viewport, remaining);
+    result.targets.reserve(source.runs.size());
     for (const auto& run : source.runs)
-        consume(source.paint(run, viewport, remaining), run.target);
-    return {viewport.width, viewport.height};
+        result.targets.push_back(run.target);
+    return result;
 }
 }

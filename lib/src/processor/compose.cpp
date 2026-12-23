@@ -605,7 +605,7 @@ struct Engine::Composer {
             merged = std::const_pointer_cast<Index>(sources.begin()->second.engine->take_index());
         else if (!sources.empty()) {
             merged = std::make_shared<Index>();
-            constexpr std::size_t cache_limit = std::size_t {32} * 1024 * 1024;
+            constexpr std::size_t cache_limit = std::size_t {64} * 1024 * 1024;
             for (auto& [id, source] : sources) {
                 (void)id;
                 auto part = source.engine->take_index();

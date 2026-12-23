@@ -28,9 +28,15 @@ Artifact compose_bound(const std::string& plan, const Bindings& inputs);
 Resolution resolve_recipe_bound(const std::string& recipe, const Bindings& inputs, bool force);
 using Matrix = std::array<double, 6>;
 inline constexpr Matrix identity {1, 0, 0, 1, 0, 0};
-void require(bool, std::string_view, std::string_view code = "invalid-contract");
+[[noreturn]] void fail(std::string_view, std::string_view code = "invalid-contract");
+inline void require(bool ok, std::string_view message, std::string_view code = "invalid-contract")
+{
+    if (!ok) [[unlikely]]
+        fail(message, code);
+}
 std::string pointer(const std::string&);
 JSON parse(const std::string&, const std::string& source, std::size_t limit = json_limit);
+JSON parse_validated(std::string_view bytes);
 void identifier(const std::string&, std::string_view code = "invalid-contract");
 std::string text(JSON);
 double number(JSON);
@@ -38,15 +44,28 @@ double pdf_number(std::string_view);
 std::string decimal(double);
 std::vector<JSON> array(JSON);
 std::map<std::string, JSON> object(JSON);
+template <class Function> void for_each_member(JSON item, Function&& fn)
+{
+    require(item.isDictionary(), "Expected an object.");
+    item.forEachDictItem([&](const std::string& raw, JSON child) {
+        if (raw.find('\\') == raw.npos)
+            fn(raw, child);
+        else
+            fn(text(JSON::parse("\"" + raw + "\"")), child);
+    });
+}
 bool empty_array(JSON);
 bool empty_object(JSON);
 bool has_member(JSON, std::string_view key);
 JSON member(JSON, const std::string& key);
+std::uint64_t fields_mask(
+    JSON, std::initializer_list<std::string_view> required, std::initializer_list<std::string_view> optional = {});
 std::set<std::string> fields(JSON, const std::set<std::string>& required, const std::set<std::string>& optional = {});
 void annotations(JSON, const std::set<std::string>& present);
 JSON dictionary(std::initializer_list<std::pair<std::string, JSON>>);
 std::string encode(JSON, std::size_t limit, std::size_t& remaining);
 std::string encode(JSON, std::size_t limit);
+std::string flate_fast(std::string_view data, std::size_t max_bytes, std::size_t& remaining);
 bool equal(JSON, JSON);
 std::string sha256(std::string_view);
 bool blank(const std::string&);

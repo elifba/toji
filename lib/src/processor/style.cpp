@@ -6,13 +6,6 @@
 #include <utility>
 
 namespace toji::detail {
-static std::vector<std::string> components(JSON color)
-{
-    std::vector<std::string> result;
-    for (const auto& item : array(color.getDictItem("operands")))
-        result.push_back(text(item));
-    return result;
-}
 static std::vector<std::string> rgb(JSON value)
 {
     auto hex = text(value);
@@ -22,54 +15,78 @@ static std::vector<std::string> rgb(JSON value)
         result.push_back(decimal(std::stoi(hex.substr(i, 2), nullptr, 16) / 255.0));
     return result;
 }
-static Style compute_style(const Record& record, const std::map<std::string, JSON>& selected)
+static Style compute_style(const Record& record, const ParsedBaseline& b, const std::map<std::string, JSON>& selected)
 {
-    auto b = record.baseline;
-    Style result {text(b.getDictItem("width")), text(b.getDictItem("stroke").getDictItem("operator")),
-        text(b.getDictItem("fill").getDictItem("operator")), text(b.getDictItem("paint")),
-        text(b.getDictItem("strokeOpacity")), text(b.getDictItem("fillOpacity")), components(b.getDictItem("stroke")),
-        components(b.getDictItem("fill"))};
+    Style result;
+    result.width = b.width;
+    result.stroke_op = b.stroke_op;
+    result.fill_op = b.fill_op;
+    result.paint = b.paint;
+    result.stroke_alpha = b.stroke_alpha;
+    result.fill_alpha = b.fill_alpha;
+    result.stroke = b.stroke;
+    result.fill = b.fill;
+    result.width_num = b.width_num;
+    result.stroke_alpha_num = b.stroke_alpha_num;
+    result.fill_alpha_num = b.fill_alpha_num;
+    result.stroke_nums = b.stroke_nums;
+    result.fill_nums = b.fill_nums;
     for (const auto& [property, choice] : selected) {
         if (property == "stroke-width") {
             auto physical = number(choice);
             auto local = physical * (72.0 / 25.4) / record.unit / record.scale;
             require(std::isfinite(local) && local > 0, "Unrepresentable physical width.", "unsupported-context");
             result.width = decimal(local);
-            require(pdf_number(result.width) > 0
-                    && std::abs(pdf_number(result.width) * record.scale * record.unit * (25.4 / 72.0) - physical)
-                        <= 1e-8,
+            result.width_num = pdf_number(result.width);
+            require(result.width_num > 0
+                    && std::abs(result.width_num * record.scale * record.unit * (25.4 / 72.0) - physical) <= 1e-8,
                 "Physical width cannot be serialized accurately.", "unsupported-context");
         } else if (property == "stroke-color") {
             result.stroke_op = "RG";
             result.stroke = rgb(choice);
+            for (std::size_t i = 0; i < result.stroke.size(); ++i)
+                result.stroke_nums[i] = pdf_number(result.stroke[i]);
         } else if (property == "fill-color") {
             result.fill_op = "rg";
             result.fill = rgb(choice);
-        } else if (property == "stroke-opacity")
+            for (std::size_t i = 0; i < result.fill.size(); ++i)
+                result.fill_nums[i] = pdf_number(result.fill[i]);
+        } else if (property == "stroke-opacity") {
             result.stroke_alpha = decimal(number(choice));
-        else if (property == "fill-opacity")
+            result.stroke_alpha_num = pdf_number(result.stroke_alpha);
+        } else if (property == "fill-opacity") {
             result.fill_alpha = decimal(number(choice));
+            result.fill_alpha_num = pdf_number(result.fill_alpha);
+        }
     }
-    if (record.fill == FillKind::latent && pdf_number(result.fill_alpha) > 0) {
+    if (record.fill == FillKind::latent && result.fill_alpha_num > 0) {
         result.paint = result.paint == "s" ? "b" : "B";
-        if (text(b.getDictItem("fillRule")) == "evenodd")
+        if (b.fill_rule == "evenodd")
             result.paint += '*';
     }
-    auto display = selected.contains("display") ? text(selected.at("display")) : text(b.getDictItem("display"));
-    if (display == "none")
+    auto display = selected.contains("display") ? text(selected.at("display")) : b.display;
+    if (display == "none") {
         result.stroke_alpha = result.fill_alpha = "0";
-    result.width_num = pdf_number(result.width);
-    result.stroke_alpha_num = pdf_number(result.stroke_alpha);
-    result.fill_alpha_num = pdf_number(result.fill_alpha);
-    for (std::size_t i = 0; i < result.stroke.size(); ++i)
-        result.stroke_nums[i] = pdf_number(result.stroke[i]);
-    for (std::size_t i = 0; i < result.fill.size(); ++i)
-        result.fill_nums[i] = pdf_number(result.fill[i]);
+        result.stroke_alpha_num = result.fill_alpha_num = 0;
+    }
+    result.base_prefix = result.width + " w ";
+    for (const auto& n : result.stroke) {
+        result.base_prefix += n;
+        result.base_prefix += ' ';
+    }
+    result.base_prefix += result.stroke_op;
+    result.base_prefix += ' ';
+    for (const auto& n : result.fill) {
+        result.base_prefix += n;
+        result.base_prefix += ' ';
+    }
+    result.base_prefix += result.fill_op;
+    result.base_prefix += ' ';
     return result;
 }
 const Style& Engine::paint_style(const Record& record, bool editing)
 {
-    auto key = std::make_tuple(record.target_idx, record.baseline_key, record.fill, record.scale, record.unit, editing);
+    StyleKey key {record.target_idx, record.baseline_key, record.fill, editing, record.scale, record.unit};
     auto found = styles.find(key);
     if (found != styles.end())
         return found->second;
@@ -80,30 +97,28 @@ const Style& Engine::paint_style(const Record& record, bool editing)
     if (record.fill == FillKind::none)
         for (auto property : {"fill-color", "fill-opacity"})
             selected.erase(property);
-    return styles.emplace(key, compute_style(record, selected)).first->second;
+    return styles.emplace(key, compute_style(record, parsed_baselines[record.baseline_key], selected)).first->second;
 }
 std::optional<JSON> Engine::baseline(const Record& record, const std::string& property)
 {
-    auto b = record.baseline;
+    const auto& b = parsed_baselines[record.baseline_key];
     if (property == "display")
-        return b.getDictItem("display");
+        return JSON::makeString(b.display);
     if (property == "stroke-width") {
-        auto width = pdf_number(text(b.getDictItem("width")));
+        auto width = b.width_num;
         auto physical = width * record.scale * record.unit * (25.4 / 72.0);
         if (!std::isfinite(physical) || (width > 0 && physical == 0))
             return std::nullopt;
         return JSON::makeNumber(decimal(physical));
     }
     if (property == "stroke-opacity" || property == "fill-opacity")
-        return JSON::makeNumber(
-            decimal(pdf_number(text(b.getDictItem(property == "stroke-opacity" ? "strokeOpacity" : "fillOpacity")))));
-    auto values = components(b.getDictItem(property == "stroke-color" ? "stroke" : "fill"));
-    if (values.size() == 1)
-        values.resize(3, values.front());
+        return JSON::makeNumber(decimal(property == "stroke-opacity" ? b.stroke_alpha_num : b.fill_alpha_num));
+    const auto& values = property == "stroke-color" ? b.stroke_nums : b.fill_nums;
+    const auto count = property == "stroke-color" ? b.stroke.size() : b.fill.size();
     std::ostringstream hex;
     hex << '#' << std::uppercase << std::hex << std::setfill('0');
-    for (const auto& encoded : values) {
-        auto n = pdf_number(encoded);
+    for (std::size_t i = 0; i < (count == 1 ? 3 : count); ++i) {
+        auto n = count == 1 ? values[0] : values[i];
         auto byte = std::round(n * 255);
         if (byte / 255.0 != n)
             return std::nullopt;
@@ -140,15 +155,15 @@ JSON Engine::summary(const std::string& id, JSON parameter)
         auto candidate = baseline(record, property);
         auto raw = candidate ? candidate->unparse() : "";
         if (!candidate && property == "stroke-width") {
-            raw = decimal(pdf_number(text(record.baseline.getDictItem("width")))) + " " + decimal(record.scale) + " "
+            raw = decimal(parsed_baselines[record.baseline_key].width_num) + " " + decimal(record.scale) + " "
                 + decimal(record.unit);
         } else if (!candidate) {
-            auto color = components(record.baseline.getDictItem(property == "stroke-color" ? "stroke" : "fill"));
-            if (color.size() == 1)
-                color.resize(3, color.front());
+            const auto& b = parsed_baselines[record.baseline_key];
+            const auto& nums = property == "stroke-color" ? b.stroke_nums : b.fill_nums;
+            const auto n = property == "stroke-color" ? b.stroke.size() : b.fill.size();
             raw.clear();
-            for (const auto& n : color)
-                raw += decimal(pdf_number(n)) + " ";
+            for (std::size_t i = 0; i < (n == 1 ? 3 : n); ++i)
+                raw += decimal(n == 1 ? nums[0] : nums[i]) + " ";
         }
         if (candidate && !colors.empty()) {
             auto canonical = text(*candidate);
@@ -224,6 +239,7 @@ void Engine::update(JSON next, const std::set<std::size_t>* active_pages)
     traverse(true, active_pages);
     if (std::any_of(region_locator_changed.begin(), region_locator_changed.end(),
             [](std::uint8_t changed) { return changed != 0; })) {
+        locators_dirty = true;
         auto updated_regions = copy_object(next.getDictItem("regions"));
         for (std::size_t rid = 0; rid < region_names.size(); ++rid) {
             if (!region_locator_changed[rid])

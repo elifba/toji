@@ -35,22 +35,19 @@ static bool is_alpha_dict(Object alpha)
 {
     if (!alpha.isDictionary())
         return false;
-    std::size_t keys = 0;
-    for (const auto& [key, val] : alpha.ditems()) {
-        if (val.isNull())
-            continue;
-        if (key != "/Type" && key != "/CA" && key != "/ca")
+    if (!alpha.getKey("/Type").isNameAndEquals("/ExtGState") || !alpha.getKey("/CA").isNumber()
+        || !alpha.getKey("/ca").isNumber())
+        return false;
+    for (const auto& key : alpha.getKeys()) {
+        if (key != "/Type" && key != "/CA" && key != "/ca" && !alpha.getKey(key).isNull())
             return false;
-        ++keys;
     }
-    return keys == 3 && alpha.getKey("/Type").isNameAndEquals("/ExtGState") && alpha.getKey("/CA").isNumber()
-        && alpha.getKey("/ca").isNumber();
+    return true;
 }
-void Engine::verify_marker(Object resources, const std::string& key, bool editing)
+void Engine::verify_marker(Object properties, const std::string& key)
 {
-    auto properties = resources.getKey("/Properties");
     require(properties.isDictionary(), "Missing marker properties.");
-    if (!editing && properties.isIndirect()) {
+    if (properties.isIndirect()) {
         auto gen = properties.getObjGen();
         auto found = verified_markers.find(gen);
         if (found != verified_markers.end() && found->second.contains(key))
@@ -80,157 +77,151 @@ static Matrix normalize_matrix(Matrix matrix) noexcept
             value = 0;
     return matrix;
 }
-void Engine::record_path_key(std::string_view path_key, const Matrix& matrix, bool latent)
+void Engine::record_path_ref(const std::shared_ptr<const Content>& content, std::uint32_t start, std::uint32_t end,
+    std::uint64_t hash, const Matrix& matrix, bool latent)
 {
     auto normalized = normalize_matrix(matrix);
+    PathHashKey key {normalized, hash};
     auto& bucket = latent ? latent_paths : fills;
-    if (bucket.emplace(PathKey {normalized, path_key}).second) {
+    auto& refs = bucket[key];
+    if (refs.empty()) {
         budget.consume(64);
         if (recording_form)
             recording_path_bytes += 64;
     }
+    const bool already = std::any_of(refs.begin(), refs.end(), [&](const PathRef& existing) {
+        return existing.content.get() == content.get() && existing.start == start && existing.end == end;
+    });
+    if (!already)
+        refs.push_back({content, start, end, hash});
     if (recording_form) {
-        budget.consume(path_key.size());
-        recording_path_bytes += path_key.size();
         auto& recorded = latent ? recording_form->latents : recording_form->fills;
-        recorded.push_back({normalized, std::string(path_key)});
+        recorded.push_back({normalized, {content, start, end, hash}});
     }
 }
-void Engine::record_path(
-    const std::vector<Operation>& ops, std::size_t start, std::size_t end, const Matrix& matrix, bool latent)
+std::string_view Engine::inspect(Record& record, const std::shared_ptr<const Content>& content_ptr, std::size_t begin,
+    std::size_t end, Object states, const State& state,
+    std::unordered_map<std::string, std::pair<double, double>>& alphas, std::map<std::string, std::string>& alpha_keys,
+    std::size_t& next_alpha, std::vector<Replacement>& replacements, bool editing)
 {
-    auto normalized = normalize_matrix(matrix);
-    auto key = path_geometry(ops, start, end);
-    auto& bucket = latent ? latent_paths : fills;
-    std::string_view stored;
-    if (auto found = bucket.find(PathKey {normalized, key}); found != bucket.end())
-        stored = found->path;
-    else {
-        budget.consume(key.size());
-        if (recording_form)
-            recording_path_bytes += key.size();
-        page_path_storage.push_back(std::move(key));
-        stored = page_path_storage.back();
-    }
-    record_path_key(stored, normalized, latent);
-}
-std::string Engine::inspect(Record& record, const Content& content, std::size_t begin, std::size_t end,
-    Object resources, const State& state, std::map<std::string, std::pair<double, double>>& alphas,
-    std::map<std::string, std::string>& alpha_keys, std::size_t& next_alpha, std::vector<Replacement>& replacements,
-    bool editing)
-{
+    const auto& content = *content_ptr;
     const auto& ops = content.operations;
     require(state.supported(), "Unsupported editable painting context.", "unsupported-context");
     require(state.colors_supported, "Default color-space replacement is unsupported.", "unsupported-context");
     if (target_width_bound[record.target_idx] && record.strokes)
         record.scale = uniform_scale(state.matrix);
-    auto original_paint = text(record.baseline.getDictItem("paint"));
+    const auto& original_paint = parsed_baselines[record.baseline_key].paint;
     const auto& expected = paint_style(record, false);
-    std::string alpha_name;
-    auto scope_it = content.scopes.find(begin);
-    if (scope_it != content.scopes.end()) {
-        const auto& scope = scope_it->second;
+    std::string_view alpha_name;
+    const auto scope_idx = ops[begin].scope_idx;
+    if (scope_idx >= 0) {
+        const auto& scope = content.scopes[static_cast<std::size_t>(scope_idx)];
         if (record.fill == FillKind::latent) {
             bool implicit_close = original_paint == "s" || original_paint == "b" || original_paint == "b*";
             require(implicit_close ? scope.closed_implicit : scope.closed_plain, "Open subpath cannot acquire fill.");
         }
         if (!editing && record.fill != FillKind::none && latent_pages.contains(record.page))
-            record_path_key(scope.path_key, state.matrix, record.fill == FillKind::latent);
+            record_path_ref(content_ptr, static_cast<std::uint32_t>(begin + 6), static_cast<std::uint32_t>(end - 2),
+                path_geometry_hash(content, begin + 6, end - 2), state.matrix, record.fill == FillKind::latent);
         require(scope.stroke_count == expected.stroke.size(),
-            "Invalid operand count for " + std::string(ops[begin + 3].op), "pdf-syntax");
-        require(scope.fill_count == expected.fill.size(), "Invalid operand count for " + std::string(ops[begin + 4].op),
-            "pdf-syntax");
-        require(ops[begin + 3].op == expected.stroke_op && ops[begin + 4].op == expected.fill_op
-                && ops[end - 2].op == expected.paint && scope.width == expected.width_num,
+            "Invalid operand count for " + std::string(op_view(content, ops[begin + 3])), "pdf-syntax");
+        require(scope.fill_count == expected.fill.size(),
+            "Invalid operand count for " + std::string(op_view(content, ops[begin + 4])), "pdf-syntax");
+        require(op_view(content, ops[begin + 3]) == expected.stroke_op
+                && op_view(content, ops[begin + 4]) == expected.fill_op
+                && op_view(content, ops[end - 2]) == expected.paint && scope.width == expected.width_num,
             "Current paint disagrees with saved choices.");
         for (std::size_t i = 0; i < expected.stroke.size(); ++i)
             require(scope.stroke[i] == expected.stroke_nums[i], "Current stroke color disagrees with saved choices.");
         for (std::size_t i = 0; i < expected.fill.size(); ++i)
             require(scope.fill[i] == expected.fill_nums[i], "Current fill color disagrees with saved choices.");
-        alpha_name = *scope.alpha_name;
+        alpha_name = operand_name_at(content, ops[begin + 5].op_begin);
     } else {
         require(end >= begin + 9, "Incomplete paint scope.");
-        require(ops[begin + 1].op == "q" && ops[begin + 2].op == "w"
-                && (ops[begin + 3].op == "G" || ops[begin + 3].op == "RG")
-                && (ops[begin + 4].op == "g" || ops[begin + 4].op == "rg") && ops[begin + 5].op == "gs"
-                && paint_op(ops[end - 2].op) && ops[end - 1].op == "Q",
+        require(ops[begin + 1].kind == OpKind::q && ops[begin + 2].kind == OpKind::w
+                && (ops[begin + 3].kind == OpKind::G || ops[begin + 3].kind == OpKind::RG)
+                && (ops[begin + 4].kind == OpKind::g || ops[begin + 4].kind == OpKind::rg)
+                && ops[begin + 5].kind == OpKind::gs && is_paint_kind(ops[end - 2].kind)
+                && ops[end - 1].kind == OpKind::Q,
             "Invalid paint-scope grammar.");
-        count(ops[begin + 1], 0);
-        count(ops[begin + 2], 1);
-        count(ops[begin + 5], 1);
-        count(ops[end - 2], 0);
-        count(ops[end - 1], 0);
-        count(ops[end], 0);
-        std::vector<bool> closed;
+        count(content, ops[begin + 1], 0);
+        count(content, ops[begin + 2], 1);
+        count(content, ops[begin + 5], 1);
+        count(content, ops[end - 2], 0);
+        count(content, ops[end - 1], 0);
+        count(content, ops[end], 0);
+        bool has_subpath = false;
+        bool all_prev_closed = true;
+        bool last_closed = false;
         for (std::size_t i = begin + 6; i < end - 2; ++i) {
             const auto& op = ops[i];
-            require(path_op(op.op), "Non-path operation inside paint scope.");
-            auto n = op.op == "m" || op.op == "l"               ? 2
-                : op.op == "c"                                  ? 6
-                : op.op == "v" || op.op == "y" || op.op == "re" ? 4
-                                                                : 0;
-            count(op, n);
-            for (int j = 0; j < n; ++j)
-                operand(op, j);
+            require(is_path_kind(op.kind), "Non-path operation inside paint scope.");
+            const auto n = path_arity(op.kind);
+            count(content, op, n);
+            for (std::uint8_t j = 0; j < n; ++j)
+                operand(content, op, j);
             if (empty_move(ops, i, end - 2))
                 continue;
-            if (op.op == "m" || op.op == "re")
-                closed.push_back(op.op == "re");
-            else {
-                require(!closed.empty(), "Path has no current subpath.");
-                closed.back() = op.op == "h";
+            if (op.kind == OpKind::m || op.kind == OpKind::re) {
+                if (has_subpath && !last_closed)
+                    all_prev_closed = false;
+                has_subpath = true;
+                last_closed = (op.kind == OpKind::re);
+            } else {
+                require(has_subpath, "Path has no current subpath.");
+                last_closed = (op.kind == OpKind::h);
             }
         }
-        require(!closed.empty(), "Empty paint path.");
-        if (ops[end - 3].op != "m" && (original_paint == "s" || original_paint == "b" || original_paint == "b*"))
-            closed.back() = true;
+        require(has_subpath, "Empty paint path.");
+        if (ops[end - 3].kind != OpKind::m
+            && (original_paint == "s" || original_paint == "b" || original_paint == "b*"))
+            last_closed = true;
         if (record.fill == FillKind::latent)
-            require(std::all_of(closed.begin(), closed.end(), [](bool v) { return v; }),
-                "Open subpath cannot acquire fill.");
+            require(all_prev_closed && last_closed, "Open subpath cannot acquire fill.");
         if (!editing && record.fill != FillKind::none && latent_pages.contains(record.page))
-            record_path(ops, begin + 6, end - 2, state.matrix, record.fill == FillKind::latent);
-        count(ops[begin + 3], expected.stroke.size());
-        count(ops[begin + 4], expected.fill.size());
-        require(ops[begin + 3].op == expected.stroke_op && ops[begin + 4].op == expected.fill_op
-                && ops[end - 2].op == expected.paint && operand(ops[begin + 2], 0) == expected.width_num,
+            record_path_ref(content_ptr, static_cast<std::uint32_t>(begin + 6), static_cast<std::uint32_t>(end - 2),
+                path_geometry_hash(content, begin + 6, end - 2), state.matrix, record.fill == FillKind::latent);
+        count(content, ops[begin + 3], expected.stroke.size());
+        count(content, ops[begin + 4], expected.fill.size());
+        require(op_view(content, ops[begin + 3]) == expected.stroke_op
+                && op_view(content, ops[begin + 4]) == expected.fill_op
+                && op_view(content, ops[end - 2]) == expected.paint
+                && operand(content, ops[begin + 2], 0) == expected.width_num,
             "Current paint disagrees with saved choices.");
         for (std::size_t i = 0; i < expected.stroke.size(); ++i)
-            require(operand(ops[begin + 3], i) == expected.stroke_nums[i],
+            require(operand(content, ops[begin + 3], i) == expected.stroke_nums[i],
                 "Current stroke color disagrees with saved choices.");
         for (std::size_t i = 0; i < expected.fill.size(); ++i)
-            require(operand(ops[begin + 4], i) == expected.fill_nums[i],
+            require(operand(content, ops[begin + 4], i) == expected.fill_nums[i],
                 "Current fill color disagrees with saved choices.");
-        alpha_name = name(ops[begin + 5], 0);
+        alpha_name = operand_name(content, ops[begin + 5], 0);
     }
-    auto states = resources.getKey("/ExtGState");
     std::pair<double, double> actual;
     bool hit = false;
-    if (!editing) {
-        if (auto cached = alphas.find(alpha_name); cached != alphas.end()) {
-            actual = cached->second;
-            hit = true;
-        } else if (states.isIndirect()) {
-            if (auto dict_it = resource_alphas.find(states.getObjGen()); dict_it != resource_alphas.end())
-                if (auto found = dict_it->second.find(alpha_name); found != dict_it->second.end()) {
-                    actual = found->second;
-                    hit = true;
-                }
-        }
+    std::string alpha_str(alpha_name);
+    if (auto cached = alphas.find(alpha_str); cached != alphas.end()) {
+        actual = cached->second;
+        hit = true;
+    } else if (!editing && states.isIndirect()) {
+        if (auto dict_it = resource_alphas.find(states.getObjGen()); dict_it != resource_alphas.end())
+            if (auto found = dict_it->second.find(alpha_str); found != dict_it->second.end()) {
+                actual = found->second;
+                hit = true;
+            }
     }
     if (!hit) {
         require(states.isDictionary(), "Missing alpha resources.");
-        auto alpha = states.getKey(alpha_name);
+        auto alpha = states.getKey(alpha_str);
         require(is_alpha_dict(alpha), "Invalid paint alpha resource.");
         actual = {alpha.getKey("/CA").getNumericValue(), alpha.getKey("/ca").getNumericValue()};
-        // Reading keeps this owner's resources immutable; editing must observe every replacement.
-        if (!editing && alpha_name.size() <= 4096) {
+        if (alpha_str.size() <= 4096) {
             if (alphas.size() < 256)
-                alphas.emplace(alpha_name, actual);
-            if (states.isIndirect()
+                alphas.emplace(alpha_str, actual);
+            if (!editing && states.isIndirect()
                 && (resource_alphas.size() < 4096 || resource_alphas.contains(states.getObjGen()))) {
                 auto& bucket = resource_alphas[states.getObjGen()];
                 if (bucket.size() < 256)
-                    bucket.emplace(alpha_name, actual);
+                    bucket.emplace(alpha_str, actual);
             }
         }
     }
@@ -243,7 +234,8 @@ std::string Engine::inspect(Record& record, const Content& content, std::size_t 
         && next.stroke_op == expected.stroke_op && next.fill_op == expected.fill_op && next.paint == expected.paint
         && next.stroke_alpha == expected.stroke_alpha && next.fill_alpha == expected.fill_alpha)
         return alpha_name;
-    std::string key = alpha_name;
+    std::string_view key = alpha_name;
+    std::string allocated_key;
     if (next.stroke_alpha != expected.stroke_alpha || next.fill_alpha != expected.fill_alpha) {
         auto replacement_alpha = Object::newDictionary();
         replacement_alpha.replaceKey("/Type", Object::newName("/ExtGState"));
@@ -262,30 +254,27 @@ std::string Engine::inspect(Record& record, const Content& content, std::size_t 
         else {
             while (states.hasKey("/TojiAlpha" + std::to_string(next_alpha)))
                 ++next_alpha;
-            key = "/TojiAlpha" + std::to_string(next_alpha++);
-            states.replaceKey(key, replacement_alpha);
-            alpha_keys.emplace(std::move(signature), key);
+            allocated_key = "/TojiAlpha" + std::to_string(next_alpha++);
+            states.replaceKey(allocated_key, replacement_alpha);
+            if (alphas.size() < 256)
+                alphas.emplace(allocated_key, std::make_pair(next.stroke_alpha_num, next.fill_alpha_num));
+            key = alpha_keys.emplace(std::move(signature), std::move(allocated_key)).first->second;
         }
     }
-    std::string prefix = next.width + " w ";
-    for (const auto& n : next.stroke)
-        prefix += n + " ";
-    prefix += next.stroke_op + " ";
-    for (const auto& n : next.fill)
-        prefix += n + " ";
-    prefix += next.fill_op + " " + key + " gs";
-    replacements.push_back({ops[begin + 2].begin, ops[begin + 5].end, prefix});
+    std::string prefix;
+    prefix.reserve(next.base_prefix.size() + key.size() + 3);
+    prefix += next.base_prefix;
+    prefix += key;
+    prefix += " gs";
+    replacements.push_back({ops[begin + 2].begin, ops[begin + 5].end, std::move(prefix)});
     replacements.push_back({ops[end - 2].begin, ops[end - 2].end, next.paint});
     return key;
 }
 std::size_t content_cache_bytes(const Content& content)
 {
-    auto size = sizeof(Content) + content.bytes->capacity() + content.operations.capacity() * sizeof(Operation)
-        + content.operands.capacity() * sizeof(Operand)
-        + content.ends.size() * (sizeof(std::size_t) * 2 + sizeof(void*) * 4) + content.scope_bytes;
-    for (const auto& key : content.names)
-        size += sizeof(std::string) + key.capacity() + sizeof(void*) * 4;
-    return size;
+    return sizeof(Content) + content.bytes->capacity() + content.operations.capacity() * sizeof(Operation)
+        + content.operands.capacity() * sizeof(Operand) + content.scopes.capacity() * sizeof(PaintScope)
+        + content.long_op_lens.size() * (sizeof(std::uint32_t) * 2 + sizeof(void*) * 2) + content.decoded_name_bytes;
 }
 std::shared_ptr<const Content> Engine::parsed(const std::string& data)
 {
@@ -302,7 +291,7 @@ std::shared_ptr<const Content> Engine::parsed(const std::string& data)
         result = std::make_shared<Content>(tokenize(data));
     const auto size = content_cache_bytes(*result);
     // Retain visited syntax so obsolete input streams cannot crowd out the output.
-    constexpr std::size_t cache_limit = std::size_t {32} * 1024 * 1024;
+    constexpr std::size_t cache_limit = std::size_t {64} * 1024 * 1024;
     if (size <= cache_limit - index.bytes) {
         index.contents.emplace(*result->bytes, result);
         index.bytes += size;
@@ -324,7 +313,7 @@ std::shared_ptr<const Content> Engine::stream_content(Object stream)
         decoded_streams.emplace(stream.getObjGen(), content);
     return content;
 }
-Object Engine::styled_form(Object original, const std::string& data, Object resources)
+static std::string form_attributes_key(Object original, Object resources, std::size_t limit)
 {
     auto attributes = original.getDict().unsafeShallowCopy();
     auto signature = resources.unsafeShallowCopy();
@@ -344,30 +333,65 @@ Object Engine::styled_form(Object original, const std::string& data, Object reso
     attributes.replaceKey("/Resources", signature);
     for (auto key : {"/Length", "/Filter", "/DecodeParms"})
         attributes.removeKey(key);
+    return encode(attributes.getJSON(2), limit);
+}
+Object Engine::styled_form(Object original, const std::string& data, Object resources)
+{
     constexpr std::size_t cache_limit = std::size_t {8} * 1024 * 1024;
-    std::optional<std::pair<std::string, std::string>> key;
+    auto orig_dict = original.getDict();
     // Tagged Forms retain their own structure-tree identity.
-    if (!attributes.hasKey("/StructParent") && !attributes.hasKey("/StructParents") && data.size() <= cache_limit) {
-        try {
-            key.emplace(encode(attributes.getJSON(2), cache_limit - data.size()), data);
-        } catch (const Error& error) {
-            if (error.code() != "limit-exceeded")
-                throw;
+    const bool cacheable
+        = !orig_dict.hasKey("/StructParent") && !orig_dict.hasKey("/StructParents") && data.size() <= cache_limit;
+    if (cacheable) {
+        auto found = forms.find(data);
+        if (found != forms.end()) {
+            std::string incoming_key;
+            bool have_incoming = false;
+            try {
+                incoming_key = form_attributes_key(original, resources, cache_limit - data.size());
+                have_incoming = true;
+            } catch (const Error& error) {
+                if (error.code() != "limit-exceeded")
+                    throw;
+            }
+            if (have_incoming) {
+                for (auto& entry : found->second) {
+                    if (entry.attr_key.empty()) {
+                        try {
+                            auto computed
+                                = form_attributes_key(entry.original, entry.resources, cache_limit - data.size());
+                            if (computed.size() <= cache_limit - form_bytes) {
+                                form_bytes += computed.size();
+                                entry.attr_key = std::move(computed);
+                            } else
+                                continue;
+                        } catch (const Error& error) {
+                            if (error.code() != "limit-exceeded")
+                                throw;
+                            continue;
+                        }
+                    }
+                    if (entry.attr_key == incoming_key)
+                        return entry.result;
+                }
+            }
         }
     }
-    if (key) {
-        auto found = forms.find(*key);
-        if (found != forms.end())
-            return found->second;
-    }
-    auto result = original.copyStream();
-    result.getDict().replaceKey("/Resources", resources);
+    auto dict = orig_dict.shallowCopy();
+    dict.replaceKey("/Resources", resources);
+    dict.removeKey("/Length");
+    dict.removeKey("/Filter");
+    dict.removeKey("/DecodeParms");
+    auto result = document.newStream();
+    result.replaceDict(dict);
     compress(result, data, budget);
-    if (key) {
-        auto size = key->first.size() + key->second.size() + sizeof(*key) + sizeof(Object) + sizeof(void*) * 4;
-        if (size <= cache_limit - form_bytes) {
-            form_bytes += size;
-            forms.emplace(std::move(*key), result);
+    if (cacheable) {
+        auto found = forms.find(data);
+        const std::size_t entry_size
+            = sizeof(CachedForm) + (found == forms.end() ? data.size() + sizeof(void*) * 4 : 0);
+        if (entry_size <= cache_limit - form_bytes) {
+            form_bytes += entry_size;
+            forms[data].push_back({original, resources, {}, result});
         }
     }
     return result;
@@ -386,13 +410,12 @@ static Matrix parse_form_matrix(Object dict, const Matrix& parent)
     }
     return multiply(parent, local);
 }
-static void apply_extgstate(
-    const Operation& op, Object resources, State& state, std::set<std::string>& used_states, bool editing)
+static void apply_extgstate(const Content& content, const Operation& op, Object extgstate_dict, State& state,
+    std::unordered_set<std::string_view>& used_states, bool editing)
 {
-    count(op, 1);
-    auto states = resources.getKeyIfDict("/ExtGState");
-    auto alpha_key = name(op, 0);
-    auto alpha = states.getKeyIfDict(alpha_key);
+    count(content, op, 1);
+    auto alpha_key = operand_name(content, op, 0);
+    auto alpha = extgstate_dict.getKeyIfDict(std::string(alpha_key));
     if (editing)
         used_states.insert(alpha_key);
     require(alpha.isDictionary(), "Missing graphics-state resource.", "pdf-syntax");
@@ -441,10 +464,12 @@ static std::string apply_stream_replacements(
 struct Engine::FormTraversal {
     FormTraversal(Engine& engine, const std::shared_ptr<const Content>& content, Object resources,
         std::optional<std::size_t> region, const std::vector<Step>& path, std::size_t page, double unit, bool editing,
-        std::size_t depth, bool* locator_changed)
+        std::size_t depth, bool* locator_changed, bool* resources_changed)
         : engine(engine)
         , content(content)
         , resources(resources)
+        , properties_dict(resources.getKey("/Properties"))
+        , extgstate_dict(resources.getKey("/ExtGState"))
         , region(region)
         , path(path)
         , page(page)
@@ -452,11 +477,14 @@ struct Engine::FormTraversal {
         , editing(editing)
         , depth(depth)
         , locator_changed(locator_changed)
+        , resources_changed(resources_changed)
     {
     }
     Engine& engine;
     const std::shared_ptr<const Content>& content;
     Object resources;
+    Object properties_dict;
+    Object extgstate_dict;
     std::optional<std::size_t> region;
     const std::vector<Step>& path;
     std::size_t page {0};
@@ -464,15 +492,19 @@ struct Engine::FormTraversal {
     bool editing {false};
     std::size_t depth {0};
     bool* locator_changed {nullptr};
+    bool* resources_changed {nullptr};
     const std::unordered_map<std::string_view, std::size_t>* active_markers {nullptr};
-    std::map<std::string, std::pair<double, double>> alphas;
+    std::unordered_map<std::string, std::pair<double, double>> alphas;
     std::map<std::string, std::string> alpha_keys;
+    std::unordered_map<std::string_view, std::size_t> do_counts;
+    bool has_null_resource_form {false};
     std::size_t next_alpha {0}, next_form {0};
     std::vector<State> stack;
     std::map<std::string, std::size_t> invocations, rewritten_invocations;
     std::vector<Replacement> replacements;
     std::map<Step, std::pair<std::string, std::size_t>> step_rewrites;
-    std::set<std::string> replaced_states, replaced_forms, used_states, used_forms;
+    std::unordered_set<std::string_view> replaced_states, used_states;
+    std::set<std::string> replaced_forms, used_forms;
     std::vector<std::size_t> oc_ends;
     bool inherited_unvisited_form {false};
     std::size_t region_end {std::numeric_limits<std::size_t>::max()}, region_depth {0};
@@ -517,20 +549,21 @@ struct Engine::FormTraversal {
     bool handle_figure_bdc(std::size_t& i, const State& state)
     {
         const auto& ops = content->operations;
-        const auto& ends = content->ends;
+        const auto& operands = content->operands;
         const auto& op = ops[i];
-        if (op.op != "BDC" || *op.operands[0].name != "/Figure" || op.operands[1].type != QPDFTokenizer::tt_name)
+        if (op.kind != OpKind::BDC || operand_name_at(*content, op.op_begin) != "/Figure"
+            || operands[op.op_begin + 1].type() != QPDFTokenizer::tt_name)
             return false;
-        const auto& key = *op.operands[1].name;
-        auto marker_sv = std::string_view(key).substr(1);
+        const auto key_sv = operand_name_at(*content, op.op_begin + 1);
+        const auto marker_sv = key_sv.substr(1);
         if (depth == 0) {
             auto found = engine.page_markers.find(std::make_pair(page, std::string(marker_sv)));
             if (found != engine.page_markers.end()) {
                 require(!region && !pending_path && !text_object, "Nested or interrupted page region.");
                 region = found->second;
                 require(++engine.regions_found[*region] == 1, "Ambiguous page region.");
-                engine.verify_marker(resources, key, editing);
-                region_end = ends.at(i);
+                engine.verify_marker(properties_dict, std::string(key_sv));
+                region_end = op.match_end;
                 region_depth = stack.size();
                 invocations.clear();
                 rewritten_invocations.clear();
@@ -547,20 +580,21 @@ struct Engine::FormTraversal {
         const auto rid = *region;
         auto r = engine.region_records[rid][match->second];
         require(++engine.records[r].found == 1, "Ambiguous paint marker.");
-        engine.verify_marker(resources, key, editing);
+        engine.verify_marker(properties_dict, std::string(key_sv));
         engine.records[r].unit = unit;
         engine.record_order[rid].push_back(r);
         auto effective = state;
         effective.optional_content = effective.optional_content || !oc_ends.empty();
-        auto end = ends.at(i);
+        const auto end = op.match_end;
         if (editing) {
-            used_states.insert(!engine.changed_targets.contains(engine.records[r].target_idx)
-                    ? name(ops[i + 5], 0)
-                    : engine.inspect(engine.records[r], *content, i, end, resources, effective, alphas, alpha_keys,
+            auto orig_alpha = operand_name(*content, ops[i + 5], 0);
+            used_states.emplace(!engine.changed_targets.contains(engine.records[r].target_idx)
+                    ? orig_alpha
+                    : engine.inspect(engine.records[r], content, i, end, extgstate_dict, effective, alphas, alpha_keys,
                           next_alpha, replacements, true));
-            replaced_states.insert(name(ops[i + 5], 0));
+            replaced_states.emplace(orig_alpha);
         } else {
-            static_cast<void>(engine.inspect(engine.records[r], *content, i, end, resources, effective, alphas,
+            static_cast<void>(engine.inspect(engine.records[r], content, i, end, extgstate_dict, effective, alphas,
                 alpha_keys, next_alpha, replacements, false));
         }
         i = end;
@@ -582,16 +616,16 @@ struct Engine::FormTraversal {
         }
         if (track_latent) {
             for (const auto& pk : cached.fills)
-                engine.record_path_key(pk.path, pk.matrix, false);
+                engine.record_path_ref(pk.ref.content, pk.ref.start, pk.ref.end, pk.ref.hash, pk.matrix, false);
             for (const auto& pk : cached.latents)
-                engine.record_path_key(pk.path, pk.matrix, true);
+                engine.record_path_ref(pk.ref.content, pk.ref.start, pk.ref.end, pk.ref.hash, pk.matrix, true);
         }
     }
 
     void visit_form(const Operation& op, const State& state)
     {
-        count(op, 1);
-        auto key = name(op, 0);
+        count(*content, op, 1);
+        auto key = name(*content, op, 0);
         auto next_key = key;
         auto occurrence = invocations[key]++;
         auto xobjects = resources.getKeyIfDict("/XObject");
@@ -634,7 +668,15 @@ struct Engine::FormTraversal {
             const bool can_cache_edit = editing && depth == 0 && region.has_value() && form.isIndirect()
                 && !dict.hasKey("/StructParent") && !dict.hasKey("/StructParents");
             const bool track_latent = !editing && engine.latent_pages.contains(page);
+            const bool can_in_place
+                = editing && !has_null_resource_form && do_counts[operand_name(*content, op, 0)] == 1;
             auto install_form_replacement = [&](const Object& form_copy) {
+                if (can_in_place) {
+                    xobjects.replaceKey(key, form_copy);
+                    if (resources_changed)
+                        *resources_changed = true;
+                    return;
+                }
                 while (xobjects.hasKey("/TojiForm" + std::to_string(next_form)))
                     ++next_form;
                 next_key = "/TojiForm" + std::to_string(next_form++);
@@ -656,6 +698,7 @@ struct Engine::FormTraversal {
                     auto visits_before = engine.budget.visits;
                     auto order_before = engine.record_order[*region].size();
                     bool child_locator_changed = false;
+                    bool child_resources_changed = false;
                     ValidatedForm entry;
                     struct RecordGuard {
                         ValidatedForm*& slot;
@@ -672,7 +715,7 @@ struct Engine::FormTraversal {
                     }
                     auto child_content = engine.stream_content(form);
                     auto rewritten = engine.owner(child_content, child_resources, child_state, page, region, child_path,
-                        unit, editing, depth + 1, &child_locator_changed);
+                        unit, editing, depth + 1, &child_locator_changed, &child_resources_changed);
                     auto path_bytes = engine.recording_path_bytes;
                     auto owner_bytes = (rem_before - engine.budget.remaining) - path_bytes;
                     engine.recording_form = nullptr;
@@ -680,8 +723,14 @@ struct Engine::FormTraversal {
                     if (child_locator_changed && locator_changed)
                         *locator_changed = true;
                     std::optional<Object> copy;
-                    if (editing && rewritten) {
-                        copy = engine.styled_form(form, *rewritten, child_resources);
+                    if (editing && (rewritten || child_resources_changed)) {
+                        if (rewritten)
+                            copy = engine.styled_form(form, *rewritten, child_resources);
+                        else {
+                            auto shallow = form.copyStream();
+                            shallow.getDict().replaceKey("/Resources", child_resources);
+                            copy = std::move(shallow);
+                        }
                         install_form_replacement(*copy);
                     }
                     if ((!editing || !child_locator_changed) && cache.size() < 4096) {
@@ -698,11 +747,19 @@ struct Engine::FormTraversal {
                     }
                 }
             } else {
+                bool child_resources_changed = false;
                 auto child_content = engine.stream_content(form);
                 auto rewritten = engine.owner(child_content, child_resources, child_state, page, region, child_path,
-                    unit, editing, depth + 1, locator_changed);
-                if (editing && rewritten)
-                    install_form_replacement(engine.styled_form(form, *rewritten, child_resources));
+                    unit, editing, depth + 1, locator_changed, &child_resources_changed);
+                if (editing && (rewritten || child_resources_changed)) {
+                    if (rewritten)
+                        install_form_replacement(engine.styled_form(form, *rewritten, child_resources));
+                    else {
+                        auto shallow = form.copyStream();
+                        shallow.getDict().replaceKey("/Resources", child_resources);
+                        install_form_replacement(shallow);
+                    }
+                }
             }
         } else if (editing && form.getDict().getKey("/Resources").isNull()) {
             inherited_unvisited_form = true;
@@ -726,11 +783,28 @@ struct Engine::FormTraversal {
         state.colors_supported = colors.isNull()
             || (colors.isDictionary() && !colors.hasKey("/DefaultGray") && !colors.hasKey("/DefaultRGB"));
         const auto& ops = content->operations;
-        const auto& ends = content->ends;
+        const auto& operands = content->operands;
+        if (editing) {
+            for (const auto& op : ops) {
+                if (op.kind == OpKind::Do && op.op_count == 1 && operands[op.op_begin].type() == QPDFTokenizer::tt_name)
+                    ++do_counts[operand_name_at(*content, op.op_begin)];
+            }
+            if (auto xobjects = resources.getKeyIfDict("/XObject"); xobjects.isDictionary()) {
+                for (const auto& [xk, cnt] : do_counts) {
+                    (void)cnt;
+                    auto obj = xobjects.getKey(std::string(xk));
+                    if (obj.isStream() && obj.getDict().getKey("/Subtype").isNameAndEquals("/Form")
+                        && obj.getDict().getKey("/Resources").isNull()) {
+                        has_null_resource_form = true;
+                        break;
+                    }
+                }
+            }
+        }
         for (std::size_t i = 0; i < ops.size(); ++i) {
             const auto& op = ops[i];
-            if ((op.op == "BMC" || op.op == "BDC") && *op.operands[0].name == "/OC")
-                oc_ends.push_back(ends.at(i));
+            if ((op.kind == OpKind::BMC || op.kind == OpKind::BDC) && operand_name_at(*content, op.op_begin) == "/OC")
+                oc_ends.push_back(op.match_end);
             if (handle_figure_bdc(i, state))
                 continue;
             while (!oc_ends.empty() && i == oc_ends.back())
@@ -745,46 +819,76 @@ struct Engine::FormTraversal {
                 rewritten_invocations.clear();
                 region_end = std::numeric_limits<std::size_t>::max();
             }
-            if (op.op == "q") {
-                count(op, 0);
+            switch (op.kind) {
+            case OpKind::q:
+                count(*content, op, 0);
                 require(stack.size() < 64, "Graphics state exceeds depth 64.", "limit-exceeded");
                 stack.push_back(state);
-            } else if (op.op == "Q") {
-                count(op, 0);
+                break;
+            case OpKind::Q:
+                count(*content, op, 0);
                 require(!stack.empty(), "Graphics-state underflow.", "pdf-syntax");
                 state = stack.back();
                 stack.pop_back();
-            } else if (op.op == "cm") {
-                count(op, 6);
+                break;
+            case OpKind::cm: {
+                count(*content, op, 6);
                 Matrix local {};
                 for (std::size_t j = 0; j < 6; ++j)
-                    local[j] = operand(op, j);
+                    local[j] = operand(*content, op, j);
                 state.matrix = multiply(state.matrix, local);
-            } else if (op.op == "gs") {
-                apply_extgstate(op, resources, state, used_states, editing);
-            } else if (op.op == "Do") {
+                break;
+            }
+            case OpKind::gs:
+                apply_extgstate(*content, op, extgstate_dict, state, used_states, editing);
+                break;
+            case OpKind::Do:
                 visit_form(op, state);
-            } else if (op.op == "BT") {
-                count(op, 0);
+                break;
+            case OpKind::BT:
+                count(*content, op, 0);
                 require(!text_object && !pending_path, "Invalid text object.", "pdf-syntax");
                 text_object = true;
-            } else if (op.op == "ET") {
-                count(op, 0);
+                break;
+            case OpKind::ET:
+                count(*content, op, 0);
                 require(text_object, "Text-object underflow.", "pdf-syntax");
                 text_object = false;
-            }
-            if (path_op(op.op)) {
+                break;
+            case OpKind::m:
+            case OpKind::l:
+            case OpKind::c:
+            case OpKind::v:
+            case OpKind::y:
+            case OpKind::h:
+            case OpKind::re:
                 if (!pending_path)
                     path_start = i;
                 pending_path = true;
-            }
-            if (op.op == "W" || op.op == "W*")
+                break;
+            case OpKind::W:
+            case OpKind::W_star:
                 pending_clip = true;
-            if (paint_op(op.op) || op.op == "n") {
-                if (!editing && pending_path && op.op != "n" && op.op != "S" && op.op != "s"
-                    && engine.latent_pages.contains(page))
-                    engine.record_path(ops, path_start, i, state.matrix, false);
+                break;
+            case OpKind::f:
+            case OpKind::f_star:
+            case OpKind::B:
+            case OpKind::B_star:
+            case OpKind::b:
+            case OpKind::b_star:
+                if (!editing && pending_path && engine.latent_pages.contains(page))
+                    engine.record_path_ref(content, static_cast<std::uint32_t>(path_start),
+                        static_cast<std::uint32_t>(i), path_geometry_hash(*content, path_start, i), state.matrix,
+                        false);
                 pending_path = pending_clip = false;
+                break;
+            case OpKind::S:
+            case OpKind::s:
+            case OpKind::n:
+                pending_path = pending_clip = false;
+                break;
+            default:
+                break;
             }
         }
         require(stack.empty() && !pending_path && !text_object, "Unbalanced content graphics objects.", "pdf-syntax");
@@ -795,7 +899,7 @@ struct Engine::FormTraversal {
         if (!inherited_unvisited_form) {
             for (const auto& key : replaced_states)
                 if (key.starts_with("/TojiAlpha") && !used_states.contains(key))
-                    resources.getKey("/ExtGState").removeKey(key);
+                    extgstate_dict.removeKey(std::string(key));
             for (const auto& key : replaced_forms)
                 if (key.starts_with("/TojiForm") && !used_forms.contains(key))
                     resources.getKey("/XObject").removeKey(key);
@@ -805,12 +909,11 @@ struct Engine::FormTraversal {
 };
 std::optional<std::string> Engine::owner(const std::shared_ptr<const Content>& content, Object resources, State state,
     std::size_t page, std::optional<std::size_t> region, const std::vector<Step>& path, double unit, bool editing,
-    std::size_t depth, bool* locator_changed)
+    std::size_t depth, bool* locator_changed, bool* resources_changed)
 {
     require(depth <= 16 && ++budget.visits <= 65536, "Form traversal exceeds limit.", "limit-exceeded");
-    if (!editing && latent_pages.contains(page))
-        page_contents.push_back(content);
-    FormTraversal traversal {*this, content, resources, region, path, page, unit, editing, depth, locator_changed};
+    FormTraversal traversal {
+        *this, content, resources, region, path, page, unit, editing, depth, locator_changed, resources_changed};
     return traversal.run(state);
 }
 void Engine::traverse(bool editing, const std::set<std::size_t>* active_pages)
@@ -823,8 +926,6 @@ void Engine::traverse(bool editing, const std::set<std::size_t>* active_pages)
         order.clear();
     fills.clear();
     latent_paths.clear();
-    page_contents.clear();
-    page_path_storage.clear();
     for (auto& record : records)
         record.found = 0;
     for (std::size_t p = 0; p < pages.size(); ++p) {
@@ -832,8 +933,6 @@ void Engine::traverse(bool editing, const std::set<std::size_t>* active_pages)
             continue;
         fills.clear();
         latent_paths.clear();
-        page_contents.clear();
-        page_path_storage.clear();
         auto page = pages[p];
         auto owner_object = page.getObjectHandle();
         auto unit_object = owner_object.getKey("/UserUnit");
@@ -860,14 +959,28 @@ void Engine::traverse(bool editing, const std::set<std::size_t>* active_pages)
         auto resources = checked_resources(page.getAttribute("/Resources", false), editing);
         State state;
         state.groups = group_supported(owner_object);
-        auto rewritten = owner(page_content, resources, state, p, std::nullopt, {}, unit, editing, 0);
-        for (const auto& digest : latent_paths)
-            require(!fills.contains(digest), "Latent stroke duplicates a separate fill.");
-        if (editing && rewritten) {
+        bool page_resources_changed = false;
+        auto rewritten = owner(
+            page_content, resources, state, p, std::nullopt, {}, unit, editing, 0, nullptr, &page_resources_changed);
+        for (const auto& [key, latents] : latent_paths) {
+            auto found = fills.find(key);
+            if (found == fills.end())
+                continue;
+            std::unordered_set<std::string> fill_geoms;
+            fill_geoms.reserve(found->second.size());
+            for (const auto& ref : found->second)
+                fill_geoms.emplace(path_geometry(*ref.content, ref.start, ref.end));
+            for (const auto& ref : latents)
+                require(!fill_geoms.contains(path_geometry(*ref.content, ref.start, ref.end)),
+                    "Latent stroke duplicates a separate fill.");
+        }
+        if (editing && (rewritten || page_resources_changed)) {
             owner_object.replaceKey("/Resources", resources);
-            auto stream = document.newStream();
-            compress(stream, *rewritten, budget);
-            owner_object.replaceKey("/Contents", stream);
+            if (rewritten) {
+                auto stream = document.newStream();
+                compress(stream, *rewritten, budget);
+                owner_object.replaceKey("/Contents", stream);
+            }
         }
     }
     for (std::size_t rid = 0; rid < region_names.size(); ++rid) {
