@@ -930,6 +930,7 @@ std::string Engine::save(std::optional<JSON> next)
     QPDFWriter writer(document);
     writer.setOutputPipeline(&output);
     writer.setDecodeLevel(qpdf_dl_none);
+    writer.setCompressStreams(false);
     writer.setDeterministicID(true);
     writer.write();
     require(document.getWarnings().empty(), "PDF output has structural warnings.", "pdf-syntax");

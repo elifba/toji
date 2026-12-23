@@ -627,6 +627,101 @@ module Toji
       assert_equal("unsupported-context", JSON.parse(result.stderr)["code"])
     end
 
+    def test_clipped_repeated_uses_share_row_forms_and_preserve_isolation
+      tiles = []
+      ys = [0.0, 14.37, 28.74, 43.11]
+      xs = [0.0, 18.23, 36.46, 54.69, 72.92]
+      ys.each_with_index do |y, r|
+        xs.each_with_index do |x, c|
+          cls = r.zero? ? "row-first" : "row-rest"
+          tiles << %(<use id="T-#{r}-#{c}" class="#{cls}" href="#Cell" x="#{x}" y="#{y}"/>)
+        end
+      end
+      marks = ys.map { |y| %(<use href="#Tick" x="0" y="#{y}"/>) }.join +
+        ys.map { |y| %(<use href="#Tick" x="60" y="#{y}"/>) }.join
+      markup = <<~XML
+        <defs>
+          <clipPath id="Crop"><rect width="60" height="50"/></clipPath>
+          <g id="Cell" style="fill:none;stroke:#222222;stroke-width:0.5">
+            <rect x="0" y="0" width="16" height="12"/>
+          </g>
+          <g id="Tick" style="fill:none;stroke:#448844;stroke-width:0.3">
+            <path d="M -2 0 L 2 0"/>
+          </g>
+        </defs>
+        <g id="Main" transform="translate(15 20)">
+          <g id="Tile" clip-path="url(#Crop)">#{tiles.join}</g>
+          <g id="Marks">#{marks}</g>
+        </g>
+      XML
+      source = @directory.join("clipped-grid.svg")
+      source.write(%(<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="90mm" viewBox="0 0 100 90">#{markup}</svg>))
+      data = declaration({"pattern" => "#Tile > use.row-first", "partial" => "#Tile > use.row-rest", "marks" => "#Marks"})
+      data["targets"]["marks"]["fill"] = false
+      data["parameters"].reject! { |id, _| id.start_with?("marks.fill-") }
+      native = pdf("imprint", "clipped-grid.pdf", source, "--declaration", write("clipped-grid.json", data))
+      summary = JSON.parse(command(@cli, "describe", native).stdout)
+      assert_equal(%w[marks partial pattern], summary["parameters"].keys.map { |k| k.split(".").first }.uniq.sort)
+
+      # Verify shared Row Forms were emitted for repeated rows of partial (3 identical rows of 5 tiles).
+      manifest = JSON.parse(command("qpdf", "--show-attachment=toji.json", native).stdout)
+      partial_region = manifest.fetch("targets").fetch("partial").first
+      partial_steps = manifest.dig("regions", partial_region, "records").map { |r| r["path"][1] }.compact
+      refute_empty(partial_steps)
+      assert(partial_steps.all? { |step| step["resource"].start_with?("T") })
+      assert_equal(1, partial_steps.map { |step| step["resource"] }.uniq.size)
+
+      # Verify proper clipping and sub-pixel fidelity against rsvg-convert (only 1/256 pt quantization diff).
+      reference = @directory.join("clipped-grid-ref.pdf")
+      command("rsvg-convert", "--format=pdf", "--output", reference, source)
+      ref_ppm = Toji.run("pdftoppm", "-r", 150, "-singlefile", reference)
+      nat_ppm = Toji.run("pdftoppm", "-r", 150, "-singlefile", native)
+      ref_h_end = ref_ppm.index("\n", ref_ppm.index("\n", ref_ppm.index("\n") + 1) + 1) + 1
+      nat_h_end = nat_ppm.index("\n", nat_ppm.index("\n", nat_ppm.index("\n") + 1) + 1) + 1
+      assert_equal(ref_ppm.byteslice(0, ref_h_end), nat_ppm.byteslice(0, nat_h_end))
+      ref_bytes = ref_ppm.byteslice(ref_h_end..).bytes
+      nat_bytes = nat_ppm.byteslice(nat_h_end..).bytes
+      pixel_count = ref_bytes.length / 3
+      diff_pixels = 0
+      max_diff = 0
+      pixel_count.times do |i|
+        dr = (ref_bytes[i * 3] - nat_bytes[i * 3]).abs
+        dg = (ref_bytes[i * 3 + 1] - nat_bytes[i * 3 + 1]).abs
+        db = (ref_bytes[i * 3 + 2] - nat_bytes[i * 3 + 2]).abs
+        channel_max = [dr, dg, db].max
+        diff_pixels += 1 if channel_max > 0
+        max_diff = channel_max if channel_max > max_diff
+      end
+      assert_operator(diff_pixels.to_f / pixel_count, :<=, 0.002, "Unexpected pixel diff ratio: #{diff_pixels}/#{pixel_count}")
+      assert_operator(max_diff.to_f / 255.0, :<=, 0.25, "Unexpected peak channel diff: #{max_diff}/255")
+
+      # Editing only partial leaves pattern unchanged and preserves geometry/clipping across style + reset.
+      edited = pdf(
+        "style",
+        "clipped-grid-edited.pdf",
+        native,
+        "--overrides",
+        write("partial-edit.json", {"partial.stroke-opacity" => 0.35, "partial.fill-opacity" => 0.5, "partial.fill-color" => "#336699"})
+      )
+      edited_manifest = JSON.parse(command("qpdf", "--show-attachment=toji.json", edited).stdout)
+      records_for = -> (m, reg_id) {
+        reg = m.dig("regions", reg_id)
+        reg["records"] || m.dig("recordSets", reg.fetch("recordSet"))
+      }
+      edited_partial = records_for.call(edited_manifest, partial_region).map { |r| r["path"][1] }.compact
+      assert_equal(partial_steps, edited_partial)
+      pattern_region = edited_manifest.fetch("targets").fetch("pattern").first
+      assert_equal(
+        manifest.dig("regions", pattern_region, "records").map { |r| r["path"] },
+        records_for.call(edited_manifest, pattern_region).map { |r| r["path"] }
+      )
+      restored = pdf("reset", "clipped-grid-reset.pdf", edited)
+      assert_equal(appearance(native), appearance(restored), "clipped-grid-reset")
+      expected = Preservation.read(native)
+      assert_equal(expected, Preservation.read(edited), "clipped-grid-edited")
+      assert_equal(expected, Preservation.read(restored), "clipped-grid-restored")
+    end
+
     private
 
     def png_chunk(type, bytes)

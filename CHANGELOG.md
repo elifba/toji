@@ -4,8 +4,8 @@
 
 ### Changed
 
-- Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce styled output PDF sizes by keeping
-  single-use Form replacements in place.
+- Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce output PDF sizes with in-place Form
+  replacement, repeated `<use>` template instancing, shared row Forms, raw PNG preview storage, and sub-Form caching.
 
 ### Fixed
 

@@ -86,7 +86,7 @@ void Engine::record_path_ref(const std::shared_ptr<const Content>& content, std:
     auto& refs = bucket[key];
     if (refs.empty()) {
         budget.consume(64);
-        if (recording_form)
+        if (recording_fills)
             recording_path_bytes += 64;
     }
     const bool already = std::any_of(refs.begin(), refs.end(), [&](const PathRef& existing) {
@@ -94,8 +94,8 @@ void Engine::record_path_ref(const std::shared_ptr<const Content>& content, std:
     });
     if (!already)
         refs.push_back({content, start, end, hash});
-    if (recording_form) {
-        auto& recorded = latent ? recording_form->latents : recording_form->fills;
+    if (recording_fills && recording_latents) {
+        auto& recorded = latent ? *recording_latents : *recording_fills;
         recorded.push_back({normalized, {content, start, end, hash}});
     }
 }
@@ -499,10 +499,18 @@ struct Engine::FormTraversal {
     std::unordered_map<std::string_view, std::size_t> do_counts;
     bool has_null_resource_form {false};
     std::size_t next_alpha {0}, next_form {0};
+    struct PendingFormEdit {
+        std::size_t op_begin {0};
+        std::size_t op_end {0};
+        std::string orig_key;
+        std::size_t orig_occurrence {0};
+        std::optional<std::size_t> region;
+        std::optional<Object> replacement;
+    };
+    std::vector<PendingFormEdit> pending_forms;
     std::vector<State> stack;
-    std::map<std::string, std::size_t> invocations, rewritten_invocations;
+    std::map<std::string, std::size_t> invocations;
     std::vector<Replacement> replacements;
-    std::map<Step, std::pair<std::string, std::size_t>> step_rewrites;
     std::unordered_set<std::string_view> replaced_states, used_states;
     std::set<std::string> replaced_forms, used_forms;
     std::vector<std::size_t> oc_ends;
@@ -522,28 +530,86 @@ struct Engine::FormTraversal {
             active_markers = &found->second;
     }
 
-    void flush_rewrites()
+    void resolve_pending_forms()
     {
-        if (step_rewrites.empty() || !region)
+        if (!editing || pending_forms.empty())
             return;
-        const std::size_t step_depth = path.size();
-        for (auto rec_idx : engine.region_records[*region]) {
-            auto& record = engine.records.at(rec_idx);
-            if (record.path.size() <= step_depth || !std::equal(path.begin(), path.end(), record.path.begin()))
-                continue;
-            auto rewrite = step_rewrites.find(record.path[step_depth]);
-            if (rewrite == step_rewrites.end())
-                continue;
-            auto steps = array(record.locator.getDictItem("path"));
-            steps[step_depth] = dictionary({{"resource", JSON::makeString(rewrite->second.first)},
-                {"occurrence", JSON::makeInt(static_cast<long long>(rewrite->second.second))}});
-            auto next_path = JSON::makeArray();
-            for (const auto& step : steps)
-                next_path.addArrayElement(step);
-            record.locator = copy_object(record.locator);
-            record.locator.addDictionaryMember("path", next_path);
+        struct KeyInfo {
+            std::size_t total {0};
+            std::size_t replaced {0};
+            bool same_obj {true};
+            Object first_obj;
+        };
+        std::unordered_map<std::string, KeyInfo> key_info;
+        for (const auto& edit : pending_forms) {
+            auto& ki = key_info[edit.orig_key];
+            ++ki.total;
+            if (edit.replacement) {
+                if (ki.replaced == 0)
+                    ki.first_obj = *edit.replacement;
+                else if (!edit.replacement->isIndirect() || !ki.first_obj.isIndirect()
+                    || edit.replacement->getObjGen() != ki.first_obj.getObjGen())
+                    ki.same_obj = false;
+                ++ki.replaced;
+            }
         }
-        step_rewrites.clear();
+        auto xobjects = resources.getKeyIfDict("/XObject");
+        std::unordered_set<std::string> in_place_keys;
+        if (!has_null_resource_form) {
+            for (const auto& [k, ki] : key_info) {
+                if (ki.replaced > 0 && ki.replaced == ki.total && ki.same_obj && ki.total == do_counts[k]) {
+                    xobjects.replaceKey(k, ki.first_obj);
+                    if (resources_changed)
+                        *resources_changed = true;
+                    in_place_keys.insert(k);
+                    used_forms.insert(k);
+                }
+            }
+        }
+        std::map<std::optional<std::size_t>, std::unordered_map<std::string, std::size_t>> rewritten_occ;
+        std::map<std::size_t, std::map<Step, std::pair<std::string, std::size_t>>> region_step_rewrites;
+        for (const auto& edit : pending_forms) {
+            std::string next_key = edit.orig_key;
+            if (auto repl = edit.replacement; repl.has_value() && !in_place_keys.contains(edit.orig_key)) {
+                while (xobjects.hasKey("/TojiForm" + std::to_string(next_form)))
+                    ++next_form;
+                next_key = "/TojiForm" + std::to_string(next_form++);
+                xobjects.replaceKey(next_key, *repl);
+                replacements.push_back({edit.op_begin, edit.op_end, next_key + " Do"});
+                replaced_forms.insert(edit.orig_key);
+            }
+            const auto next_occ = rewritten_occ[edit.region][next_key]++;
+            if (const auto reg = edit.region;
+                reg.has_value() && (next_key != edit.orig_key || next_occ != edit.orig_occurrence)) {
+                const auto rid = *reg;
+                region_step_rewrites[rid].emplace(
+                    Step {edit.orig_key.substr(1), edit.orig_occurrence}, std::make_pair(next_key.substr(1), next_occ));
+                engine.region_locator_changed[rid] = 1;
+                if (locator_changed)
+                    *locator_changed = true;
+            }
+            used_forms.insert(next_key);
+        }
+        const std::size_t step_depth = path.size();
+        for (const auto& [rid, rewrites] : region_step_rewrites) {
+            for (auto rec_idx : engine.region_records[rid]) {
+                auto& record = engine.records.at(rec_idx);
+                if (record.path.size() <= step_depth || !std::equal(path.begin(), path.end(), record.path.begin()))
+                    continue;
+                auto rewrite = rewrites.find(record.path[step_depth]);
+                if (rewrite == rewrites.end())
+                    continue;
+                auto steps = array(record.locator.getDictItem("path"));
+                steps[step_depth] = dictionary({{"resource", JSON::makeString(rewrite->second.first)},
+                    {"occurrence", JSON::makeInt(static_cast<long long>(rewrite->second.second))}});
+                auto next_path = JSON::makeArray();
+                for (const auto& step : steps)
+                    next_path.addArrayElement(step);
+                record.locator = copy_object(record.locator);
+                record.locator.addDictionaryMember("path", next_path);
+            }
+        }
+        pending_forms.clear();
     }
 
     bool handle_figure_bdc(std::size_t& i, const State& state)
@@ -566,7 +632,6 @@ struct Engine::FormTraversal {
                 region_end = op.match_end;
                 region_depth = stack.size();
                 invocations.clear();
-                rewritten_invocations.clear();
                 bind_markers();
                 return true;
             }
@@ -626,21 +691,20 @@ struct Engine::FormTraversal {
     {
         count(*content, op, 1);
         auto key = name(*content, op, 0);
-        auto next_key = key;
         auto occurrence = invocations[key]++;
         auto xobjects = resources.getKeyIfDict("/XObject");
         auto form = xobjects.getKeyIfDict(key);
         require(form.isStream(), "Missing XObject resource.", "pdf-syntax");
         if (!form.getDict().getKey("/Subtype").isNameAndEquals("/Form")) {
-            ++rewritten_invocations[key];
             if (editing)
-                used_forms.insert(next_key);
+                pending_forms.push_back({op.begin, op.end, key, occurrence, region, std::nullopt});
             return;
         }
         require(!pending_path && !text_object, "Form interrupts a graphics object.", "pdf-syntax");
         auto child_path = path;
         if (region)
             child_path.push_back({key.substr(1), occurrence});
+        std::optional<Object> replacement_obj;
         if (!editing || (region && engine.changed_paths[*region].contains(child_path))) {
             struct AncestorGuard {
                 std::set<QPDFObjGen>& set;
@@ -668,21 +732,19 @@ struct Engine::FormTraversal {
             const bool can_cache_edit = editing && depth == 0 && region.has_value() && form.isIndirect()
                 && !dict.hasKey("/StructParent") && !dict.hasKey("/StructParents");
             const bool track_latent = !editing && engine.latent_pages.contains(page);
-            const bool can_in_place
-                = editing && !has_null_resource_form && do_counts[operand_name(*content, op, 0)] == 1;
-            auto install_form_replacement = [&](const Object& form_copy) {
-                if (can_in_place) {
-                    xobjects.replaceKey(key, form_copy);
-                    if (resources_changed)
-                        *resources_changed = true;
-                    return;
+            struct RecordGuard {
+                std::vector<OwnedPathRef>*& fills_slot;
+                std::vector<OwnedPathRef>*& latents_slot;
+                std::size_t& bytes_slot;
+                std::vector<OwnedPathRef>* prev_fills;
+                std::vector<OwnedPathRef>* prev_latents;
+                std::size_t prev_bytes;
+                ~RecordGuard()
+                {
+                    fills_slot = prev_fills;
+                    latents_slot = prev_latents;
+                    bytes_slot = prev_bytes;
                 }
-                while (xobjects.hasKey("/TojiForm" + std::to_string(next_form)))
-                    ++next_form;
-                next_key = "/TojiForm" + std::to_string(next_form++);
-                xobjects.replaceKey(next_key, form_copy);
-                replacements.push_back({op.begin, op.end, next_key + " Do"});
-                replaced_forms.insert(key);
             };
             if (can_cache_read || can_cache_edit) {
                 auto og = form.getObjGen();
@@ -692,7 +754,7 @@ struct Engine::FormTraversal {
                 if (auto found = cache.find(visit_key); found != cache.end()) {
                     replay_form(*region, found->second, track_latent);
                     if (editing && found->second.copy)
-                        install_form_replacement(*found->second.copy);
+                        replacement_obj = *found->second.copy;
                 } else {
                     auto rem_before = engine.budget.remaining;
                     auto visits_before = engine.budget.visits;
@@ -700,17 +762,11 @@ struct Engine::FormTraversal {
                     bool child_locator_changed = false;
                     bool child_resources_changed = false;
                     ValidatedForm entry;
-                    struct RecordGuard {
-                        ValidatedForm*& slot;
-                        std::size_t& bytes;
-                        ~RecordGuard()
-                        {
-                            slot = nullptr;
-                            bytes = 0;
-                        }
-                    } guard {engine.recording_form, engine.recording_path_bytes};
+                    RecordGuard guard {engine.recording_fills, engine.recording_latents, engine.recording_path_bytes,
+                        engine.recording_fills, engine.recording_latents, engine.recording_path_bytes};
                     if (track_latent) {
-                        engine.recording_form = &entry;
+                        engine.recording_fills = &entry.fills;
+                        engine.recording_latents = &entry.latents;
                         engine.recording_path_bytes = 0;
                     }
                     auto child_content = engine.stream_content(form);
@@ -718,8 +774,9 @@ struct Engine::FormTraversal {
                         unit, editing, depth + 1, &child_locator_changed, &child_resources_changed);
                     auto path_bytes = engine.recording_path_bytes;
                     auto owner_bytes = (rem_before - engine.budget.remaining) - path_bytes;
-                    engine.recording_form = nullptr;
-                    engine.recording_path_bytes = 0;
+                    engine.recording_fills = guard.prev_fills;
+                    engine.recording_latents = guard.prev_latents;
+                    engine.recording_path_bytes = guard.prev_bytes;
                     if (child_locator_changed && locator_changed)
                         *locator_changed = true;
                     std::optional<Object> copy;
@@ -731,7 +788,7 @@ struct Engine::FormTraversal {
                             shallow.getDict().replaceKey("/Resources", child_resources);
                             copy = std::move(shallow);
                         }
-                        install_form_replacement(*copy);
+                        replacement_obj = *copy;
                     }
                     if ((!editing || !child_locator_changed) && cache.size() < 4096) {
                         entry.consumed_bytes = owner_bytes;
@@ -747,33 +804,169 @@ struct Engine::FormTraversal {
                     }
                 }
             } else {
-                bool child_resources_changed = false;
-                auto child_content = engine.stream_content(form);
-                auto rewritten = engine.owner(child_content, child_resources, child_state, page, region, child_path,
-                    unit, editing, depth + 1, locator_changed, &child_resources_changed);
-                if (editing && (rewritten || child_resources_changed)) {
-                    if (rewritten)
-                        install_form_replacement(engine.styled_form(form, *rewritten, child_resources));
-                    else {
-                        auto shallow = form.copyStream();
-                        shallow.getDict().replaceKey("/Resources", child_resources);
-                        install_form_replacement(shallow);
+                bool handled_subform = false;
+                const bool can_subform = depth >= 1 && region.has_value() && form.isIndirect()
+                    && (!editing || (!dict.hasKey("/StructParent") && !dict.hasKey("/StructParents")));
+                if (can_subform) {
+                    const auto& loc_map = engine.shape_locators[engine.region_shape[*region]];
+                    auto loc_it = loc_map.find(child_path);
+                    bool is_leaf = false;
+                    if (loc_it != loc_map.end()) {
+                        auto next_it = std::next(loc_it);
+                        is_leaf = next_it == loc_map.end() || next_it->first.size() <= child_path.size()
+                            || !std::equal(child_path.begin(), child_path.end(), next_it->first.begin());
+                    }
+                    if (is_leaf) {
+                        handled_subform = true;
+                        auto og = form.getObjGen();
+                        auto norm_m = normalize_matrix(child_state.matrix);
+                        SubFormKey sub_key {og.getObj(), og.getGen(), {norm_m[0], norm_m[1], norm_m[2], norm_m[3]},
+                            unit, engine.region_target[*region], state_flags(child_state), track_latent,
+                            loc_it->second.size()};
+                        auto& sub_cache = editing ? engine.edited_subforms : engine.validated_subforms;
+                        auto& sub_count = editing ? engine.edited_subform_count : engine.validated_subform_count;
+                        const auto& reg_recs = engine.region_records[*region];
+                        const ValidatedSubForm* hit = nullptr;
+                        if (auto bit = sub_cache.find(sub_key); bit != sub_cache.end()) {
+                            for (const auto& entry : bit->second) {
+                                if (entry.matched.size() != loc_it->second.size())
+                                    continue;
+                                bool all_match = true;
+                                for (const auto& sm : entry.matched) {
+                                    auto mit = loc_it->second.find(sm.marker);
+                                    if (mit == loc_it->second.end()) {
+                                        all_match = false;
+                                        break;
+                                    }
+                                    const auto& rec = engine.records[reg_recs[mit->second]];
+                                    if (rec.baseline_key != sm.baseline_key || rec.fill != sm.fill) {
+                                        all_match = false;
+                                        break;
+                                    }
+                                }
+                                if (all_match) {
+                                    hit = &entry;
+                                    break;
+                                }
+                            }
+                        }
+                        if (hit) {
+                            engine.budget.consume(hit->consumed_bytes);
+                            require(hit->visits <= 65536 - engine.budget.visits, "Form traversal exceeds limit.",
+                                "limit-exceeded");
+                            engine.budget.visits += hit->visits;
+                            for (const auto& sm : hit->matched) {
+                                auto r = reg_recs[loc_it->second.at(sm.marker)];
+                                require(++engine.records[r].found == 1, "Ambiguous paint marker.");
+                                engine.records[r].scale = sm.scale;
+                                engine.records[r].unit = unit;
+                                engine.record_order[*region].push_back(r);
+                            }
+                            if (track_latent) {
+                                const double dtx = child_state.matrix[4] - hit->base_tx;
+                                const double dty = child_state.matrix[5] - hit->base_ty;
+                                for (const auto& pk : hit->fills) {
+                                    Matrix m = pk.matrix;
+                                    m[4] += dtx;
+                                    m[5] += dty;
+                                    engine.record_path_ref(
+                                        pk.ref.content, pk.ref.start, pk.ref.end, pk.ref.hash, m, false);
+                                }
+                                for (const auto& pk : hit->latents) {
+                                    Matrix m = pk.matrix;
+                                    m[4] += dtx;
+                                    m[5] += dty;
+                                    engine.record_path_ref(
+                                        pk.ref.content, pk.ref.start, pk.ref.end, pk.ref.hash, m, true);
+                                }
+                            }
+                            if (editing && hit->copy)
+                                replacement_obj = *hit->copy;
+                        } else {
+                            auto rem_before = engine.budget.remaining;
+                            auto visits_before = engine.budget.visits;
+                            auto order_before = engine.record_order[*region].size();
+                            bool child_locator_changed = false;
+                            bool child_resources_changed = false;
+                            ValidatedSubForm entry;
+                            entry.base_tx = child_state.matrix[4];
+                            entry.base_ty = child_state.matrix[5];
+                            RecordGuard guard {engine.recording_fills, engine.recording_latents,
+                                engine.recording_path_bytes, engine.recording_fills, engine.recording_latents,
+                                engine.recording_path_bytes};
+                            if (track_latent) {
+                                engine.recording_fills = &entry.fills;
+                                engine.recording_latents = &entry.latents;
+                                engine.recording_path_bytes = 0;
+                            }
+                            auto child_content = engine.stream_content(form);
+                            auto rewritten = engine.owner(child_content, child_resources, child_state, page, region,
+                                child_path, unit, editing, depth + 1, &child_locator_changed, &child_resources_changed);
+                            auto sub_path_bytes = engine.recording_path_bytes;
+                            auto owner_bytes = (rem_before - engine.budget.remaining) - sub_path_bytes;
+                            engine.recording_fills = guard.prev_fills;
+                            engine.recording_latents = guard.prev_latents;
+                            engine.recording_path_bytes = guard.prev_bytes;
+                            if (track_latent && guard.prev_fills && guard.prev_latents) {
+                                guard.prev_fills->insert(
+                                    guard.prev_fills->end(), entry.fills.begin(), entry.fills.end());
+                                guard.prev_latents->insert(
+                                    guard.prev_latents->end(), entry.latents.begin(), entry.latents.end());
+                                engine.recording_path_bytes += sub_path_bytes;
+                            }
+                            if (child_locator_changed && locator_changed)
+                                *locator_changed = true;
+                            std::optional<Object> copy;
+                            if (editing && (rewritten || child_resources_changed)) {
+                                if (rewritten)
+                                    copy = engine.styled_form(form, *rewritten, child_resources);
+                                else {
+                                    auto shallow = form.copyStream();
+                                    shallow.getDict().replaceKey("/Resources", child_resources);
+                                    copy = std::move(shallow);
+                                }
+                                replacement_obj = *copy;
+                            }
+                            if ((!editing || !child_locator_changed) && sub_count < 4096) {
+                                auto& bucket = sub_cache[sub_key];
+                                if (bucket.size() < 8) {
+                                    entry.consumed_bytes = owner_bytes;
+                                    entry.visits = engine.budget.visits - visits_before;
+                                    const auto& order = engine.record_order[*region];
+                                    entry.matched.reserve(order.size() - order_before);
+                                    for (std::size_t k = order_before; k < order.size(); ++k) {
+                                        const auto& rec = engine.records[order[k]];
+                                        entry.matched.push_back({rec.marker, rec.baseline_key, rec.fill, rec.scale});
+                                    }
+                                    entry.copy = std::move(copy);
+                                    bucket.push_back(std::move(entry));
+                                    ++sub_count;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!handled_subform) {
+                    bool child_resources_changed = false;
+                    auto child_content = engine.stream_content(form);
+                    auto rewritten = engine.owner(child_content, child_resources, child_state, page, region, child_path,
+                        unit, editing, depth + 1, locator_changed, &child_resources_changed);
+                    if (editing && (rewritten || child_resources_changed)) {
+                        if (rewritten)
+                            replacement_obj = engine.styled_form(form, *rewritten, child_resources);
+                        else {
+                            auto shallow = form.copyStream();
+                            shallow.getDict().replaceKey("/Resources", child_resources);
+                            replacement_obj = std::move(shallow);
+                        }
                     }
                 }
             }
         } else if (editing && form.getDict().getKey("/Resources").isNull()) {
             inherited_unvisited_form = true;
         }
-        auto next_occurrence = rewritten_invocations[next_key]++;
-        if (editing && region && (next_key != key || next_occurrence != occurrence)) {
-            step_rewrites.emplace(
-                Step {key.substr(1), occurrence}, std::make_pair(next_key.substr(1), next_occurrence));
-            engine.region_locator_changed[*region] = 1;
-            if (locator_changed)
-                *locator_changed = true;
-        }
         if (editing)
-            used_forms.insert(next_key);
+            pending_forms.push_back({op.begin, op.end, key, occurrence, region, std::move(replacement_obj)});
     }
 
     std::optional<std::string> run(State state)
@@ -812,11 +1005,9 @@ struct Engine::FormTraversal {
             if (i == region_end) {
                 require(stack.size() == region_depth && !pending_path && !text_object,
                     "Region does not contain complete graphics objects.");
-                flush_rewrites();
                 region.reset();
                 active_markers = nullptr;
                 invocations.clear();
-                rewritten_invocations.clear();
                 region_end = std::numeric_limits<std::size_t>::max();
             }
             switch (op.kind) {
@@ -892,7 +1083,7 @@ struct Engine::FormTraversal {
             }
         }
         require(stack.empty() && !pending_path && !text_object, "Unbalanced content graphics objects.", "pdf-syntax");
-        flush_rewrites();
+        resolve_pending_forms();
         if (!editing || replacements.empty())
             return std::nullopt;
         auto result = apply_stream_replacements(*content->bytes, replacements, engine.budget);
@@ -921,6 +1112,10 @@ void Engine::traverse(bool editing, const std::set<std::size_t>* active_pages)
     styles.clear();
     validated_forms.clear();
     edited_forms.clear();
+    validated_subforms.clear();
+    edited_subforms.clear();
+    validated_subform_count = 0;
+    edited_subform_count = 0;
     regions_found.assign(region_names.size(), 0);
     for (auto& order : record_order)
         order.clear();

@@ -121,6 +121,33 @@ struct ValidatedForm {
     std::optional<Object> copy;
 };
 enum class FillKind : std::uint8_t { none, latent, existing };
+struct SubFormKey {
+    int obj {0};
+    int gen {0};
+    std::array<double, 4> linear {};
+    double unit {1};
+    std::size_t target_idx {0};
+    std::uint8_t flags {0};
+    bool track_latent {false};
+    std::size_t marker_count {0};
+    auto operator<=>(const SubFormKey&) const = default;
+};
+struct SubMatched {
+    std::string_view marker;
+    std::size_t baseline_key {0};
+    FillKind fill {FillKind::none};
+    double scale {1};
+};
+struct ValidatedSubForm {
+    std::size_t consumed_bytes {0};
+    std::size_t visits {0};
+    double base_tx {0};
+    double base_ty {0};
+    std::vector<SubMatched> matched;
+    std::vector<OwnedPathRef> fills;
+    std::vector<OwnedPathRef> latents;
+    std::optional<Object> copy;
+};
 struct ParsedBaseline {
     std::size_t key {0};
     JSON json;
@@ -288,7 +315,12 @@ private:
     bool locators_dirty {false};
     std::map<FormVisitKey, ValidatedForm> validated_forms;
     std::map<FormVisitKey, ValidatedForm> edited_forms;
-    ValidatedForm* recording_form {nullptr};
+    std::map<SubFormKey, std::vector<ValidatedSubForm>> validated_subforms;
+    std::map<SubFormKey, std::vector<ValidatedSubForm>> edited_subforms;
+    std::size_t validated_subform_count {0};
+    std::size_t edited_subform_count {0};
+    std::vector<OwnedPathRef>* recording_fills {nullptr};
+    std::vector<OwnedPathRef>* recording_latents {nullptr};
     std::size_t recording_path_bytes {0};
     std::map<std::pair<std::size_t, std::string>, std::size_t> page_markers;
     std::map<std::string, JSON> parameters;

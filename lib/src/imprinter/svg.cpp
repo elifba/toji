@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cmath>
 #include <exception>
+#include <functional>
 #include <librsvg/rsvg.h>
 #include <libxml/parser.h>
 #include <map>
@@ -13,6 +14,7 @@
 #include <mutex>
 #include <set>
 #include <string_view>
+#include <unordered_set>
 
 namespace toji::imprinter {
 namespace {
@@ -327,6 +329,355 @@ namespace {
         }
         return false;
     }
+    void scan_css_selectors(
+        std::string_view css, std::unordered_set<std::string>& css_classes, std::unordered_set<std::string>& css_ids)
+    {
+        int brace_depth = 0;
+        for (std::size_t i = 0; i < css.size();) {
+            const char c = css[i];
+            if (c == '/' && i + 1 < css.size() && css[i + 1] == '*') {
+                auto end = css.find("*/", i + 2);
+                if (end == css.npos)
+                    break;
+                i = end + 2;
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                const char quote = c;
+                ++i;
+                while (i < css.size() && css[i] != quote) {
+                    if (css[i] == '\\' && i + 1 < css.size())
+                        i += 2;
+                    else
+                        ++i;
+                }
+                if (i < css.size())
+                    ++i;
+                continue;
+            }
+            if (c == '{') {
+                ++brace_depth;
+                ++i;
+            } else if (c == '}') {
+                if (brace_depth > 0)
+                    --brace_depth;
+                ++i;
+            } else if (brace_depth == 0 && (c == '.' || c == '#')) {
+                ++i;
+                const auto start = i;
+                while (i < css.size() && is_ident_char(css[i]))
+                    ++i;
+                if (i > start) {
+                    if (c == '.')
+                        css_classes.emplace(css.substr(start, i - start));
+                    else
+                        css_ids.emplace(css.substr(start, i - start));
+                }
+            } else {
+                ++i;
+            }
+        }
+    }
+    std::string effective_class_key(std::string_view class_attr, const std::unordered_set<std::string>& css_classes)
+    {
+        if (class_attr.empty() || css_classes.empty())
+            return {};
+        constexpr std::string_view xml_space = " \t\r\n\f";
+        std::vector<std::string> matched;
+        std::size_t pos = 0;
+        while (pos < class_attr.size()) {
+            pos = class_attr.find_first_not_of(xml_space, pos);
+            if (pos == class_attr.npos)
+                break;
+            auto end = class_attr.find_first_of(xml_space, pos);
+            auto token = class_attr.substr(pos, end == class_attr.npos ? class_attr.size() - pos : end - pos);
+            std::string tok_str(token);
+            if (css_classes.contains(tok_str))
+                matched.push_back(std::move(tok_str));
+            if (end == class_attr.npos)
+                break;
+            pos = end;
+        }
+        if (matched.empty())
+            return {};
+        std::sort(matched.begin(), matched.end());
+        matched.erase(std::unique(matched.begin(), matched.end()), matched.end());
+        std::string key;
+        for (std::size_t i = 0; i < matched.size(); ++i) {
+            if (i > 0)
+                key.push_back(' ');
+            key += matched[i];
+        }
+        return key;
+    }
+    bool parse_double_strict(std::string_view sv, double& out) noexcept
+    {
+        if (sv.empty())
+            return false;
+        auto [end, err] = std::from_chars(sv.data(), sv.data() + sv.size(), out);
+        return err == std::errc {} && end == sv.data() + sv.size() && std::isfinite(out);
+    }
+    bool parse_number_list(std::string_view sv, std::vector<double>& out)
+    {
+        out.clear();
+        std::size_t i = 0;
+        auto skip_sep = [&] {
+            while (i < sv.size() && (is_ascii_space(sv[i]) || sv[i] == ','))
+                ++i;
+        };
+        skip_sep();
+        while (i < sv.size()) {
+            const auto start = i;
+            if (sv[i] == '+' || sv[i] == '-')
+                ++i;
+            bool digits = false;
+            while (i < sv.size() && sv[i] >= '0' && sv[i] <= '9') {
+                digits = true;
+                ++i;
+            }
+            if (i < sv.size() && sv[i] == '.') {
+                ++i;
+                while (i < sv.size() && sv[i] >= '0' && sv[i] <= '9') {
+                    digits = true;
+                    ++i;
+                }
+            }
+            if (!digits)
+                return false;
+            if (i < sv.size() && (sv[i] == 'e' || sv[i] == 'E')) {
+                ++i;
+                if (i < sv.size() && (sv[i] == '+' || sv[i] == '-'))
+                    ++i;
+                bool exp_digits = false;
+                while (i < sv.size() && sv[i] >= '0' && sv[i] <= '9') {
+                    exp_digits = true;
+                    ++i;
+                }
+                if (!exp_digits)
+                    return false;
+            }
+            double val = 0;
+            if (!parse_double_strict(sv.substr(start, i - start), val))
+                return false;
+            out.push_back(val);
+            skip_sep();
+        }
+        return true;
+    }
+    std::string_view trim_ascii(std::string_view sv) noexcept
+    {
+        while (!sv.empty() && is_ascii_space(sv.front()))
+            sv.remove_prefix(1);
+        while (!sv.empty() && is_ascii_space(sv.back()))
+            sv.remove_suffix(1);
+        return sv;
+    }
+    bool parse_svg_transform(std::string_view sv, Matrix& out)
+    {
+        out = identity;
+        std::size_t i = 0;
+        auto skip_ws_comma = [&] {
+            while (i < sv.size() && (is_ascii_space(sv[i]) || sv[i] == ','))
+                ++i;
+        };
+        std::vector<double> args;
+        skip_ws_comma();
+        while (i < sv.size()) {
+            const auto name_start = i;
+            while (i < sv.size() && is_ident_start(sv[i]))
+                ++i;
+            auto fn = sv.substr(name_start, i - name_start);
+            while (i < sv.size() && is_ascii_space(sv[i]))
+                ++i;
+            if (i >= sv.size() || sv[i] != '(')
+                return false;
+            ++i;
+            const auto arg_start = i;
+            auto close = sv.find(')', i);
+            if (close == sv.npos)
+                return false;
+            if (!parse_number_list(sv.substr(arg_start, close - arg_start), args))
+                return false;
+            i = close + 1;
+            Matrix step = identity;
+            if (fn == "translate") {
+                if (args.size() != 1 && args.size() != 2)
+                    return false;
+                step = {1, 0, 0, 1, args[0], args.size() == 2 ? args[1] : 0.0};
+            } else if (fn == "scale") {
+                if (args.size() != 1 && args.size() != 2)
+                    return false;
+                step = {args[0], 0, 0, args.size() == 2 ? args[1] : args[0], 0, 0};
+            } else if (fn == "rotate") {
+                if (args.size() != 1 && args.size() != 3)
+                    return false;
+                constexpr double pi = 3.14159265358979323846;
+                const double rad = args[0] * (pi / 180.0);
+                const double cs = std::cos(rad);
+                const double sn = std::sin(rad);
+                if (args.size() == 1)
+                    step = {cs, sn, -sn, cs, 0, 0};
+                else {
+                    const double cx = args[1], cy = args[2];
+                    step = {cs, sn, -sn, cs, cx - cs * cx + sn * cy, cy - sn * cx - cs * cy};
+                }
+            } else if (fn == "matrix") {
+                if (args.size() != 6)
+                    return false;
+                step = {args[0], args[1], args[2], args[3], args[4], args[5]};
+            } else {
+                return false;
+            }
+            out = detail::multiply(out, step);
+            skip_ws_comma();
+        }
+        const double det = out[0] * out[3] - out[1] * out[2];
+        return std::isfinite(det) && det != 0.0;
+    }
+    bool style_mentions_geometry(std::string_view style) noexcept
+    {
+        return contains_ci(style, "clip-path") || contains_ci(style, "transform") || contains_ci(style, "display")
+            || contains_ci(style, "visibility");
+    }
+    bool svg_root_matrix(xmlNode* root, const Viewport& viewport, const ImprintOptions& options, Matrix& out)
+    {
+        if (xmlHasProp(root, BAD_CAST "transform") || xmlHasProp(root, BAD_CAST "clip-path"))
+            return false;
+        auto style = attribute(root, "style");
+        if (!style.empty() && (contains_ci(style, "clip-path") || contains_ci(style, "transform")))
+            return false;
+        auto par = attribute(root, "preserveAspectRatio");
+        if (!par.empty()) {
+            std::string normalized;
+            bool in_ws = false;
+            for (char c : trim_ascii(par)) {
+                if (is_ascii_space(c)) {
+                    if (!in_ws) {
+                        normalized.push_back(' ');
+                        in_ws = true;
+                    }
+                } else {
+                    normalized.push_back(c);
+                    in_ws = false;
+                }
+            }
+            if (normalized != "xMidYMid" && normalized != "xMidYMid meet")
+                return false;
+        }
+        auto vb = attribute(root, "viewBox");
+        if (!vb.empty()) {
+            std::vector<double> nums;
+            if (!parse_number_list(vb, nums) || nums.size() != 4 || nums[2] <= 0.0 || nums[3] <= 0.0)
+                return false;
+            const double vx = nums[0], vy = nums[1], vw = nums[2], vh = nums[3];
+            const double s = std::min(viewport.width / vw, viewport.height / vh);
+            const double tx = (viewport.width - vw * s) / 2.0 - vx * s;
+            const double ty = (viewport.height - vh * s) / 2.0 - vy * s;
+            out = {s, 0, 0, s, tx, ty};
+            return std::isfinite(s) && s > 0.0 && std::isfinite(tx) && std::isfinite(ty);
+        }
+        const double s = (options.dpi / 96.0) * viewport.scale;
+        out = {s, 0, 0, s, 0, 0};
+        return std::isfinite(s) && s > 0.0;
+    }
+    bool parse_clip_url(std::string_view val, std::string& clip_id)
+    {
+        auto s = trim_ascii(val);
+        if (!s.starts_with("url(") || !s.ends_with(')'))
+            return false;
+        s.remove_prefix(4);
+        s.remove_suffix(1);
+        s = trim_ascii(s);
+        if (s.size() >= 2 && ((s.front() == '\'' && s.back() == '\'') || (s.front() == '"' && s.back() == '"'))) {
+            s.remove_prefix(1);
+            s.remove_suffix(1);
+            s = trim_ascii(s);
+        }
+        if (s.size() < 2 || s[0] != '#')
+            return false;
+        clip_id.assign(s.substr(1));
+        return true;
+    }
+    bool validate_clip_rect(
+        xmlNode* ancestor, const std::map<std::string, xmlNode*>& ids, std::array<double, 4>& rect_out)
+    {
+        std::string clip_id;
+        if (!parse_clip_url(attribute(ancestor, "clip-path"), clip_id))
+            return false;
+        auto it = ids.find(clip_id);
+        if (it == ids.end() || !named(it->second, "clipPath"))
+            return false;
+        xmlNode* cp = it->second;
+        auto units = attribute(cp, "clipPathUnits");
+        if (!units.empty() && units != "userSpaceOnUse")
+            return false;
+        if (xmlHasProp(cp, BAD_CAST "transform") || xmlHasProp(cp, BAD_CAST "clip-path")
+            || xmlHasProp(cp, BAD_CAST "style"))
+            return false;
+        xmlNode* rect = nullptr;
+        for (auto* child = cp->children; child; child = child->next) {
+            if (child->type != XML_ELEMENT_NODE)
+                continue;
+            if (rect != nullptr || !named(child, "rect"))
+                return false;
+            rect = child;
+        }
+        if (!rect)
+            return false;
+        if (xmlHasProp(rect, BAD_CAST "rx") || xmlHasProp(rect, BAD_CAST "ry") || xmlHasProp(rect, BAD_CAST "transform")
+            || xmlHasProp(rect, BAD_CAST "clip-path") || xmlHasProp(rect, BAD_CAST "style"))
+            return false;
+        double x = 0, y = 0, w = 0, h = 0;
+        if (auto xs = attribute(rect, "x"); !xs.empty() && !parse_double_strict(trim_ascii(xs), x))
+            return false;
+        if (auto ys = attribute(rect, "y"); !ys.empty() && !parse_double_strict(trim_ascii(ys), y))
+            return false;
+        auto ws = attribute(rect, "width");
+        auto hs = attribute(rect, "height");
+        if (ws.empty() || hs.empty() || !parse_double_strict(trim_ascii(ws), w)
+            || !parse_double_strict(trim_ascii(hs), h) || w <= 0.0 || h <= 0.0)
+            return false;
+        rect_out = {x, y, w, h};
+        return true;
+    }
+    bool subtree_blocks_instancing(xmlNode* node, const std::map<std::string, xmlNode*>& ids,
+        std::unordered_set<xmlNode*>& visiting, std::size_t depth)
+    {
+        if (!node || depth >= 64)
+            return true;
+        if (xmlHasProp(node, BAD_CAST "clip-path") || xmlHasProp(node, BAD_CAST "mask")
+            || xmlHasProp(node, BAD_CAST "filter"))
+            return true;
+        if (auto style = attribute(node, "style"); !style.empty() && contains_ci(style, "clip-path"))
+            return true;
+        if (named(node, "symbol") || named(node, "svg") || named(node, "image") || named(node, "text"))
+            return true;
+        if (!visiting.insert(node).second)
+            return true;
+        if (named(node, "use")) {
+            auto href = attribute(node, "href");
+            if (href.empty()) {
+                XmlText xh(xmlGetNsProp(node, BAD_CAST "href", BAD_CAST "http://www.w3.org/1999/xlink"), xmlFree);
+                if (xh)
+                    href.assign(reinterpret_cast<const char*>(xh.get()));
+            }
+            if (!href.starts_with('#') || href.size() < 2)
+                return true;
+            auto it = ids.find(href.substr(1));
+            if (it == ids.end())
+                return true;
+            if (subtree_blocks_instancing(it->second, ids, visiting, depth + 1))
+                return true;
+        }
+        for (auto* child = node->children; child; child = child->next) {
+            if (child->type != XML_ELEMENT_NODE)
+                continue;
+            if (subtree_blocks_instancing(child, ids, visiting, depth + 1))
+                return true;
+        }
+        visiting.erase(node);
+        return false;
+    }
     bool css_mentions_any(std::string_view css, std::string_view id, std::string_view class_attr)
     {
         if (css.empty())
@@ -365,11 +716,12 @@ namespace {
         }
         return false;
     }
-    bool is_pure_translation_use(xmlNode* node, std::string& href_out)
+    bool is_pure_translation_use(xmlNode* node, std::string& href_out, double* x_out = nullptr, double* y_out = nullptr)
     {
         if (!named(node, "use"))
             return false;
         href_out.clear();
+        double ux = 0.0, uy = 0.0;
         for (auto* attr = node->properties; attr; attr = attr->next) {
             if (!attr->name)
                 continue;
@@ -399,15 +751,48 @@ namespace {
                 auto [end, err] = std::from_chars(sv.data(), sv.data() + sv.size(), parsed);
                 if (err != std::errc {} || end != sv.data() + sv.size() || !std::isfinite(parsed))
                     return false;
+                if (aname == "x")
+                    ux = parsed;
+                else
+                    uy = parsed;
                 continue;
             }
             return false;
         }
+        if (x_out)
+            *x_out = ux;
+        if (y_out)
+            *y_out = uy;
         return !href_out.empty();
     }
     struct Run {
         std::vector<std::string> ids;
+        std::vector<xmlNode*> nodes;
         std::string target;
+        struct PlannedUse {
+            std::size_t template_idx {0};
+            xmlNode* node {nullptr};
+            double ux {0};
+            double uy {0};
+        };
+        std::vector<PlannedUse> planned;
+    };
+    struct TemplateKey {
+        xmlNode* parent {nullptr};
+        std::string href;
+        std::string class_key;
+        bool declared_visible {true};
+        auto operator<=>(const TemplateKey&) const = default;
+    };
+    struct TemplateEntry {
+        xmlNode* rep_node {nullptr};
+        std::string rep_id;
+        double rep_ux {0};
+        double rep_uy {0};
+        std::vector<xmlNode*> clip_ancestors;
+        std::vector<std::string> clip_ids;
+        std::size_t count {0};
+        bool active {false};
     };
     class Source {
     public:
@@ -486,7 +871,110 @@ namespace {
             }
             for (auto child = root->children; child; child = child->next)
                 walk(child);
+            plan_instancing(targets);
             svg = handle(mutated ? serialize() : bytes);
+        }
+        void resolve_placements(const Viewport& viewport, const ImprintOptions& options)
+        {
+            if (active_templates.empty())
+                return;
+            Matrix root_m = identity;
+            if (!svg_root_matrix(root, viewport, options, root_m)) {
+                disable_instancing();
+                return;
+            }
+            struct TemplateGeom {
+                double rep_px {0};
+                double rep_py {0};
+                Matrix parent_m {identity};
+                std::vector<ClipBox> clips;
+                bool ok {false};
+            };
+            std::vector<TemplateGeom> geoms(active_templates.size());
+            auto compute_ancestors = [&](xmlNode* start_parent, Matrix& m_out, std::vector<ClipBox>& clips_out) {
+                std::vector<xmlNode*> chain;
+                for (auto* anc = start_parent; anc && anc != root; anc = anc->parent) {
+                    if (anc->type != XML_ELEMENT_NODE || !named(anc, "g"))
+                        return false;
+                    chain.push_back(anc);
+                }
+                std::reverse(chain.begin(), chain.end());
+                m_out = root_m;
+                clips_out.clear();
+                for (auto* anc : chain) {
+                    auto tr = attribute(anc, "transform");
+                    if (!tr.empty()) {
+                        Matrix step = identity;
+                        if (!parse_svg_transform(tr, step))
+                            return false;
+                        m_out = detail::multiply(m_out, step);
+                    }
+                    if (xmlHasProp(anc, BAD_CAST "clip-path")) {
+                        std::array<double, 4> rect {};
+                        if (!validate_clip_rect(anc, ids, rect))
+                            return false;
+                        auto tx_pt = [&](double x, double y) {
+                            return std::pair<double, double> {
+                                m_out[0] * x + m_out[2] * y + m_out[4], m_out[1] * x + m_out[3] * y + m_out[5]};
+                        };
+                        auto p0 = tx_pt(rect[0], rect[1]);
+                        auto p1 = tx_pt(rect[0] + rect[2], rect[1]);
+                        auto p2 = tx_pt(rect[0] + rect[2], rect[1] + rect[3]);
+                        auto p3 = tx_pt(rect[0], rect[1] + rect[3]);
+                        ClipBox box;
+                        if (m_out[1] == 0.0 && m_out[2] == 0.0) {
+                            const double min_x = std::min({p0.first, p1.first, p2.first, p3.first});
+                            const double max_x = std::max({p0.first, p1.first, p2.first, p3.first});
+                            const double min_y = std::min({p0.second, p1.second, p2.second, p3.second});
+                            const double max_y = std::max({p0.second, p1.second, p2.second, p3.second});
+                            box.is_rect = true;
+                            box.p = {min_x, min_y, max_x - min_x, max_y - min_y, 0, 0, 0, 0};
+                        } else {
+                            box.is_rect = false;
+                            box.p
+                                = {p0.first, p0.second, p1.first, p1.second, p2.first, p2.second, p3.first, p3.second};
+                        }
+                        clips_out.push_back(box);
+                    }
+                }
+                return true;
+            };
+            for (std::size_t i = 0; i < active_templates.size(); ++i) {
+                auto& tpl = active_templates[i];
+                auto& g = geoms[i];
+                if (!compute_ancestors(tpl.rep_node->parent, g.parent_m, g.clips)) {
+                    disable_instancing();
+                    return;
+                }
+                g.rep_px = g.parent_m[0] * tpl.rep_ux + g.parent_m[2] * tpl.rep_uy + g.parent_m[4];
+                g.rep_py = g.parent_m[1] * tpl.rep_ux + g.parent_m[3] * tpl.rep_uy + g.parent_m[5];
+                if (!std::isfinite(g.rep_px) || !std::isfinite(g.rep_py)) {
+                    disable_instancing();
+                    return;
+                }
+                g.ok = true;
+            }
+            resolved_runs.clear();
+            resolved_runs.reserve(runs.size());
+            for (const auto& run : runs) {
+                if (run.planned.empty()) {
+                    resolved_runs.push_back({run.target, 0, {}});
+                    continue;
+                }
+                std::vector<UsePlacement> placements;
+                placements.reserve(run.planned.size());
+                for (const auto& pu : run.planned) {
+                    const auto& g = geoms[pu.template_idx];
+                    const double px = g.parent_m[0] * pu.ux + g.parent_m[2] * pu.uy + g.parent_m[4];
+                    const double py = g.parent_m[1] * pu.ux + g.parent_m[3] * pu.uy + g.parent_m[5];
+                    if (!std::isfinite(px) || !std::isfinite(py)) {
+                        disable_instancing();
+                        return;
+                    }
+                    placements.push_back({pu.template_idx, px - g.rep_px, py - g.rep_py, g.clips});
+                }
+                resolved_runs.push_back({run.target, 0, std::move(placements)});
+            }
         }
         void verify(const Viewport& viewport) const
         {
@@ -508,18 +996,22 @@ namespace {
                 success(ok, error);
             }
         }
-        std::string paint_all(const Viewport& viewport, std::size_t& remaining) const
+        std::string paint_all(const Viewport& viewport, std::size_t& remaining, std::vector<RenderedRun>& out_runs,
+            std::vector<std::size_t>& out_template_pages) const
         {
+            out_runs.clear();
+            out_template_pages.clear();
             if (runs.empty())
                 return {};
             detail::Buffer output(pdf_limit, remaining);
             Surface surface(cairo_pdf_surface_create_for_stream(write, &output, viewport.width, viewport.height),
                 cairo_surface_destroy);
             Context context(cairo_create(surface.get()), cairo_destroy);
-            for (const auto& run : runs) {
+            std::size_t page_cursor = 0;
+            auto render_ids = [&](const std::vector<std::string>& layer_ids) {
                 cairo_save(context.get());
                 cairo_scale(context.get(), viewport.scale, viewport.scale);
-                for (const auto& id : run.ids) {
+                for (const auto& id : layer_ids) {
                     GError* raw_error = nullptr;
                     auto selector = "#" + id;
                     auto ok = rsvg_handle_render_layer(
@@ -531,6 +1023,57 @@ namespace {
                 }
                 cairo_restore(context.get());
                 cairo_show_page(context.get());
+                return page_cursor++;
+            };
+            out_runs.reserve(runs.size());
+            for (std::size_t i = 0; i < runs.size(); ++i) {
+                const auto& run = runs[i];
+                if (!resolved_runs.empty() && !resolved_runs[i].instanced.empty()) {
+                    out_runs.push_back(resolved_runs[i]);
+                } else {
+                    const std::size_t p_idx = render_ids(run.ids);
+                    out_runs.push_back({run.target, p_idx, {}});
+                }
+            }
+            if (!active_templates.empty()) {
+                out_template_pages.resize(active_templates.size(), 0);
+                std::vector<std::size_t> clipped;
+                for (std::size_t i = 0; i < active_templates.size(); ++i) {
+                    if (active_templates[i].clip_ids.empty())
+                        out_template_pages[i] = render_ids({active_templates[i].rep_id});
+                    else
+                        clipped.push_back(i);
+                }
+                if (!clipped.empty()) {
+                    std::string css = hidden_owners.empty() ? std::string {} : materialization_css(hidden_owners);
+                    std::set<std::string> emitted_clip_ids;
+                    for (std::size_t i : clipped) {
+                        for (const auto& cid : active_templates[i].clip_ids) {
+                            if (!emitted_clip_ids.insert(cid).second)
+                                continue;
+                            css += '#';
+                            for (char c : cid) {
+                                const char hex[] = "0123456789abcdef";
+                                auto byte = static_cast<unsigned char>(c);
+                                if (byte >= 128) {
+                                    css += c;
+                                    continue;
+                                }
+                                css += '\\';
+                                css += hex[byte / 16];
+                                css += hex[byte % 16];
+                                css += ' ';
+                            }
+                            css += " { clip-path: none !important; }\n";
+                        }
+                    }
+                    GError* error = nullptr;
+                    auto ok = rsvg_handle_set_stylesheet(
+                        svg.get(), reinterpret_cast<const guint8*>(css.data()), css.size(), &error);
+                    success(ok, error);
+                    for (std::size_t i : clipped)
+                        out_template_pages[i] = render_ids({active_templates[i].rep_id});
+                }
             }
             cairo_surface_finish(surface.get());
             if (output.failure)
@@ -542,6 +1085,8 @@ namespace {
         }
         Handle svg;
         std::vector<Run> runs;
+        std::vector<RenderedRun> resolved_runs;
+        std::vector<TemplateEntry> active_templates;
 
     private:
         Xml document;
@@ -552,12 +1097,202 @@ namespace {
         std::set<xmlNode*> branches;
         std::vector<std::pair<std::string, bool>> visibility_checks;
         std::set<std::pair<xmlNode*, std::string>> verified_use_templates;
+        std::unordered_set<std::string> css_classes;
+        std::unordered_set<std::string> css_ids;
         std::string combined_css;
         bool css_blocks_use_dedup {false};
+        bool css_blocks_use_instancing {false};
         bool source_ids_required {false};
         bool mutated {false};
         std::size_t nodes {0};
         std::size_t synthetic_id {0};
+        void disable_instancing()
+        {
+            active_templates.clear();
+            resolved_runs.clear();
+            for (auto& run : runs)
+                run.planned.clear();
+        }
+        std::string ensure_node_id(xmlNode* node, bool& ok)
+        {
+            auto id = attribute(node, "id");
+            if (!id.empty())
+                return id;
+            if (source_ids_required) {
+                ok = false;
+                return {};
+            }
+            id = "TojiSource" + std::to_string(synthetic_id++);
+            require(!ids.contains(id), "Generated source ID conflicts.", "imprinter-error");
+            xmlSetProp(node, BAD_CAST "id", BAD_CAST id.c_str());
+            ids.emplace(id, node);
+            mutated = true;
+            return id;
+        }
+        void plan_instancing(JSON targets_def)
+        {
+            if (css_blocks_use_instancing)
+                return;
+            std::unordered_map<std::string, bool> target_visible;
+            for (const auto& [target, definition] : object(targets_def)) {
+                auto display = definition.getDictItem("display");
+                target_visible.emplace(target, display.isNull() || text(display) != "none");
+            }
+            auto check_ancestors = [&](xmlNode* start_parent, std::vector<xmlNode*>& clip_ancs) {
+                clip_ancs.clear();
+                for (auto* anc = start_parent; anc && anc != root; anc = anc->parent) {
+                    if (anc->type != XML_ELEMENT_NODE || !named(anc, "g"))
+                        return false;
+                    if (style_mentions_geometry(attribute(anc, "style")))
+                        return false;
+                    if (auto tr = attribute(anc, "transform"); !tr.empty()) {
+                        Matrix dummy = identity;
+                        if (!parse_svg_transform(tr, dummy))
+                            return false;
+                    }
+                    if (xmlHasProp(anc, BAD_CAST "clip-path")) {
+                        std::array<double, 4> dummy {};
+                        if (!validate_clip_rect(anc, ids, dummy))
+                            return false;
+                        clip_ancs.push_back(anc);
+                    }
+                }
+                std::reverse(clip_ancs.begin(), clip_ancs.end());
+                return true;
+            };
+            std::unordered_map<xmlNode*, bool> ref_ok_cache;
+            auto check_ref = [&](const std::string& href) {
+                auto it = ids.find(href.substr(1));
+                if (it == ids.end())
+                    return false;
+                auto cached = ref_ok_cache.find(it->second);
+                if (cached != ref_ok_cache.end())
+                    return cached->second;
+                std::unordered_set<xmlNode*> visiting;
+                bool ok = !subtree_blocks_instancing(it->second, ids, visiting, 0);
+                ref_ok_cache.emplace(it->second, ok);
+                return ok;
+            };
+            std::vector<TemplateEntry> candidates;
+            std::map<TemplateKey, std::size_t> key_to_idx;
+            std::vector<std::vector<Run::PlannedUse>> run_candidates(runs.size());
+            std::function<bool(xmlNode*, bool, std::vector<Run::PlannedUse>&, std::size_t)> flatten
+                = [&](xmlNode* node, bool visible, std::vector<Run::PlannedUse>& out, std::size_t depth) -> bool {
+                if (depth >= 64)
+                    return false;
+                if (node->type != XML_ELEMENT_NODE || named(node, "defs") || named(node, "style")
+                    || named(node, "title") || named(node, "desc") || named(node, "metadata"))
+                    return true;
+                if (named(node, "g")) {
+                    if (style_mentions_geometry(attribute(node, "style")))
+                        return false;
+                    for (auto* child = node->children; child; child = child->next)
+                        if (!flatten(child, visible, out, depth + 1))
+                            return false;
+                    return true;
+                }
+                if (named(node, "use")) {
+                    std::string href;
+                    double ux = 0.0, uy = 0.0;
+                    if (!is_pure_translation_use(node, href, &ux, &uy))
+                        return false;
+                    auto uid = attribute(node, "id");
+                    if (!uid.empty() && css_ids.contains(uid))
+                        return false;
+                    if (!check_ref(href))
+                        return false;
+                    std::vector<xmlNode*> clip_ancs;
+                    if (!check_ancestors(node->parent, clip_ancs))
+                        return false;
+                    auto ckey = effective_class_key(attribute(node, "class"), css_classes);
+                    TemplateKey tkey {node->parent, href, std::move(ckey), visible};
+                    auto [it, inserted] = key_to_idx.try_emplace(std::move(tkey), candidates.size());
+                    if (inserted) {
+                        TemplateEntry entry;
+                        entry.rep_node = node;
+                        entry.rep_ux = ux;
+                        entry.rep_uy = uy;
+                        entry.clip_ancestors = std::move(clip_ancs);
+                        candidates.push_back(std::move(entry));
+                    }
+                    ++candidates[it->second].count;
+                    out.push_back({it->second, node, ux, uy});
+                    return true;
+                }
+                return false;
+            };
+            for (std::size_t i = 0; i < runs.size(); ++i) {
+                const auto& run = runs[i];
+                if (run.target.empty())
+                    continue;
+                const bool vis = target_visible.at(run.target);
+                std::vector<Run::PlannedUse> list;
+                bool ok = true;
+                for (auto* node : run.nodes) {
+                    if (!flatten(node, vis, list, 0)) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok && !list.empty())
+                    run_candidates[i] = std::move(list);
+            }
+            // Activate runs only when at least one template is actually reused (>= 2 occurrences).
+            std::vector<bool> run_active(runs.size(), false);
+            for (std::size_t i = 0; i < runs.size(); ++i) {
+                if (run_candidates[i].empty())
+                    continue;
+                bool any_reused = false;
+                for (const auto& pu : run_candidates[i]) {
+                    if (candidates[pu.template_idx].count >= 2) {
+                        any_reused = true;
+                        break;
+                    }
+                }
+                if (!any_reused)
+                    continue;
+                // Check ID availability before mutating the XML tree.
+                bool ids_ok = true;
+                for (const auto& pu : run_candidates[i]) {
+                    auto& tpl = candidates[pu.template_idx];
+                    if (attribute(tpl.rep_node, "id").empty() && source_ids_required) {
+                        ids_ok = false;
+                        break;
+                    }
+                    for (auto* anc : tpl.clip_ancestors) {
+                        if (attribute(anc, "id").empty() && source_ids_required) {
+                            ids_ok = false;
+                            break;
+                        }
+                    }
+                    if (!ids_ok)
+                        break;
+                }
+                if (ids_ok)
+                    run_active[i] = true;
+            }
+            std::unordered_map<std::size_t, std::size_t> remap;
+            for (std::size_t i = 0; i < runs.size(); ++i) {
+                if (!run_active[i])
+                    continue;
+                for (auto& pu : run_candidates[i]) {
+                    auto [it, fresh] = remap.try_emplace(pu.template_idx, active_templates.size());
+                    if (fresh) {
+                        auto& src = candidates[pu.template_idx];
+                        bool ok = true;
+                        src.rep_id = ensure_node_id(src.rep_node, ok);
+                        src.clip_ids.reserve(src.clip_ancestors.size());
+                        for (auto* anc : src.clip_ancestors)
+                            src.clip_ids.push_back(ensure_node_id(anc, ok));
+                        require(ok, "Cannot assign synthetic template ID.", "imprinter-error");
+                        src.active = true;
+                        active_templates.push_back(std::move(src));
+                    }
+                    pu.template_idx = it->second;
+                }
+                runs[i].planned = std::move(run_candidates[i]);
+            }
+        }
         std::string serialize() const
         {
             xmlChar* raw = nullptr;
@@ -589,6 +1324,9 @@ namespace {
                         || css.find("TojiSource") != css.npos;
                     if (css_selector_blocks_use_dedup(css))
                         css_blocks_use_dedup = true;
+                    if (css_blocks_use_dedup || contains_ci(css, "clip-path") || contains_ci(css, "transform"))
+                        css_blocks_use_instancing = true;
+                    scan_css_selectors(css, css_classes, css_ids);
                     combined_css.append(css);
                     combined_css.push_back('\n');
                 }
@@ -618,8 +1356,9 @@ namespace {
                 }
                 auto target = owners.contains(node) ? owners.at(node) : "";
                 if (runs.empty() || runs.back().target != target)
-                    runs.push_back({{}, target});
+                    runs.push_back({{}, {}, target, {}});
                 runs.back().ids.push_back(id);
+                runs.back().nodes.push_back(node);
             } else {
                 require(named(node, "g"), "Selections may split only ordinary groups.", "imprinter-error");
                 for (auto child = node->children; child; child = child->next)
@@ -634,15 +1373,13 @@ RenderedLayers render(const std::string& bytes, JSON targets, const ImprintOptio
     source.prepare(targets, bytes);
     Viewport viewport(source.svg.get(), options);
     source.verify(viewport);
+    source.resolve_placements(viewport, options);
     require(source.runs.size() <= 65536, "Rendered source exceeds its limit.", "limit-exceeded");
     std::size_t remaining = pdf_limit;
     RenderedLayers result;
     result.width = viewport.width;
     result.height = viewport.height;
-    result.pdf = source.paint_all(viewport, remaining);
-    result.targets.reserve(source.runs.size());
-    for (const auto& run : source.runs)
-        result.targets.push_back(run.target);
+    result.pdf = source.paint_all(viewport, remaining, result.runs, result.template_pages);
     return result;
 }
 }

@@ -705,7 +705,9 @@ struct Engine::Composer {
                 next.addDictionaryMember("groups", groups);
             if (!empty_array(profile_sets))
                 next.addDictionaryMember("profileSets", profile_sets);
-            auto stream = output.newStream(encode(next, manifest_limit, budget.remaining));
+            auto encoded = encode(next, manifest_limit, budget.remaining);
+            auto stream = output.newStream();
+            compress(stream, encoded, budget);
             stream.getDict().replaceKey("/Type", Object::newName("/EmbeddedFile"));
             stream.getDict().replaceKey("/Subtype", Object::newName("/application/json"));
             auto spec = QPDFFileSpecObjectHelper::createFileSpec(output, "toji.json", QPDFEFStreamObjectHelper(stream));

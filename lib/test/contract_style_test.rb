@@ -490,7 +490,7 @@ module Toji
           )
         }
       )
-      styled = operation(source, "nested-forms-styled.pdf", {"opacity" => 0.4})
+      styled = operation(source, "nested-forms-styled.pdf", {"opacity" => 0.4, "width" => 0.2})
       assert_equal(true, command(@cli, "verify", styled).status.success?)
       manifest, = snapshot(styled)
       %w[rows rows2].each do |region_id|
@@ -499,6 +499,84 @@ module Toji
         refute_equal("Shape", second_form_paths[1][1]["resource"])
         refute_equal("Shape", second_form_paths[3][1]["resource"])
       end
+    end
+
+    def test_multi_occurrence_in_place_replace_and_partial_target_isolation
+      source = file("in-place-multi.pdf")
+      fixture(
+        source,
+        -> (manifest) {
+          row_records = manifest["regions"]["rows"]["records"]
+          row2_records = row_records.map do |rec|
+            rec.merge("path" => [{"resource" => "Row2", "occurrence" => 0}, rec["path"][1]])
+          end
+          combined = row_records + row2_records
+          manifest["regions"]["rows"]["records"] = combined
+          manifest["regions"]["rows2"] = {"page" => 0, "marker" => "Rows2", "records" => Marshal.load(Marshal.dump(combined))}
+          manifest["targets"]["pattern"] = %w[rows rows2]
+        },
+        pdf_objects: -> (objects, _stream) {
+          objects << objects[5]
+          objects[2] = objects[2]
+            .sub("/Row 6 0 R", "/Row 6 0 R /Row2 15 0 R")
+            .sub("/Rows <<>>", "/Rows <<>> /Rows2 <<>>")
+          objects[4] = objects[4].sub(
+            "/Figure /Rows BDC q /Row Do Q EMC",
+            "/Figure /Rows BDC q /Row Do /Row2 Do Q EMC\n/Figure /Rows2 BDC q /Row Do /Row2 Do Q EMC"
+          )
+        }
+      )
+      # Setting only opacity makes both Shape occurrences identical, so Shape is replaced in place.
+      uniform = operation(source, "in-place-uniform.pdf", {"opacity" => 0.4})
+      assert_equal(true, command(@cli, "verify", uniform).status.success?)
+      manifest, records, = snapshot(uniform)
+      %w[rows rows2].each do |region_id|
+        paths = manifest.dig("regions", region_id, "records").map { |rec| rec["path"] }
+        assert_equal(4, paths.length)
+        assert_equal(%w[Shape Shape Shape Shape], paths.map { |path| path[1]["resource"] })
+      end
+      assert_equal([0.4] * 8, records.filter_map { |baseline, _, state| state["/CA"] if %w[dark dim].include?(baseline) })
+
+      # Resetting diverges dark (CA=1) and dim (CA=0.25) back into distinct Form objects.
+      restored = operation(uniform, "in-place-restored.pdf", ["opacity"], reset: true)
+      assert_equal(true, command(@cli, "verify", restored).status.success?)
+      restored_alphas = snapshot(restored)[1].filter_map { |baseline, _, state|
+        state["/CA"] if %w[dark dim].include?(baseline)
+      }
+      assert_equal([1, 0.25] * 4, restored_alphas)
+
+      # Two distinct targets sharing a sub-Form: editing only one isolates it and preserves the other.
+      split = file("split-targets.pdf")
+      fixture(
+        split,
+        -> (manifest) {
+          row_records = manifest["regions"]["rows"]["records"]
+          manifest["regions"]["rows"]["records"] = [row_records[0]]
+          manifest["regions"]["other"] = {
+            "page" => 0,
+            "marker" => "Rows2",
+            "records" => [row_records[1]]
+          }
+          manifest["targets"]["other"] = ["other"]
+          manifest["parameters"]["other-opacity"] = {
+            "schema" => {"type" => "number", "minimum" => 0, "maximum" => 1, "title" => "Other opacity"},
+            "binding" => {"targets" => ["other"], "property" => "stroke-opacity"},
+            "value" => 0.15
+          }
+        },
+        pdf_objects: -> (objects, _stream) {
+          objects[2] = objects[2].sub("/Rows <<>>", "/Rows <<>> /Rows2 <<>>")
+          objects[4] = objects[4].sub(
+            "/Figure /Rows BDC q /Row Do Q EMC",
+            "/Figure /Rows BDC q /Row Do Q EMC\n/Figure /Rows2 BDC q /Row Do Q EMC"
+          )
+        }
+      )
+      isolated = operation(split, "split-isolated.pdf", {"other-opacity" => 0.5})
+      assert_equal(true, command(@cli, "verify", isolated).status.success?)
+      isolated_paint = snapshot(isolated)[1]
+      assert_equal(0.15, isolated_paint.find { |baseline, _, _| baseline == "dark" }[2]["/CA"])
+      assert_equal(0.5, isolated_paint.find { |baseline, _, _| baseline == "dim" }[2]["/CA"])
     end
 
     def test_clipped_non_editable_fill_conflicts_with_latent_fill
