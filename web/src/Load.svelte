@@ -17,7 +17,7 @@
   import { Processor } from "./processor.ts"
   import Guidance from "./Guidance.svelte"
   import Icon from "./Icon.svelte"
-  import { Mark } from "@roktas/alef-ui"
+  import { Mark } from "@elifba/alef-ui"
   import Logo from "./Logo.svelte"
   import Check from "./Check.svelte"
   import Feedback from "./Feedback.svelte"

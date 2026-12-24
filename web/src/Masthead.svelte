@@ -14,7 +14,7 @@
   import Logo from "./Logo.svelte"
   import Scroll from "./Scroll.svelte"
   import Settings from "./Settings.svelte"
-  import { Theme } from "@roktas/alef-ui"
+  import { Theme } from "@elifba/alef-ui"
 
   let {
     header = $bindable(),

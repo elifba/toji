@@ -2,7 +2,7 @@
 
 <script lang="ts">
   import Icon from "./Icon.svelte"
-  import { Hero } from "@roktas/alef-ui"
+  import { Hero } from "@elifba/alef-ui"
   import Logo from "./Logo.svelte"
   let {
     loading,

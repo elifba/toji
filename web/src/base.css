@@ -1,6 +1,6 @@
 /* Adds Toji workspace tokens and sets document defaults and native control behavior. */
 
-@import "@roktas/alef-ui/theme.css";
+@import "@elifba/alef-ui/theme.css";
 
 @layer tokens {
   :root {

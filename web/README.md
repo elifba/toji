@@ -35,7 +35,7 @@ layout and interaction requirements.
 | [preview.svelte.ts](src/preview.svelte.ts)                        | Input preview processing, cancellation, and handoff.  |
 | [pdf.ts](src/pdf.ts) and [processor.ts](src/processor.ts)         | PDF.js resources and cancellable processor workers.   |
 
-[Alef UI](https://github.com/roktas/alef/tree/ui-v0.1.0/ui) supplies the landing page layout, logo motion, theme control
+[Alef UI](https://github.com/elifba/alef/tree/ui-v0.3.0/ui) supplies the landing page layout, logo motion, theme control
 and palette. Toji owns the logo artwork, file handling, workspace and offline behavior.
 
 Set up the [root build dependencies](../AGENTS.md#build-and-validation). Use the Node.js version in
@@ -60,7 +60,7 @@ root.
 
 ```sh
 npm --prefix ../alef/ui run build
-npm --prefix .local/var/js install --offline --no-save ../alef/.local/var/js/roktas-alef-ui-0.1.0.tgz
+npm --prefix .local/var/js install --offline --no-save ../alef/.local/var/js/elifba-alef-ui-0.3.0.tgz
 npm run dev -- --force
 ```
 

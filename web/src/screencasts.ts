@@ -4,7 +4,7 @@ import catalog from "../public/help/catalog.json"
 import { mount } from "svelte"
 import Icon from "./Icon.svelte"
 import Logo from "./Logo.svelte"
-import { Theme } from "@roktas/alef-ui"
+import { Theme } from "@elifba/alef-ui"
 import "./shell.css"
 import "./screencasts.css"
 
