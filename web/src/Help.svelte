@@ -2,6 +2,7 @@
 
 <script lang="ts">
   import { tick } from "svelte"
+  import { moveTab } from "@elifba/alef-ui"
   import { MediaQuery } from "svelte/reactivity"
   import Icon from "./Icon.svelte"
   import Dialog from "./Dialog.svelte"
@@ -93,21 +94,6 @@
     else help?.querySelector<HTMLButtonElement>('[aria-label="Close help"]')?.focus()
   }
 
-  function topicKey(event: KeyboardEvent) {
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
-    event.preventDefault()
-    topic =
-      event.key === "Home"
-        ? topics[0]!
-        : event.key === "End"
-          ? topics.at(-1)!
-          : topics[(topics.indexOf(topic) + (event.key === "ArrowRight" ? 1 : -1) + topics.length) % topics.length]!
-    const first = document.getElementById(`${id}-help-${topic}`)
-    if (first) first.focus()
-    else help?.querySelector<HTMLButtonElement>('[aria-label="Close help"]')?.focus()
-  }
-
   $effect(() => {
     if (topics.length && !topics.includes(topic)) topic = topics[0]!
   })
@@ -128,8 +114,10 @@
   title="Help (?)"
   aria-keyshortcuts="?"
   aria-haspopup="dialog"
-  onclick={showHelp}><Icon name="help" /></button
+  onclick={showHelp}
 >
+  <Icon name="help" />
+</button>
 
 <Install bind:this={installation} />
 <Dialog bind:dialog={help} class="help-dialog" title="Help" closeLabel="Close help" labelledBy={false}>
@@ -139,7 +127,8 @@
       {#if !workspace}<span class="help-opening">Open a PDF to see its keyboard, mouse, and touch controls.</span>{/if}
     </p>
   </Feedback>
-  {#if workspace}<div class="help-navigation">
+  {#if workspace}
+    <div class="help-navigation">
       <div class="tabs" role="tablist" aria-label="Help topics">
         {#each topics as name (name)}
           <button
@@ -148,9 +137,11 @@
             aria-selected={topic === name}
             aria-controls={`${id}-help-${name}-panel`}
             tabindex={topic === name ? 0 : -1}
-            onkeydown={topicKey}
-            onclick={() => (topic = name)}>{labels[name]}</button
+            onkeydown={moveTab}
+            onclick={() => (topic = name)}
           >
+            {labels[name]}
+          </button>
         {/each}
       </div>
       <button class="primary" onclick={start}>Start Tour</button>

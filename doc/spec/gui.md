@@ -40,15 +40,15 @@ CSS expresses colors in OKLCH. Neutral hues use `none`. Theme variations derive 
 uses the system sans-serif stack (`--font-sans`). Monospace codes, identifiers, and numeric controls such as zoom and
 magnification use the system monospace stack (`--font-mono`). Page numbers, indexes, counts, dimension labels, and
 numeric inputs use tabular numerals (`font-variant-numeric: tabular-nums`) so digits keep uniform width without
-shifting. The landing product name and purpose heading use bundled EB Garamond at weight 500 (`--font-serif`) with
-system serif fallbacks. The font, [license](../../web/public/fonts/eb-garamond.txt), and
-[logo](../../web/public/logo.svg) ship as local application assets. Fallback fonts keep text visible during loading. The
-logo supplies the header, landing image, and favicon. Its upright curves use the accent at full opacity. Horizontal
-curves remain faint. Each inline instance has unique SVG IDs. The dedicated [app icon](../../web/public/icon.svg) uses
-the same curves in fixed purple on white, with a square canvas and safe margins. Its maintained PNG renditions supply
-the 180 px iOS touch icon and the 192/512 px manifest icons. The opaque 512 px icon also supports Android launcher
-masks. All renditions use the same artwork scale. Visible curves reach approximately 39.7% of the canvas width from its
-center, inside the central safe circle with radius 40%.
+shifting. The landing product name and purpose heading use EB Garamond at weight 500 (`--font-serif`) with system serif
+fallbacks. Public Sans, EB Garamond, and their SIL OFL licenses come from `@elifba/alef-ui` and ship as local
+application assets and notices. The [logo](../../web/public/logo.svg) ships as a local application asset. Fallback fonts
+keep text visible during loading. The logo supplies the header, landing image, and favicon. Its upright curves use the
+accent at full opacity. Horizontal curves remain faint. Each inline instance has unique SVG IDs. The dedicated
+[app icon](../../web/public/icon.svg) uses the same curves in fixed purple on white, with a square canvas and safe
+margins. Its maintained PNG renditions supply the 180 px iOS touch icon and the 192/512 px manifest icons. The opaque
+512 px icon also supports Android launcher masks. All renditions use the same artwork scale. Visible curves reach
+approximately 39.7% of the canvas width from its center, inside the central safe circle with radius 40%.
 
 Page-selection hints and Style descriptions use the body text size. Small numbers and secondary metadata retain smaller
 text. Links have no underlines. Color, hover emphasis, and visible keyboard focus identify them. The purpose heading

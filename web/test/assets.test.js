@@ -129,6 +129,8 @@ test("Vite verifies Toji packages and publishes complete asset revisions", () =>
       assert.ok(existsSync(assets + "/processor.wasm"));
       assert.ok(existsSync(assets + "/dolor.pdf"));
       assert.equal(readFileSync(assets + "/notices/alef.txt", "utf8"), readFileSync("node_modules/@elifba/alef-ui/LICENSE", "utf8"));
+      assert.equal(readFileSync(assets + "/notices/public-sans.txt", "utf8"), readFileSync("node_modules/@elifba/alef-ui/dist/fonts/public-sans-ofl.txt", "utf8"));
+      assert.equal(readFileSync(assets + "/notices/eb-garamond.txt", "utf8"), readFileSync("node_modules/@elifba/alef-ui/dist/fonts/eb-garamond-ofl.txt", "utf8"));
       assert.equal(readFileSync(assets + "/provenance.json", "utf8"), readFileSync(process.env.TOJI_WASM_DIR + "/provenance.json", "utf8"));
       const manifest = JSON.parse(readFileSync(assets + "/manifest.webmanifest", "utf8"));
       assert.equal(manifest.name, "Toji");

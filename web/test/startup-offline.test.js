@@ -1084,12 +1084,18 @@ test("Offline assets, scoped startup, and updates preserve a compatible workspac
       ["loaded"],
       "Landing headings retain the embedded font offline under the application scope",
     )
-    const fontLicense = await page.evaluate(async () => {
-      const response = await fetch(new URL("fonts/eb-garamond.txt", document.baseURI))
-      return { status: response.status, text: await response.text() }
+    const fontLicenses = await page.evaluate(async () => {
+      const results = []
+      for (const name of ["eb-garamond.txt", "public-sans.txt"]) {
+        const response = await fetch(new URL(`notices/${name}`, document.baseURI))
+        results.push({ name, status: response.status, text: await response.text() })
+      }
+      return results
     })
-    assert.equal(fontLicense.status, 200)
-    assert.match(fontLicense.text, /SIL OPEN FONT LICENSE Version 1\.1/)
+    for (const license of fontLicenses) {
+      assert.equal(license.status, 200, license.name)
+      assert.match(license.text, /SIL OPEN FONT LICENSE Version 1\.1/, license.name)
+    }
     assert.equal(await page.locator(".header-feedback .feedback[data-kind=error]").count(), 0)
   } finally {
     finishInstall()

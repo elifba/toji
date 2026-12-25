@@ -4,7 +4,7 @@ import catalog from "../public/help/catalog.json"
 import { mount } from "svelte"
 import Icon from "./Icon.svelte"
 import Logo from "./Logo.svelte"
-import { Theme } from "@elifba/alef-ui"
+import { Theme, moveTab } from "@elifba/alef-ui"
 import "./shell.css"
 import "./screencasts.css"
 
@@ -171,18 +171,7 @@ if (screencast) {
       select(extension)
     })
     tab.addEventListener("keydown", (event) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
-      const names = [...tabs.keys()]
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
-      event.preventDefault()
-      const index =
-        event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? names.length - 1
-            : (names.indexOf(selected) + (event.key === "ArrowRight" ? 1 : -1) + names.length) % names.length
-      tabs.get(names[index])!.click()
-      tabs.get(names[index])!.focus()
+      moveTab(event as KeyboardEvent & { currentTarget: HTMLElement })
     })
     tabs.set(extension, tab)
     formats.append(tab)

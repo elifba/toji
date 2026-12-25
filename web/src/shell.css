@@ -152,11 +152,6 @@
       color: var(--ink);
       text-decoration: none;
     }
-    @media (prefers-reduced-motion: no-preference) {
-      .brand[data-replay] .logo {
-        animation: logo-enter 1500ms var(--ease-out) both;
-      }
-    }
     .brand .logo {
       flex: none;
       inline-size: 3.25rem;

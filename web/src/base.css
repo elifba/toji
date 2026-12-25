@@ -23,14 +23,6 @@
 }
 
 @layer base {
-  @font-face {
-    font-family: "EB Garamond";
-    src: url("/fonts/eb-garamond.woff2") format("woff2");
-    font-style: normal;
-    font-weight: 500;
-    font-display: swap;
-  }
-
   * {
     box-sizing: border-box;
   }

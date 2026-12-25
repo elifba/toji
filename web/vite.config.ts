@@ -114,6 +114,8 @@ function prepare() {
   collect("node_modules/pdfjs-dist/LICENSE", "pdfjs/LICENSE")
   collect("node_modules/svelte/LICENSE.md", "notices/svelte.txt")
   collect("node_modules/@elifba/alef-ui/LICENSE", "notices/alef.txt")
+  collect("node_modules/@elifba/alef-ui/dist/fonts/public-sans-ofl.txt", "notices/public-sans.txt")
+  collect("node_modules/@elifba/alef-ui/dist/fonts/eb-garamond-ofl.txt", "notices/eb-garamond.txt")
   contents.set(
     "manifest.webmanifest",
     Buffer.from(

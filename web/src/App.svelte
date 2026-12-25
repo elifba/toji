@@ -7,6 +7,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte"
+  import { trackInputModality } from "@elifba/alef-ui"
   import { SvelteSet } from "svelte/reactivity"
   import { animateRemoval } from "./edits.ts"
   import { downloadInputs, downloadName, plan, sizeOf } from "./model.ts"
@@ -426,6 +427,7 @@
       /* Closing the tip still hides it for this visit. */
     }
   }
+  onMount(() => trackInputModality())
   onMount(() => {
     if (reset) {
       installationTipSeen = false
@@ -486,7 +488,9 @@
 </script>
 
 {#snippet sourceStyling(toolbarOnly = false)}
-  {#if active}{#key active.id}<Style
+  {#if active}
+    {#key active.id}
+      <Style
         source={active}
         {controls}
         counts={counts.get(active.id) ?? new Map()}
@@ -498,7 +502,9 @@
         bind:perFile={perFileProfiles}
         shared={shareable}
         reset={resetStyle}
-      />{/key}{/if}
+      />
+    {/key}
+  {/if}
 {/snippet}
 
 {#snippet openPDF(label = "Open PDF")}
@@ -534,15 +540,7 @@
   />
 {/snippet}
 
-<svelte:document
-  onclick={dismiss}
-  onkeydown={dismiss}
-  onpointerdowncapture={(event) => {
-    document.documentElement.dataset.keyboard = "false"
-    document.documentElement.dataset.pointer = event.pointerType
-  }}
-  onkeydowncapture={() => (document.documentElement.dataset.keyboard = "true")}
-/>
+<svelte:document onclick={dismiss} onkeydown={dismiss} />
 <svelte:window
   onbeforeunload={(event) => {
     const approved = exampleApproved
@@ -608,7 +606,8 @@
   {#if active || parts.length}
     {#await preloadComposer()}
       <Feedback kind="progress" class="workspace-progress" text="Loading workspace…" visualOnly />
-    {:then module}<module.default
+    {:then module}
+      <module.default
         bind:this={composer}
         {initial}
         source={active}
@@ -649,9 +648,11 @@
 <footer class="footnote">
   {#if active}<span class="status-input" title={active.input.name}>{active.input.name}</span>{/if}
   <div class="status-messages">
-    {#if !loading && !processingSource && footerStatus}<p role="status" aria-atomic="true">
+    {#if !loading && !processingSource && footerStatus}
+      <p role="status" aria-atomic="true">
         {#key messageRevision}<span class="status-message">{footerStatus}</span>{/key}
-      </p>{/if}
+      </p>
+    {/if}
     <Offline
       busy={sources.length > 0 || parts.length > 0 || loading || matching || demoLoading}
       bind:updating
@@ -664,8 +665,9 @@
     datetime={import.meta.env.BUILD_TIME}
     aria-label={`Build ${import.meta.env.BUILD_ID}`}
     title={`Build ID: Europe/Istanbul · Built ${import.meta.env.BUILD_TIME} (UTC)${import.meta.env.BUILD_REVISION ? ` · Git ${import.meta.env.BUILD_REVISION}` : ""}`}
-    >{import.meta.env.BUILD_ID}</time
   >
+    {import.meta.env.BUILD_ID}
+  </time>
 </footer>
 
 <Export
