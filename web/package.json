@@ -19,7 +19,7 @@
   "dependencies": {
     "@elifba/alef-ui": "https://github.com/elifba/alef/releases/download/ui-v0.4.0/elifba-alef-ui-0.4.0.tgz",
     "pdfjs-dist": "6.5.438",
-    "svelte": "5.60.2"
+    "svelte": "5.63.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
