@@ -1145,6 +1145,17 @@ test("Style and Download cancellation release preview workers and retain choices
   }
 })
 
+async function assertProfileAlignment(output, label) {
+  // Both fields can move together between frames during a resize.
+  const { top, height } = await output.evaluate((entry) => {
+    const profile = document.querySelector(".selection-panel .profile-choice").getBoundingClientRect()
+    const reference = entry.getBoundingClientRect()
+    return { top: profile.top - reference.top, height: profile.height - reference.height }
+  })
+  assert.ok(Math.abs(top) < 1, `${label}: profile and Output field share a row (offset ${top}px)`)
+  assert.ok(Math.abs(height) < 1, `${label}: profile and Output field share a height (difference ${height}px)`)
+}
+
 test("Style selectors retain touch height and inset arrows across workspace widths", { timeout: 90000 }, async (t) => {
   const server = await serve()
   let browser
@@ -1211,15 +1222,7 @@ test("Style selectors retain touch height and inset arrows across workspace widt
             `${label}: individual Style fields retain the group's full width ${JSON.stringify(control)}`,
           )
           const output = page.locator(".composition-output .sequence-entry > .entry")
-          if (await output.isVisible()) {
-            const reference = await output.boundingBox(),
-              field = await page.locator(".profile-choice").first().boundingBox()
-            assert.ok(Math.abs(field.y - reference.y) < 1, `${label}: profile and Output field share a row`)
-            assert.ok(
-              Math.abs(field.height - reference.height) < 1,
-              `${label}: profile and Output field share a height`,
-            )
-          }
+          if (await output.isVisible()) await assertProfileAlignment(output, label)
         }
     }
     await page.setViewportSize({ width: 1440, height: 1080 })
@@ -1339,10 +1342,7 @@ test("Quartets and profiles preserve PDF edits and open files without profiles",
     await input.getByRole("tab", { name: "Style", exact: true }).click()
     const chooser = input.getByRole("combobox", { name: "Style profile", exact: true })
     assert.equal(await chooser.inputValue(), "generic")
-    const profileBox = await input.locator(".profile-choice").first().boundingBox()
-    const selectionBox = await output.locator(".sequence-entry > .entry").boundingBox()
-    assert.ok(Math.abs(profileBox.y - selectionBox.y) < 1, `Profile ${profileBox.y}, Output ${selectionBox.y}`)
-    assert.ok(Math.abs(profileBox.height - selectionBox.height) < 1)
+    await assertProfileAlignment(output.locator(".sequence-entry > .entry"), "Style profile")
     assert.ok(await input.locator(".quartet").count())
     assert.equal(await page.locator(".status-input").textContent(), "dolor.pdf")
     for (const width of [1440, 390]) {
