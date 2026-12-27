@@ -41,7 +41,7 @@ uses the system sans-serif stack (`--font-sans`). Monospace codes, identifiers, 
 magnification use the system monospace stack (`--font-mono`). Page numbers, indexes, counts, dimension labels, and
 numeric inputs use tabular numerals (`font-variant-numeric: tabular-nums`) so digits keep uniform width without
 shifting. The landing product name and purpose heading use EB Garamond at weight 500 (`--font-serif`) with system serif
-fallbacks. Public Sans, EB Garamond, and their SIL OFL licenses come from `@elifba/alef-ui` and ship as local
+fallbacks. Public Sans, EB Garamond, and their SIL OFL licenses come from `@elifba/alef/ui` and ship as local
 application assets and notices. The [logo](../../web/public/logo.svg) ships as a local application asset. Fallback fonts
 keep text visible during loading. The logo supplies the header, landing image, and favicon. Its upright curves use the
 accent at full opacity. Horizontal curves remain faint. Each inline instance has unique SVG IDs. The dedicated

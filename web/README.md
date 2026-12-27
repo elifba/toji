@@ -35,8 +35,8 @@ layout and interaction requirements.
 | [preview.svelte.ts](src/preview.svelte.ts)                        | Input preview processing, cancellation, and handoff.  |
 | [pdf.ts](src/pdf.ts) and [processor.ts](src/processor.ts)         | PDF.js resources and cancellable processor workers.   |
 
-[Alef UI](https://github.com/elifba/alef/tree/ui-v0.4.0/ui) supplies the landing page layout, logo motion, theme control
-and palette. Toji owns the logo artwork, file handling, workspace and offline behavior.
+[Alef UI](https://github.com/elifba/alef/blob/v0.6.0/doc/ui.md) supplies the landing page layout, logo motion, theme
+control and palette. Toji owns the logo artwork, file handling, workspace and offline behavior.
 
 Set up the [root build dependencies](../AGENTS.md#build-and-validation). Use the Node.js version in
 [`.node-version`](../.node-version). Run from the repository root.
@@ -54,13 +54,12 @@ checks and preview rules. See the [test guide](../doc/test.md#asset-snapshots) f
 
 ### Test local Alef UI changes
 
-The lockfile pins the GitHub release archive. For local work, run `npm --prefix ui run setup` in the adjacent Alef
-checkout once and after its dependencies change. After each UI change, stop Vite and run these commands from the Toji
-root.
+The lockfile pins the GitHub release archive. For local work, run `npm run setup` in the adjacent Alef checkout once and
+after its dependencies change. After each UI change, stop Vite and run these commands from the Toji root.
 
 ```sh
-npm --prefix ../alef/ui run build
-npm --prefix .local/var/js install --offline --no-save ../alef/.local/var/js/elifba-alef-ui-0.4.0.tgz
+npm --prefix ../alef run build
+npm --prefix .local/var/js install --offline --no-save ../alef/.local/var/js/elifba-alef-0.6.0.tgz
 npm run dev -- --force
 ```
 

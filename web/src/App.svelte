@@ -7,7 +7,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte"
-  import { trackInputModality } from "@elifba/alef-ui"
+  import { trackInputModality } from "@elifba/alef/ui"
   import { SvelteSet } from "svelte/reactivity"
   import { animateRemoval } from "./edits.ts"
   import { downloadInputs, downloadName, plan, sizeOf } from "./model.ts"

@@ -2,7 +2,7 @@
 
 <script lang="ts">
   import { tick } from "svelte"
-  import { moveTab } from "@elifba/alef-ui"
+  import { moveTab } from "@elifba/alef/ui"
   import { MediaQuery } from "svelte/reactivity"
   import Icon from "./Icon.svelte"
   import Dialog from "./Dialog.svelte"
