@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Prepare SVGs with initial style values and an optional PNG preview in a single PDF write.
 - Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce output PDF sizes with in-place Form
   replacement, repeated `<use>` template instancing, shared row Forms, raw PNG preview storage, and sub-Form caching.
 

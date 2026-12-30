@@ -64,6 +64,7 @@ module Toji
       image = @directory.join("preview.png")
       image.binwrite(png)
       data = declaration({"guides" => "#Guides"})
+      baseline = pdf("imprint", "baseline.pdf", source, "--declaration", write("baseline.json", data))
       data["parameters"]["guides.stroke-opacity"]["value"] = 0.4
       declared = write("declaration.json", data)
       output = pdf("imprint", "prepared.pdf", source, "--declaration", declared, "--preview", image)
@@ -72,13 +73,10 @@ module Toji
       assert_equal("preview.png", summary["pages"][0]["preview"]["file"])
       ordinary_preview = pdf("imprint", "without-preview.pdf", source, "--declaration", declared)
       assert_equal(appearance(ordinary_preview), appearance(output), "preview-pixels")
-      repeated = pdf(
-        "style",
-        "unchanged.pdf",
-        output,
-        "--overrides",
-        write("same.json", {"guides.stroke-opacity" => 0.4})
-      )
+      patch = write("same.json", {"guides.stroke-opacity" => 0.4})
+      styled = pdf("style", "styled.pdf", baseline, "--overrides", patch)
+      assert_equal(appearance(styled), appearance(output))
+      repeated = pdf("style", "unchanged.pdf", output, "--overrides", patch)
       assert_equal(output.binread, repeated.binread)
       changed = pdf(
         "style",
@@ -91,6 +89,7 @@ module Toji
       refute_includes(command("qpdf", "--list-attachments", changed).stdout, "preview.png")
       reset = pdf("reset", "reset.pdf", output)
       refute(JSON.parse(command(@cli, "describe", reset).stdout)["pages"][0].key?("preview"))
+      assert_equal(appearance(baseline), appearance(reset))
     end
 
     def test_preview_rejects_invalid_pngs_without_output
@@ -455,6 +454,8 @@ module Toji
       data = declaration({"guides" => "#Guides"})
       data["parameters"]["guides.stroke-width"]["schema"]["default"] = 0.5
       command(@cli, "imprint", source, "--declaration", write("default.json", data), "--output", output, ok: false)
+      data["parameters"]["guides.stroke-width"]["value"] = 0.5
+      command(@cli, "imprint", source, "--declaration", write("override.json", data), "--output", output, ok: false)
       refute_path_exists(output)
       assert_empty(@directory.glob(".toji-*"))
     end

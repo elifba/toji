@@ -365,6 +365,12 @@ static std::vector<ParsedLocator> parse_locator_array(const std::vector<JSON>& i
     }
     return parsed_items;
 }
+Engine::Engine()
+    : budget(owned_budget)
+{
+    configure_qpdf_limits();
+    document.emptyPDF();
+}
 Engine::Engine(const std::string& input, Budget* shared_budget, bool validated, std::shared_ptr<const Index> previous)
     : budget(shared_budget ? *shared_budget : owned_budget)
     , previous(std::move(previous))
@@ -432,6 +438,9 @@ void Engine::load_manifest(Object spec, bool validated)
     auto encoded = decode(payload, budget, manifest_limit);
     // Exact validated Input bytes reuse manifest and painting validation.
     manifest = validated ? parse_validated(encoded) : parse(encoded, "manifest");
+}
+void Engine::index_manifest(bool validated)
+{
     try {
         if (!validated)
             detail::manifest(manifest, pages.size());
@@ -441,9 +450,6 @@ void Engine::load_manifest(Object spec, bool validated)
         throw Error(error.code(), error.what(), "manifest", "");
     }
     load_previews(!validated);
-}
-void Engine::index_manifest(bool validated)
-{
     parameters = object(manifest.getDictItem("parameters"));
     auto target_map = object(manifest.getDictItem("targets"));
     std::vector<std::map<std::string, std::string>> bindings(target_map.size());

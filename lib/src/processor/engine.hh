@@ -271,11 +271,13 @@ void prune_previews(QPDF&, const std::set<std::string>& managed, JSON pages);
 std::size_t content_cache_bytes(const Content&);
 class Engine {
 public:
+    Engine();
     explicit Engine(const std::string& input, Budget* shared_budget = nullptr, bool validated = false,
         std::shared_ptr<const Index> previous = {});
     std::string describe();
     std::string preview(std::size_t page);
     bool prepared() const { return !parameters.empty(); }
+    void apply_initial_values(JSON authored);
     void update(JSON next, const std::set<std::size_t>* active_pages = nullptr);
     std::string write(JSON next);
     std::optional<std::string> extract(JSON request);
@@ -283,13 +285,13 @@ public:
     std::shared_ptr<const Index> take_index() { return std::make_shared<Index>(std::move(index)); }
     std::shared_ptr<const Previews> take_previews() { return std::make_shared<Previews>(std::move(previews)); }
     JSON manifest = JSON::makeDictionary();
+    QPDF document;
 
 private:
     struct Composer;
     struct FormTraversal;
     friend struct Composer;
     friend struct FormTraversal;
-    QPDF document;
     Budget owned_budget;
     Budget& budget;
     Object payload;

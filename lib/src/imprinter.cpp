@@ -1,6 +1,7 @@
 #include "contract.hh"
 #include "imprinter/internal.hh"
 #include "pipeline.hh"
+#include "processor/engine.hh"
 #include <algorithm>
 #include <new>
 #include <qpdf/Pipeline.hh>
@@ -128,6 +129,17 @@ namespace {
         return Document::read(std::move(output.bytes));
     }
 }
+void detail::Engine::apply_initial_values(JSON authored)
+{
+    // Enforce the capture limit before record sharing can shrink the manifest.
+    encode(manifest, manifest_limit, budget.remaining);
+    pages = QPDFPageDocumentHelper(document).getAllPages();
+    previews.pages.resize(pages.size());
+    index_manifest(false);
+    manifest.addDictionaryMember("parameters", authored);
+    update(manifest);
+    manifest = share_records(manifest, budget);
+}
 Document imprint(const std::string& svg, const std::string& bytes, const ImprintOptions& options)
 {
     try {
@@ -135,38 +147,40 @@ Document imprint(const std::string& svg, const std::string& bytes, const Imprint
         if (options.preview)
             png_metadata(*options.preview);
         auto source = declaration(bytes, options.preview.has_value());
-        auto targets = JSON::makeDictionary(), parameters = JSON::makeDictionary(), overrides = JSON::makeDictionary();
+        auto targets = JSON::makeDictionary(), parameters = JSON::makeDictionary();
         for (const auto& [id, definition] : object(source.getDictItem("targets"))) {
             (void)definition;
             targets.addDictionaryMember(id, JSON::makeArray());
         }
         bool has_overrides = false;
-        for (const auto& [id, parameter] : object(source.getDictItem("parameters"))) {
-            auto clean = dictionary(
-                {{"schema", parameter.getDictItem("schema")}, {"binding", parameter.getDictItem("binding")}});
-            for (const auto* field : {"family", "key"})
-                if (!parameter.getDictItem(field).isNull())
-                    clean.addDictionaryMember(field, parameter.getDictItem(field));
-            parameters.addDictionaryMember(id, clean);
-            if (!parameter.getDictItem("value").isNull()) {
-                overrides.addDictionaryMember(id, parameter.getDictItem("value"));
-                has_overrides = true;
+        for (auto& [id, parameter] : object(source.getDictItem("parameters"))) {
+            auto initial = parameter.getDictItem("value");
+            if (initial.isNull()) {
+                parameters.addDictionaryMember(id, parameter);
+                continue;
             }
+            has_overrides = true;
+            auto clean = JSON::makeDictionary();
+            for (const auto& [key, item] : object(parameter))
+                if (key != "value")
+                    clean.addDictionaryMember(key, item);
+            parameters.addDictionaryMember(id, clean);
+            parameter.addDictionaryMember("value", canonical_value(initial));
         }
         auto annotations = JSON::makeArray();
         annotations.addArrayElement(
             source.getDictItem("page").isNull() ? JSON::makeDictionary() : source.getDictItem("page"));
-        auto root
-            = dictionary({{"version", JSON::makeInt(1)}, {"pages", annotations}, {"regions", JSON::makeDictionary()},
-                {"baselines", JSON::makeDictionary()}, {"targets", targets}, {"parameters", parameters}});
+        Engine engine;
+        auto& root = engine.manifest;
+        root = dictionary({{"version", JSON::makeInt(1)}, {"pages", annotations}, {"regions", JSON::makeDictionary()},
+            {"baselines", JSON::makeDictionary()}, {"targets", targets}, {"parameters", parameters}});
         if (!source.getDictItem("groups").isNull())
             root.addDictionaryMember("groups", source.getDictItem("groups"));
         if (!source.getDictItem("profileSets").isNull())
             root.addDictionaryMember("profileSets", source.getDictItem("profileSets"));
         if (!source.getDictItem("publication").isNull())
             root.addDictionaryMember("publication", source.getDictItem("publication"));
-        QPDF document;
-        document.emptyPDF();
+        auto& document = engine.document;
         auto page = Object::newDictionary(), resources = Object::newDictionary(), objects = Object::newDictionary(),
              properties = Object::newDictionary();
         page.replaceKey("/Type", Object::newName("/Page"));
@@ -271,49 +285,21 @@ Document imprint(const std::string& svg, const std::string& bytes, const Imprint
         } else
             page.replaceKey("/Contents", document.newStream(content));
         QPDFPageDocumentHelper(document).addPage(QPDFPageObjectHelper(document.makeIndirectObject(page)), false);
-        auto attach_preview = [&](QPDF& target, JSON& manifest_root) {
-            auto annotation = array(manifest_root.getDictItem("pages")).at(0);
+        if (has_overrides)
+            engine.apply_initial_values(source.getDictItem("parameters"));
+        if (options.preview) {
+            auto annotation = array(root.getDictItem("pages")).at(0);
             annotation.addDictionaryMember("preview", JSON::makeString("preview.png"));
-            auto updated_pages = JSON::makeArray();
-            updated_pages.addArrayElement(annotation);
-            manifest_root.addDictionaryMember("pages", updated_pages);
-            auto image = target.newStream();
+            auto image = document.newStream();
             image.replaceStreamData(*options.preview, Object::newNull(), Object::newNull());
             image.getDict().replaceKey("/Type", Object::newName("/EmbeddedFile"));
             image.getDict().replaceKey("/Subtype", Object::newName("/image/png"));
-            QPDFEmbeddedFileDocumentHelper(target).replaceEmbeddedFile("preview.png",
-                QPDFFileSpecObjectHelper::createFileSpec(target, "preview.png", QPDFEFStreamObjectHelper(image)));
-            embed(target, manifest_root);
-        };
-        if (options.preview && !has_overrides) {
-            attach_preview(document, root);
-            return finish(document);
+            QPDFEmbeddedFileDocumentHelper(document).replaceEmbeddedFile("preview.png",
+                QPDFFileSpecObjectHelper::createFileSpec(document, "preview.png", QPDFEFStreamObjectHelper(image)));
         }
-        if (!object(parameters).empty() || annotated(root.getDictItem("pages")))
+        if (!empty_object(parameters) || annotated(root.getDictItem("pages")))
             embed(document, root);
-        auto prepared = finish(document);
-        if (has_overrides)
-            prepared = prepared.style(detail::encode(overrides, json_limit));
-        if (!options.preview)
-            return prepared;
-        QPDF final;
-        final.setSuppressWarnings(true);
-        final.setAttemptRecovery(false);
-        final.processMemoryFile("Toji preview production", prepared.pdf().data(), prepared.pdf().size());
-        QPDFEmbeddedFileDocumentHelper files(final);
-        if (auto manifest = files.getEmbeddedFile("toji.json")) {
-            std::size_t remaining = manifest_limit;
-            Buffer stream_bytes(manifest_limit, remaining);
-            bool filtered = false;
-            auto ok = manifest->getObjectHandle().getKey("/EF").getKey("/F").pipeStreamData(
-                &stream_bytes, &filtered, 0, qpdf_dl_generalized, true);
-            if (stream_bytes.failure)
-                std::rethrow_exception(stream_bytes.failure);
-            require(ok, "Cannot decode produced manifest.", "imprinter-error");
-            root = detail::parse(stream_bytes.bytes, "manifest");
-        }
-        attach_preview(final, root);
-        return finish(final);
+        return finish(document);
     } catch (const Error&) {
         throw;
     } catch (const std::bad_alloc&) {
