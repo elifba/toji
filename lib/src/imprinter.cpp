@@ -121,7 +121,7 @@ namespace {
         writer.setOutputPipeline(&output);
         writer.setDecodeLevel(qpdf_dl_none);
         writer.setCompressStreams(false);
-        writer.setMinimumPDFVersion("1.7");
+        writer.setMinimumPDFVersion(manifest_pdf_version);
         writer.setDeterministicID(true);
         writer.write();
         require(document.getWarnings().empty(), "Produced PDF contains warnings.", "pdf-syntax");

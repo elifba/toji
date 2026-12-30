@@ -6,6 +6,19 @@ module Toji
   class ContractComposeTest < Minitest::Test
     include ContractHelper
 
+    def test_prepared_outputs_require_pdf_1_7_and_preserve_later_versions
+      original = @source.binread
+      {"1.3" => "1.7", "2.0" => "2.0"}.each do |version, expected|
+        @source.binwrite(original.sub("%PDF-1.7", "%PDF-#{version}"))
+        assert_equal(@source.binread, operation(@source, "noop.pdf", {}).binread)
+        composed, = compose(plan)
+        edited = operation(@source, "styled.pdf", {"opacity" => 0.65})
+        [composed, edited].each do |output|
+          assert_equal("%PDF-#{expected}", output.binread(8), "#{output.basename} from PDF #{version}")
+        end
+      end
+    end
+
     def test_composition_writes_explicit_output_title_and_cover_page
       request = plan
       request["metadata"] = {"title" => "Ink & <Paper> Çalışma\rPart 2", "coverPage" => 2}

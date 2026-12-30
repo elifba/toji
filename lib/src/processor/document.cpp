@@ -929,6 +929,8 @@ std::string Engine::save(std::optional<JSON> next)
     Buffer output(pdf_limit, budget.remaining);
     QPDFWriter writer(document);
     writer.setOutputPipeline(&output);
+    if (next)
+        writer.setMinimumPDFVersion(manifest_pdf_version);
     writer.setDecodeLevel(qpdf_dl_none);
     writer.setCompressStreams(false);
     writer.setDeterministicID(true);

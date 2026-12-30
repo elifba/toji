@@ -18,6 +18,7 @@ struct Resolution;
 }
 
 namespace toji::detail {
+inline constexpr char manifest_pdf_version[] = "1.7";
 struct BoundInput {
     const std::string& bytes;
     const Document* document {nullptr};

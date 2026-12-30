@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <qpdf/JSON.hh>
 #include <qpdf/QPDF.hh>
@@ -110,7 +111,7 @@ std::string_view result_view() { return {toji_result(), toji_size()}; }
 }
 
 int main()
-{
+try {
     using namespace toji::detail;
     auto pdf = minimal_pdf();
 
@@ -187,8 +188,8 @@ int main()
     expect(toji_status() == 0 && result_view().starts_with("%PDF-"), "full reset with supplied=0 must succeed");
     const std::string style_overrides = R"({"opacity":0.5})";
     toji_style(prep_h, style_overrides.data(), style_overrides.size(), "[]", 2);
-    expect(toji_status() == 0 && result_view().starts_with("%PDF-") && result_view() != prepared,
-        "style on prepared PDF must succeed and update output bytes");
+    expect(toji_status() == 0 && result_view().starts_with("%PDF-1.7") && result_view() != prepared,
+        "style must write PDF 1.7 for a prepared PDF with an older header");
     const std::string styled_bytes(result_view());
     toji_input("styled", 6, styled_bytes.data(), styled_bytes.size());
     expect(toji_status() == 0, "registering completed output as input must succeed");
@@ -267,4 +268,7 @@ int main()
     toji_clear_inputs();
     expect(toji_status() == 0, "final clear inputs must succeed");
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << "wasm_test failed: " << error.what() << '\n';
+    return 1;
 }

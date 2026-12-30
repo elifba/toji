@@ -697,7 +697,8 @@ struct Engine::Composer {
         });
         compose_outlines(output, navigation, budget);
         prune_previews(output, managed_previews, next.getDictItem("pages"));
-        if (!empty_object(next.getDictItem("regions")) || annotated(next.getDictItem("pages"))) {
+        bool has_manifest = !empty_object(next.getDictItem("regions")) || annotated(next.getDictItem("pages"));
+        if (has_manifest) {
             auto record_sets = catalog.take_sets();
             if (!empty_object(record_sets))
                 next.addDictionaryMember("recordSets", record_sets);
@@ -717,6 +718,14 @@ struct Engine::Composer {
         Buffer saved(pdf_limit, budget.remaining);
         QPDFWriter writer(output);
         writer.setOutputPipeline(&saved);
+        for (const auto& [id, source] : sources) {
+            (void)id;
+            writer.setMinimumPDFVersion(source.engine->document.getPDFVersion());
+        }
+        if (has_manifest)
+            writer.setMinimumPDFVersion(manifest_pdf_version);
+        else if (!metadata.isNull())
+            writer.setMinimumPDFVersion("1.4");
         writer.setDecodeLevel(qpdf_dl_none);
         writer.setDeterministicID(true);
         writer.write();

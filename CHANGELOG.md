@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- Newly written prepared PDFs declare at least PDF 1.7. Composition retains higher input versions.
 - Toji no longer requests a missing JavaScript file at startup.
 
 ## 1.0.0 - 2026-12-11

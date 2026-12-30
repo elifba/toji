@@ -1,7 +1,7 @@
 ---
 state: active
 created: 2026-12-05
-updated: 2026-12-17
+updated: 2026-12-30
 ---
 
 # Toji PDF contract
@@ -536,10 +536,14 @@ Requests contain neither a `changes` envelope nor a target-to-style map.
 
 ### Manifest transport
 
-Version 1 uses PDF 1.7 features. Exactly one `toji.json` entry appears in the standard `EmbeddedFiles` name tree. Its
-Filespec `F` and `UF` name `toji.json`. Both `EF` entries reference the same embedded stream, whose subtype is
-`/application#2Fjson`. Other attachments are permitted. The processor resolves complete name trees, including child
-nodes, and rejects duplicate or inconsistent manifest declarations.
+Version 1 uses PDF 1.7 features. When Toji writes a PDF with a manifest, it declares at least PDF 1.7. Composition also
+preserves the highest input header version as a minimum. An operation that returns the original bytes preserves the
+original header.
+
+Exactly one `toji.json` entry appears in the standard `EmbeddedFiles` name tree. Its Filespec `F` and `UF` name
+`toji.json`. Both `EF` entries reference the same embedded stream, whose subtype is `/application#2Fjson`. Other
+attachments are permitted. The processor resolves complete name trees, including child nodes, and rejects duplicate or
+inconsistent manifest declarations.
 
 PDF 2.0 can associate that same Filespec and payload through an Associated File reference. It creates no second source
 of truth and requires no PDF-version conversion. Unsupported PDF extensions affecting editable scopes fail. Standard
