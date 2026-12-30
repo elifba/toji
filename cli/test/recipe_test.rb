@@ -2,6 +2,7 @@
 
 require "minitest/autorun"
 require "base64"
+require "io/nonblock"
 require "stringio"
 require "zlib"
 require "timeout"
@@ -254,6 +255,7 @@ module Toji
       %w[apply resolve].each do |operation|
         %w[INT TERM].each do |signal|
           reader, writer = IO.pipe
+          reader.nonblock = false # /dev/fd/3 inherits the pipe flags on macOS.
           path = write("recipe.json", record)
           bindings = write("bindings.json", {"book" => "/dev/fd/3"})
           @output.binwrite("protected")
