@@ -128,6 +128,8 @@ priv fn check_manifest(
 priv fn publication(item: std.json.DocNode) fails { Error } {
     fields(item, ["id", "compat"])?
     let _ = label(member(item, "id")?)?
-    let compat = member(item, "compat")?.as_u64() ?? 0
-    if compat == 0 || compat > 9_007_199_254_740_991 { fail invalid("Invalid publication compatibility.") }
+    let compat = real(member(item, "compat")?)?
+    if compat < 1.0 || compat > 9_007_199_254_740_991.0 || compat.floor() != compat {
+        fail invalid("Invalid publication compatibility.")
+    }
 }

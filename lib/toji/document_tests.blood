@@ -194,7 +194,7 @@ test "validation charges each input and the reopened result to the same budget" 
     assert validate(doc, mut json, mut budget)?
     assert budget.locators == 0
     assert budget.visits == 65_532
-    assert budget.bytes == PIPELINE_LIMIT - json.raw().len()
+    assert budget.bytes < PIPELINE_LIMIT - json.raw().len()
     let .Err(error) = try validate(doc, mut json, mut budget) else { assert false; return }
     assert error.code == "limit-exceeded"
     let restricted = Budget { visits: 3 }

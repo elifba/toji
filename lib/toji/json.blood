@@ -1,5 +1,12 @@
 namespace toji
 
+priv fn index_object(node: std.json.DocNode) -> std.BTreeMap<str, std.json.DocNode> from { node } {
+    let index: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
+    let it = node.fields()
+    while it.next(node) is .Some(entry) { index.insert(entry.key_str(), entry.value) }
+    move index
+}
+
 priv fn pointer(key: str) -> str {
     std.text.replace(std.text.replace(key, "~", "~0"), "/", "~1")
 }

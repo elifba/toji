@@ -43,7 +43,8 @@ priv fn assign(
                 if real(previous)? == real(value)? { return }
             } else if text(previous)? == text(value)? { return }
         }
-        changes.values.insert(id.clone(), raw_json(value)?)
+        let encoded = if numeric(p) && real(value)? == 0.0 { "0" } else { raw_json(value)? }
+        changes.values.insert(id.clone(), move encoded)
     } else {
         if old is .None { return }
         changes.values.insert(id.clone(), "")
@@ -60,9 +61,7 @@ priv fn requested(
     parameters: std.json.DocNode, model: Manifest, patch: std.json.DocNode, resets: Option<std.json.DocNode>,
 ) -> Changes fails { Error } {
     if !patch.is_object() { fail invalid("Expected an object of overrides.") }
-    let updates: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
-    let fields = patch.fields()
-    while fields.next(patch) is .Some(field) { updates.insert(field.key_str(), field.value) }
+    let updates = index_object(patch)
     let reset: std.BTreeSet<str> = std.BTreeSet.new()
     if resets is .Some(list) {
         for id in ids(list, true)? { let _ = reset.insert(id.clone()) }
@@ -86,7 +85,15 @@ priv fn requested(
             }
         }
     }
-    if matched != updates.len() || !reset.is_empty() { fail invalid("Unknown parameter ID.") }
+    if matched != updates.len() {
+        let known = index_object(parameters)
+        let keys = patch.fields()
+        while keys.next(patch) is .Some(field) {
+            let id = field.key_str()
+            if !known.contains(id) { fail at_request(invalid("Unknown parameter ID."), "/${pointer(id)}") }
+        }
+    }
+    if !reset.is_empty() { fail invalid("Unknown reset parameter ID.") }
     move changes
 }
 

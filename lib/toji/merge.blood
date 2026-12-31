@@ -12,17 +12,21 @@ priv fn array_writer() -> std.json.Writer {
     move out
 }
 
+priv struct RecordSets {
+    priv data: std.json.Writer = object_writer(),
+    priv ids: std.BTreeMap<str, str> = std.BTreeMap.new(),
+}
+
 priv struct Combined {
     priv pages: Vec<str>,
     priv regions: std.json.Writer = object_writer(),
-    priv sets: std.json.Writer = object_writer(),
+    priv sets: RecordSets = RecordSets {},
     priv bases: std.json.Writer = object_writer(),
     priv targets: std.json.Writer = object_writer(),
     priv parameters: std.json.Writer = object_writer(),
     priv groups: std.json.Writer = array_writer(),
     priv profiles: std.json.Writer = array_writer(),
     priv identities: std.json.Writer = object_writer(),
-    priv templates: std.BTreeMap<str, str> = std.BTreeMap.new(),
     priv marked: bool = false,
     priv remaining: u64 = 500_000,
     priv budget: u64 = MANIFEST_LIMIT,
@@ -158,7 +162,7 @@ priv struct Template {
 }
 
 priv fn record_template(
-    mut combined: Combined, key: str, item: std.json.DocNode, target: u64,
+    mut table: RecordSets, key: str, item: std.json.DocNode, target: u64,
     sets: std.BTreeMap<str, std.json.DocNode>, bases: std.BTreeMap<str, str>,
 ) -> Template fails { Error } {
     let list = if item.get("recordSet") is .Some(id) {
@@ -179,7 +183,8 @@ priv fn record_template(
         let base = if old.is_empty() { move raw } else { mapped(old, raw)? }
         let slot = if slots.get_cloned(base) is .Some(existing) { move existing } else {
             let code = "b${slots.len()}"
-            refs.field_str(code, mapped(bases, base)?)
+            if bases.is_empty() { refs.field_str(code, base) }
+            else { refs.field_str(code, mapped(bases, base)?) }
             slots.insert(move base, code.clone())
             move code
         }
@@ -204,12 +209,12 @@ priv fn record_template(
     array.end_array()
     refs.end_object()
     let body = array.finish()
-    let id = if combined.templates.get_cloned(body) is .Some(existing) { move existing } else {
-        let name = "r${combined.templates.len()}"
-        combined.sets.key(name)
-        emit(mut combined.sets, body)?
-        if combined.sets.len() > MANIFEST_LIMIT { fail limit("Record sets exceed 16 MiB.") }
-        combined.templates.insert(move body, name.clone())
+    let id = if table.ids.get_cloned(body) is .Some(existing) { move existing } else {
+        let name = "r${table.ids.len()}"
+        table.data.key(name)
+        emit(mut table.data, body)?
+        if table.data.len() > MANIFEST_LIMIT { fail limit("Record sets exceed 16 MiB.") }
+        table.ids.insert(move body, name.clone())
         move name
     }
     Template {
@@ -242,11 +247,7 @@ priv fn merge_manifest(
         keys.push(mapped(names, field.key_str())?)
         ids_by_target.push([])
     }
-    let sets: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
-    if root.get("recordSets") is .Some(all) {
-        let it = all.fields()
-        while it.next(all) is .Some(entry) { sets.insert(entry.key_str(), entry.value) }
-    }
+    let sets = if root.get("recordSets") is .Some(all) { index_object(all) } else { std.BTreeMap.new() }
     let pages = member(root, "pages")?
     let areas: Vec<Vec<Template>> = []
     for _ in 0..pages.len() { areas.push([]) }
@@ -257,7 +258,7 @@ priv fn merge_manifest(
         let .Some(target) = owners.get_cloned(key) else { fail invalid("Unbound region.") }
         let page = member(field.value, "page")?.as_u64() ?? std.u64.MAX
         if page >= areas.len() { fail invalid("Missing region page.") }
-        areas[page].push(record_template(mut combined, key, field.value, target, sets, bases)?)
+        areas[page].push(record_template(mut combined.sets, key, field.value, target, sets, bases)?)
     }
     for i in 0..source.positions.len() {
         let pos = source.positions[i]
@@ -280,20 +281,29 @@ priv fn merge_manifest(
             if area.count > combined.remaining { fail limit("Paint occurrences exceed 500000.") }
             combined.remaining -= area.count
             let id = bounded_id("p$pos:", area.id, mut taken)?
-            combined.regions.key(id)
-            combined.regions.begin_object()
-            combined.regions.field_u64("page", pos)
-            combined.regions.field_str("marker", area.marker)
-            combined.regions.field_str("recordSet", area.set)
-            combined.regions.key("baselineRefs")
-            emit(mut combined.regions, area.refs)?
-            combined.regions.end_object()
-            if combined.regions.len() > MANIFEST_LIMIT { fail limit("Regions exceed 16 MiB.") }
+            write_template(mut combined.regions, id, pos, area)?
             ids_by_target[area.target].push(move id)
             combined.marked = true
         }
     }
     for i in 0..keys.len() { combined.targets.field(keys[i], ids_by_target[i]) }
+}
+
+priv fn write_template(mut out: std.json.Writer, id: str, page: u64, area: Template) fails { Error } {
+    out.key(id)
+    out.begin_object()
+    out.field_u64("page", page)
+    out.field_str("marker", area.marker)
+    out.field_str("recordSet", area.set)
+    out.key("baselineRefs")
+    emit(mut out, area.refs)?
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Regions exceed 16 MiB.") }
+}
+
+priv fn write_sets(mut out: std.json.Writer, mut sets: RecordSets) fails { Error } {
+    sets.data.end_object()
+    if !sets.ids.is_empty() { section(mut out, "recordSets", sets.data)? }
 }
 
 priv fn section(mut out: std.json.Writer, name: str, part: std.json.Writer) fails { Error } {
@@ -314,14 +324,13 @@ priv fn combined_manifest(mut combined: Combined) -> std.bytes.Bytes fails { Err
     combined.targets.end_object()
     combined.bases.end_object()
     combined.parameters.end_object()
-    combined.sets.end_object()
     combined.groups.end_array()
     combined.profiles.end_array()
     section(mut out, "regions", combined.regions)?
     section(mut out, "targets", combined.targets)?
     section(mut out, "baselines", combined.bases)?
     section(mut out, "parameters", combined.parameters)?
-    if combined.sets.len() > 2 { section(mut out, "recordSets", combined.sets)? }
+    write_sets(mut out, mut combined.sets)?
     if combined.groups.len() > 2 { section(mut out, "groups", combined.groups)? }
     if combined.profiles.len() > 2 { section(mut out, "profileSets", combined.profiles)? }
     out.end_object()

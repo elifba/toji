@@ -85,7 +85,7 @@ priv fn optional_json(item: std.json.DocNode, key: str) -> str fails { Error } {
 
 priv fn same_publication(a: std.json.DocNode, b: std.json.DocNode) -> bool fails { Error } {
     text(member(a, "id")?)? == text(member(b, "id")?)? &&
-        member(a, "compat")?.as_u64() == member(b, "compat")?.as_u64()
+        real(member(a, "compat")?)? == real(member(b, "compat")?)?
 }
 
 priv fn compare_reference(

@@ -118,6 +118,14 @@ priv fn check_area(
     if marks.len() > 0 { edits.areas.push(BoundArea { index: area_index, outer: index, marks: move marks }) }
 }
 
+priv fn inspect_page(mut page: x.pdf.EditPage, mut budget: Budget) -> x.pdf.Content fails { Error } {
+    let limits = x.pdf.ContentLimits { bytes: budget.bytes, stream: 32 * 1024 * 1024, frames: budget.visits }
+    let content = page.content(limits) catch { e => fail pdf_error(e) }
+    consume(mut budget, content.bytes)?
+    budget.visits -= content.frames.len()
+    move content
+}
+
 priv fn traverse(
     doc: x.pdf.Document, mut draft: x.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
     mut budget: Budget,
@@ -130,9 +138,7 @@ priv fn traverse(
         let source = doc.pages().get(p.to_i64()) catch { e => fail pdf_error(e) }
         let unit = source.user_unit()
         let page = pages.get(p.to_i64()) catch { e => fail pdf_error(e) }
-        let content = page.content() catch { e => fail pdf_error(e) }
-        if content.frames.len() > budget.visits { fail limit("Form traversal exceeds limit.") }
-        budget.visits -= content.frames.len()
+        let content = inspect_page(mut page, mut budget)?
         let areas = model.pages[p]
         let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
         for i in 0..areas.len() {
@@ -155,7 +161,7 @@ priv fn traverse(
         check_fills(page, content.paths, edits.latent)?
         if edits.paints.len() != 0 {
             page.apply(edits.paints) catch { e => fail pdf_error(e) }
-            let after = page.content() catch { e => fail pdf_error(e) }
+            let after = inspect_page(mut page, mut budget)?
             if after.marks.len() != content.marks.len() || after.frames.len() != content.frames.len() {
                 fail invalid("Paint changed the marked content structure.")
             }

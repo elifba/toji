@@ -168,7 +168,7 @@ priv fn validate_recipe(root: std.json.DocNode) fails { Error } {
 
 priv fn read_recipe(request: [u8]) -> std.json.Doc fails { Error } {
     let json = std.json.Doc.new()
-    parse(mut json, request, "request", MANIFEST_LIMIT)?
+    parse(mut json, request, "request", MANIFEST_LIMIT) catch { e => fail request_error(move e) }
     validate_recipe(json.root()) catch { e => fail request_error(move e) }
     move json
 }

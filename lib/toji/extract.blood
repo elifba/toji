@@ -32,7 +32,6 @@ priv struct Retained {
     priv targets: std.BTreeSet<str> = std.BTreeSet.new(),
     priv regions: std.BTreeSet<str> = std.BTreeSet.new(),
     priv baselines: std.BTreeSet<str> = std.BTreeSet.new(),
-    priv sets: std.BTreeSet<str> = std.BTreeSet.new(),
 }
 
 priv fn retain_parameters(
@@ -124,6 +123,9 @@ priv fn retain_regions(
     }
     out.end_object()
     let regions = member(root, "regions")?
+    let sets = if root.get("recordSets") is .Some(all) { index_object(all) } else { std.BTreeMap.new() }
+    let table = RecordSets {}
+    let bases: std.BTreeMap<str, str> = std.BTreeMap.new()
     out.key("regions")
     out.begin_object()
     let entries = regions.fields()
@@ -133,18 +135,11 @@ priv fn retain_regions(
         let old = member(field.value, "page")?.as_u64() ?? std.u64.MAX
         if old >= selected.index.len() { fail invalid("Unknown region page.") }
         let .Some(index) = selected.index[old] else { fail invalid("Removed region page.") }
-        out.key(id)
-        out.begin_object()
-        out.field_u64("page", index)
-        copy_members(mut out, field.value, "page")?
-        out.end_object()
-        if field.value.get("recordSet") is .Some(value) { let _ = keep.sets.insert(text(value)?) }
+        let area = record_template(mut table, id, field.value, 0, sets, bases)?
+        write_template(mut out, id, index, area)?
     }
     out.end_object()
-    if !keep.sets.is_empty() {
-        out.key("recordSets")
-        filtered_map(mut out, member(root, "recordSets")?, keep.sets)?
-    }
+    write_sets(mut out, mut table)?
     out.key("baselines")
     filtered_map(mut out, member(root, "baselines")?, keep.baselines)?
 }
