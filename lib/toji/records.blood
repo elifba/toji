@@ -149,7 +149,7 @@ priv struct Records {
     priv available: std.BTreeMap<str, u64>,
     priv used: std.BTreeSet<str>,
     priv remaining: u64 = 500_000,
-    priv bytes: u64 = PDF_LIMIT,
+    priv bytes: u64,
 }
 
 priv fn region_capability(
@@ -212,9 +212,11 @@ priv fn ids(node: std.json.DocNode, allow_empty: bool = false) -> Vec<str> fails
     move values
 }
 
-priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut model: Manifest) -> std.BTreeMap<str, Capability> fails { Error } {
+priv fn target_capabilities(
+    root: std.json.DocNode, pages: u64, mut model: Manifest, mut remaining: u64,
+) -> std.BTreeMap<str, Capability> fails { Error } {
     for _ in 0..pages { model.pages.push([]) }
-    let records = Records { available: std.BTreeMap.new(), used: std.BTreeSet.new() }
+    let records = Records { available: std.BTreeMap.new(), used: std.BTreeSet.new(), bytes: remaining }
     let bases = member(root, "baselines")?
     let it = bases.fields()
     while it.next(bases) is .Some(field) {
@@ -275,5 +277,6 @@ priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut model: Manif
     }
     if used_sets.len() != sets.len() { fail invalid("Unused record set.") }
     if records.used.len() != records.available.len() { fail invalid("Unused baseline.") }
+    remaining = records.bytes
     move out
 }

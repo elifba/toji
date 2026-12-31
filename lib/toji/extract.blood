@@ -229,12 +229,13 @@ priv fn retain_manifest(
 pub fn extract(doc: x.pdf.Document, request: [u8]) -> std.bytes.Bytes fails { Error } {
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
-    let prepared = load_manifest(doc, mut manifest, mut model)?
+    let budget = Budget {}
+    let prepared = load_manifest(doc, mut manifest, mut model, mut budget)?
     let selected = selection(request, doc.pages().len()) catch { e => fail request_error(move e) }
     let draft = doc.draft() catch { e => fail pdf_error(e) }
     if prepared {
         let changes = changeset()
-        let _ = traverse(doc, mut draft, model, mut changes, manifest.root())?
+        let _ = traverse(doc, mut draft, model, mut changes, manifest.root(), mut budget)?
     }
     if selected.identity { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
     let pages = draft.pages()
@@ -243,5 +244,5 @@ pub fn extract(doc: x.pdf.Document, request: [u8]) -> std.bytes.Bytes fails { Er
     pages.reorder(all) catch { e => fail pdf_error(e) }
     while pages.len() > selected.order.len() { pages.remove(-1) catch { e => fail pdf_error(e) } }
     let retained = prepared && retain_manifest(mut draft, manifest.root(), model, selected)?
-    finish(move draft, retained)?
+    finish(move draft, retained, mut budget)?
 }

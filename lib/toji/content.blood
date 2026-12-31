@@ -120,19 +120,19 @@ priv fn check_area(
 
 priv fn traverse(
     doc: x.pdf.Document, mut draft: x.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
+    mut budget: Budget,
 ) -> Vec<Summary> fails { Error } {
     let definitions = member(root, "parameters")?
     let summaries: Vec<Summary> = []
     for _ in 0..definitions.len() { summaries.push(Summary {}) }
     let pages = draft.pages()
-    let visits = 65_536u64
     for p in 0..model.pages.len() {
         let source = doc.pages().get(p.to_i64()) catch { e => fail pdf_error(e) }
         let unit = source.user_unit()
         let page = pages.get(p.to_i64()) catch { e => fail pdf_error(e) }
         let content = page.content() catch { e => fail pdf_error(e) }
-        if content.frames.len() > visits { fail limit("Form traversal exceeds limit.") }
-        visits -= content.frames.len()
+        if content.frames.len() > budget.visits { fail limit("Form traversal exceeds limit.") }
+        budget.visits -= content.frames.len()
         let areas = model.pages[p]
         let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
         for i in 0..areas.len() {

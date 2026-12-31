@@ -49,7 +49,7 @@ priv struct Assembly {
     priv outline: Outline,
     priv previews: std.BTreeMap<u64, std.BTreeMap<str, str>> = std.BTreeMap.new(),
     priv unused: std.BTreeSet<str> = std.BTreeSet.new(),
-    priv visits: u64 = 65_536,
+    priv budget: Budget = Budget {},
 }
 
 // File specifications belong to the Input. A preview stays live if any instance uses it.
@@ -58,10 +58,9 @@ priv fn collect_files(
 ) -> Vec<x.pdf.FileCopy> fails { Error } {
     if result.previews.contains(binding) { return [] }
     let prefix = if multiple { "i${result.previews.len()}:" } else { "" }
-    let keys = doc.attachments() catch { e => fail pdf_error(e) }
+    let keys = doc.attachments(result.budget.visits) catch { e => fail pdf_error(e) }
+    result.budget.visits -= keys.visits
     let names = keys.names()
-    if names.len() > result.visits { fail limit("Attachment traversal exceeds limit.") }
-    result.visits -= names.len()
     let copied: Vec<x.pdf.FileCopy> = []
     let previews: std.BTreeMap<str, str> = std.BTreeMap.new()
     let reserved: std.BTreeSet<str> = std.BTreeSet.new()
@@ -157,7 +156,7 @@ priv fn compose_source(
     defer doc.close()
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
-    let prepared = load_manifest(doc, mut manifest, mut model)?
+    let prepared = load_manifest(doc, mut manifest, mut model, mut result.budget)?
     let refs = occurrences(source, doc, mut pages)?
     let overrides = member(member(definitions, source.id)?, "overrides")?
     let key = pointer(source.id)
@@ -172,7 +171,7 @@ priv fn compose_source(
                 fail at_request(move e, move path)
             }
         }
-        let _ = traverse(doc, mut draft, model, mut changes, manifest.root())?
+        let _ = traverse(doc, mut draft, model, mut changes, manifest.root(), mut result.budget)?
     } else if overrides.len() != 0 { fail at_request(invalid("Ordinary PDF has no parameters."), location) }
     if single && refs.selected.identity && refs.indices.len() == pages.len() {
         if prepared {
@@ -185,10 +184,10 @@ priv fn compose_source(
         }
         if changes.values.is_empty() { return .Some(std.bytes.Bytes.from_vec(bytes.to_vec())) }
         update_manifest(mut draft, manifest.root(), changes)?
-        return .Some(finish(move draft, true)?)
+        return .Some(finish(move draft, true, mut result.budget)?)
     }
     let files = collect_files(mut result, doc, model, source.input, inputs.len() > 1)?
-    outline_blocks(mut result.outline, draft, source, pages, doc.pages().len(), mut result.visits)?
+    outline_blocks(mut result.outline, draft, source, pages, doc.pages().len(), mut result.budget.visits)?
     if prepared { merge_bindings(mut result, mut manifest, model, changes, source, number, refs)? }
     let tree = result.output.pages()
     let base = tree.len()
@@ -228,6 +227,6 @@ pub fn compose(request: [u8], inputs: [Input]) -> Artifact fails { Error } {
     }
     let mapping = provenance(plan, mut result.combined.identities)?
     let prepared = result.combined.marked
-    let Assembly { output, .. } = move result
-    Artifact { document: finish(move output, prepared)?, provenance: move mapping }
+    let Assembly { output, budget, .. } = move result
+    Artifact { document: finish(move output, prepared, mut budget)?, provenance: move mapping }
 }

@@ -140,7 +140,8 @@ pub fn style(
 ) -> std.bytes.Bytes fails { Error } {
     let model = Manifest { selected: std.BTreeMap.new() }
     let manifest = std.json.Doc.new()
-    if !load_manifest(doc, mut manifest, mut model)? || model.pages.len() == 0 {
+    let budget = Budget {}
+    if !load_manifest(doc, mut manifest, mut model, mut budget)? || model.pages.len() == 0 {
         fail Error { code: "missing-contract", message: "PDF has no editable Toji paint." }
     }
     let patch = std.json.Doc.new()
@@ -151,18 +152,19 @@ pub fn style(
     let items = member(manifest.root(), "parameters")?
     let changes = requested(items, model, patch.root(), list) catch { e => fail request_error(move e) }
     let draft = doc.draft() catch { e => fail pdf_error(e) }
-    let _ = traverse(doc, mut draft, model, mut changes, manifest.root())?
+    let _ = traverse(doc, mut draft, model, mut changes, manifest.root(), mut budget)?
     if changes.values.is_empty() { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
     update_manifest(mut draft, manifest.root(), changes)?
-    finish(move draft, true)?
+    finish(move draft, true, mut budget)?
 }
 
-priv fn finish(move draft: x.pdf.Draft, prepared: bool) -> std.bytes.Bytes fails { Error } {
+priv fn finish(move draft: x.pdf.Draft, prepared: bool, mut budget: Budget) -> std.bytes.Bytes fails { Error } {
     if prepared { draft.require_version(x.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
     let result = draft.finish() catch { e => fail pdf_error(e) }
     errdefer result.close()
     if result.bytes().len() > PDF_LIMIT { fail limit("Output PDF exceeds 128 MiB.") }
     let manifest = std.json.Doc.new()
-    if read_manifest(result, mut manifest)? != prepared { fail invalid("Unexpected output manifest state.") }
+    consume(mut budget, result.bytes().len())?
+    if validate(result, mut manifest, mut budget)? != prepared { fail invalid("Unexpected output manifest state.") }
     result.into_bytes()
 }

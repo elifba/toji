@@ -3,6 +3,19 @@ namespace toji
 pub const PDF_LIMIT: u64 = 128 * 1024 * 1024
 pub const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024
 priv const MANIFEST: str = "toji.json"
+priv const PIPELINE_LIMIT: u64 = 512 * 1024 * 1024
+
+@derive(Copy)
+priv struct Budget {
+    priv bytes: u64 = PIPELINE_LIMIT,
+    priv locators: u64 = PDF_LIMIT,
+    priv visits: u64 = 65_536,
+}
+
+priv fn consume(mut budget: Budget, count: u64) fails { Error } {
+    if count > budget.bytes { fail limit("Processor work exceeds 512 MiB.") }
+    budget.bytes -= count
+}
 
 @derive(Show)
 pub struct Error {
@@ -46,7 +59,7 @@ priv fn checked_file(
     files.get(name, max_bytes) catch { e => fail attachment_error(e) }
 }
 
-priv fn manifest_bytes(files: x.pdf.Attachments) -> Option<std.bytes.Bytes> fails { Error } {
+priv fn manifest_bytes(files: x.pdf.Attachments, remaining: u64 = MANIFEST_LIMIT) -> Option<std.bytes.Bytes> fails { Error } {
     let keys = files.names()
     let found = false
     for key in keys {
@@ -56,20 +69,23 @@ priv fn manifest_bytes(files: x.pdf.Attachments) -> Option<std.bytes.Bytes> fail
         if key == MANIFEST { found = true }
     }
     if !found { return .None }
-    .Some(checked_file(files, MANIFEST, "application/json", MANIFEST_LIMIT)?)
+    .Some(checked_file(files, MANIFEST, "application/json", std.num.min<u64>(remaining, MANIFEST_LIMIT))?)
 }
 
-priv fn load_manifest(doc: x.pdf.Document, mut json: std.json.Doc, mut model: Manifest) -> bool fails { Error } {
+priv fn load_manifest(
+    doc: x.pdf.Document, mut json: std.json.Doc, mut model: Manifest, mut budget: Budget,
+) -> bool fails { Error } {
     json.reset()
     if doc.bytes().len() > PDF_LIMIT { fail limit("Input PDF exceeds 128 MiB.") }
     let count = doc.pages().len()
     if count == 0 { fail Error { code: "pdf-syntax", message: "PDF has no pages." } }
     if count > 10_000 { fail limit("Pages exceed 10000.") }
-    let files = doc.attachments() catch { e => fail attachment_error(e) }
-    let .Some(bytes) = manifest_bytes(files)? else { return false }
+    let files = doc.attachments(budget.visits) catch { e => fail attachment_error(e) }
+    budget.visits -= files.visits
+    let .Some(bytes) = manifest_bytes(files, budget.bytes)? else { return false }
+    consume(mut budget, bytes.len())?
     parse(mut json, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
-    let remaining = 512u64 * 1024 * 1024 - bytes.len()
-    check_manifest(json.root(), files, count, mut remaining, mut model) catch {
+    check_manifest(json.root(), files, count, mut budget, mut model) catch {
         e => {
             if e.source.len() != 0 { fail move e }
             fail at_manifest(move e, "")
@@ -79,12 +95,17 @@ priv fn load_manifest(doc: x.pdf.Document, mut json: std.json.Doc, mut model: Ma
 }
 
 pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails { Error } {
+    let budget = Budget {}
+    validate(doc, mut json, mut budget)?
+}
+
+priv fn validate(doc: x.pdf.Document, mut json: std.json.Doc, mut budget: Budget) -> bool fails { Error } {
     let model = Manifest { selected: std.BTreeMap.new() }
-    if !load_manifest(doc, mut json, mut model)? { return false }
+    if !load_manifest(doc, mut json, mut model, mut budget)? { return false }
     if model.pages.len() != 0 {
         let draft = doc.draft() catch { e => fail pdf_error(e) }
         let changes = changeset()
-        let _ = traverse(doc, mut draft, model, mut changes, json.root())?
+        let _ = traverse(doc, mut draft, model, mut changes, json.root(), mut budget)?
     }
     true
 }

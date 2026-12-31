@@ -60,7 +60,8 @@ priv fn describe_parameters(mut out: std.json.Writer, items: std.json.DocNode, s
 pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
-    let prepared = load_manifest(doc, mut manifest, mut model)?
+    let budget = Budget {}
+    let prepared = load_manifest(doc, mut manifest, mut model, mut budget)?
     let draft = doc.draft() catch { e => fail pdf_error(e) }
     let labels = draft.labels(MANIFEST_LIMIT, 4096) catch { e => fail pdf_error(e) }
     let count = doc.pages().len()
@@ -74,7 +75,7 @@ pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
     out.begin_object()
     if prepared {
         let changes = changeset()
-        let summaries = traverse(doc, mut draft, model, mut changes, manifest.root())?
+        let summaries = traverse(doc, mut draft, model, mut changes, manifest.root(), mut budget)?
         describe_parameters(mut out, member(manifest.root(), "parameters")?, summaries)?
     }
     out.end_object()
