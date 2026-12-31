@@ -163,16 +163,6 @@ lint: $(build)/config $(build)/engine.h
 .PHONY: test test-native test-sanitize test-wasm test-cli test-imprinter test-contract test-inspector test-package test-web
 test: test-native
 
-# Isolate the QPDF comparison boundary from the Blood host.
-.PHONY: test-legacy
-test-legacy:
-	@mkdir -p $(build)/legacy
-	@$(PKG_CONFIG) --exact-version=12.4.3 libqpdf
-	$(CXX) $(flags) $(CPPFLAGS) $(CXXFLAGS) -Ilib/src lib/src/contract.cpp lib/src/content.cpp \
-		lib/src/processor.cpp lib/src/processor/*.cpp lib/src/recipe.cpp lib/src/wasm.cpp lib/test/wasm_test.cpp \
-		$$($(PKG_CONFIG) --cflags --libs libqpdf zlib) $(LDFLAGS) -o $(build)/legacy/wasm_test
-	$(build)/legacy/wasm_test
-
 native_tests := cli/test/*_test.rb lib/test/contract_*_test.rb lib/test/imprinter_test.rb lib/test/preserve_test.rb
 run_tests = TOJI_CLI="$(TOJI_CLI)" bundle exec ruby $(addprefix -r./,$(wildcard $(1))) -e '' -- $(TESTOPTS)
 

@@ -41,8 +41,7 @@ Run commands from the repository root. Use the pinned Ruby and Node versions and
   and `clang-tidy` on PATH. For WASM, install LLVM's `wasm-ld` or set `BLOOD_WASM_LD` to its path.
 - For the SVG Imprinter, install pkg-config and the development libraries for Cairo, librsvg, libxml2, Pango and
   Fontconfig. Set `TOJI_IMPRINTER=OFF` for the CLI without SVG support.
-- Tests and packaging use Ruby, Bundler, OpenSSL development files, `rsvg-convert`, `qpdf` and `pdftoppm`. Only the
-  optional `make test-legacy` comparison requires the QPDF 12.4.3 and zlib development files.
+- Tests and packaging use Ruby, Bundler, OpenSSL development files, `rsvg-convert`, `qpdf` and `pdftoppm`.
 
 Run `make fetch` to get the pinned [Vein](https://github.com/elifba/vein) checkout and verify the locked packages. For
 development with a different checkout, export `TOJI_VEIN_SOURCE` before fetching and building. Run `make` for the native
