@@ -1,0 +1,136 @@
+namespace toji
+
+priv struct Changes {
+    priv values: std.BTreeMap<str, str>,
+    priv targets: std.BTreeMap<str, Choices>,
+    priv pages: std.BTreeSet<u64>,
+    priv records: std.BTreeMap<str, str>,
+    priv remaining: u64 = MANIFEST_LIMIT,
+}
+
+priv fn changeset() -> Changes {
+    Changes {
+        values: std.BTreeMap.new(), targets: std.BTreeMap.new(), pages: std.BTreeSet.new(), records: std.BTreeMap.new(),
+    }
+}
+
+priv fn clear(mut c: Choices, p: Property) {
+    match p {
+        .Width => { c.width = .None },
+        .StrokeColor => { c.stroke = .None },
+        .FillColor => { c.fill = .None },
+        .StrokeOpacity => { c.stroke_alpha = .None },
+        .FillOpacity => { c.fill_alpha = .None },
+        .Display => { c.hidden = .None },
+    }
+}
+
+priv fn raw_json(node: std.json.DocNode) -> str fails { Error } {
+    std.bytes.to_str(node.raw_bytes()) catch { _ => fail invalid("Invalid JSON text.") }
+}
+
+priv fn assign(
+    mut changes: Changes, plan: Plan, id: str, definition: std.json.DocNode, next: Option<std.json.DocNode>,
+) fails { Error } {
+    let binding = member(definition, "binding")?
+    let p = property(text(member(binding, "property")?)?)?
+    let old = definition.get("value")
+    if next is .Some(value) {
+        let schema = read_schema(member(definition, "schema")?, p)?
+        choice(schema, value)?
+        if old is .Some(previous) {
+            if numeric(p) {
+                if real(previous)? == real(value)? { return }
+            } else if text(previous)? == text(value)? { return }
+        }
+        changes.values.insert(id.clone(), raw_json(value)?)
+    } else {
+        if old is .None { return }
+        changes.values.insert(id.clone(), "")
+    }
+    for target in ids(member(binding, "targets")?)? {
+        let .Some(saved) = plan.selected.get_cloned(target) else { fail invalid("Unknown target.") }
+        let current = changes.targets.get_cloned(target) ?? saved
+        if next is .Some(value) { select(mut current, p, value)? } else { clear(mut current, p) }
+        changes.targets.insert(target.clone(), current)
+    }
+}
+
+priv fn requested(
+    parameters: std.json.DocNode, plan: Plan, patch: std.json.DocNode, resets: Option<std.json.DocNode>,
+) -> Changes fails { Error } {
+    if !patch.is_object() { fail invalid("Expected an object of overrides.") }
+    let updates: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
+    let fields = patch.fields()
+    while fields.next(patch) is .Some(field) { updates.insert(field.key_str(), field.value) }
+    let reset: std.BTreeSet<str> = std.BTreeSet.new()
+    if resets is .Some(list) {
+        for id in ids(list, true)? { let _ = reset.insert(id.clone()) }
+    }
+    let changes = changeset()
+    let matched = 0u64
+    let it = parameters.fields()
+    while it.next(parameters) is .Some(field) {
+        let id = field.key_str()
+        let remove = resets is .None || reset.remove(id)
+        let value = updates.get_cloned(id)
+        if value is .Some(_) { matched += 1 }
+        if remove || value is .Some(_) {
+            assign(mut changes, plan, id, field.value, value) catch {
+                e => {
+                    let key = std.text.replace(std.text.replace(id, "~", "~0"), "/", "~1")
+                    let error = json_error("request", e.message)
+                    error.location = "/$key"
+                    fail move error
+                }
+            }
+        }
+    }
+    if matched != updates.len() || !reset.is_empty() { fail invalid("Unknown parameter ID.") }
+    move changes
+}
+
+// PDF has no exponent notation. Move the decimal point without rounding the significand.
+priv fn decimal(n: f64) -> str fails { Error } {
+    if !n.is_finite() || n < 0.0 { fail unsupported("Invalid paint operand.") }
+    if n == 0.0 { return "0" }
+    let s = ""
+    std.text.push_f64_shortest_compact(mut s, n)
+    let e = std.bytes.find_byte(s, 0, s.len(), 'e')
+    if e == s.len() { return move s }
+    let pos = e + 1
+    let power = std.bytes.parse_i64(s, 10, mut pos) catch { _ => fail unsupported("Invalid decimal exponent.") }
+    let bytes = std.bytes.Bytes.new()
+    if power < 0 {
+        bytes.push_str("0.")
+        for _ in 1..(-power).to_u64() { bytes.push_byte('0') }
+    }
+    for i in 0..e {
+        if s.byte(i) != '.' { bytes.push_byte(s.byte(i)) }
+    }
+    if power > 0 {
+        while bytes.len() <= power.to_u64() { bytes.push_byte('0') }
+    }
+    let text = std.bytes.to_str(bytes.view_of()) catch { _ => fail unsupported("Invalid decimal.") }
+    if pdf_number(text)? != n { fail unsupported("Unrepresentable decimal.") }
+    move text
+}
+
+priv fn components(color: x.pdf.DeviceColor) -> Vec<str> fails { Error } {
+    match color {
+        .Gray(gray) => [decimal(gray)?],
+        .RGB(r, g, b) => [decimal(r)?, decimal(g)?, decimal(b)?],
+    }
+}
+
+priv fn operands(base: Baseline, style: x.pdf.PathStyle) -> x.pdf.PaintOperands fails { Error } {
+    let raw = base.spelling
+    let old = base.style
+    x.pdf.PaintOperands {
+        width: if style.width == old.width { raw.width.clone() } else { decimal(style.width)? },
+        stroke: if style.stroke == old.stroke { raw.stroke.clone() } else { components(style.stroke)? },
+        fill: if style.fill == old.fill { raw.fill.clone() } else { components(style.fill)? },
+        stroke_alpha: if style.stroke_alpha == old.stroke_alpha { raw.stroke_alpha.clone() } else { decimal(style.stroke_alpha)? },
+        fill_alpha: if style.fill_alpha == old.fill_alpha { raw.fill_alpha.clone() } else { decimal(style.fill_alpha)? },
+    }
+}

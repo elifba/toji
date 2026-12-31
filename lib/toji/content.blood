@@ -1,9 +1,22 @@
 namespace toji
 
+priv struct BoundArea {
+    priv index: u64,
+    priv outer: u64,
+    priv marks: Vec<u64>,
+}
+
+priv struct PageEdits {
+    priv areas: Vec<BoundArea> = [],
+    priv paints: Vec<x.pdf.Paint> = [],
+    priv latent: std.BTreeSet<u64> = std.BTreeSet.new(),
+    priv changed: bool = false,
+}
+
 priv fn check_scope(
     page: x.pdf.EditPage, mark: x.pdf.Mark, base: Baseline,
     latent: bool, selected: Choices, unit: f64,
-) fails { Error } {
+) -> x.pdf.IsolatedPath fails { Error } {
     let g = mark.graphics
     if mark.optional || !g.normal_blend || g.masked || g.stroke_overprint || g.fill_overprint ||
         g.alpha_is_shape || !g.isolated_groups || !g.default_colors {
@@ -15,6 +28,7 @@ priv fn check_scope(
     }
     let (op, style) = effective(base, latent, selected, unit, g.matrix)?
     if path.operator != op || path.style != style { fail invalid("Current paint disagrees with saved choices.") }
+    move path
 }
 
 priv fn geometry_key(page: x.pdf.EditPage, index: u64) -> str fails { Error } {
@@ -44,7 +58,7 @@ priv fn check_fills(page: x.pdf.EditPage, paths: x.pdf.Paths, latent: std.BTreeS
 
 priv fn check_area(
     page: x.pdf.EditPage, content: x.pdf.Content, index: u64, area: Area, plan: Plan, unit: f64,
-    mut latent: std.BTreeSet<u64>,
+    area_index: u64, changes: Changes, mut edits: PageEdits,
 ) fails { Error } {
     let outer = content.marks[index]
     if !outer.balanced || !outer.empty_properties { fail invalid("Invalid region scope.") }
@@ -74,6 +88,9 @@ priv fn check_area(
         wanted.insert(move key, i)
     }
     let found = 0u64
+    let update = changes.targets.get_cloned(area.target)
+    if update is .Some(_) { edits.changed = true }
+    let marks: Vec<u64> = []
     for i in (index + 1)..outer.next {
         let mark = content.marks[i]
         if mark.tag != "Figure" { continue }
@@ -81,15 +98,25 @@ priv fn check_area(
         if n != found { fail invalid("Ambiguous or out-of-order paint marker.") }
         if !mark.empty_properties || mark.next != i + 1 { fail invalid("Invalid paint marker.") }
         let loc = area.locators[n]
-        check_scope(page, mark, plan.bases[loc.base], loc.latent, selected, unit)?
-        if loc.latent { let _ = latent.insert(mark.first_path) }
+        let base = plan.bases[loc.base]
+        let path = check_scope(page, mark, base, loc.latent, selected, unit)?
+        if loc.latent { let _ = edits.latent.insert(mark.first_path) }
+        if !changes.targets.is_empty() { marks.push(i) }
+        if update is .Some(next) {
+            let (op, style) = effective(base, loc.latent, next, unit, mark.graphics.matrix)?
+            if op != path.operator || style != path.style {
+                let values = operands(base, style)?
+                let edit = path.paint(values, op) catch { e => fail pdf_error(e) }
+                edits.paints.push(move edit)
+            }
+        }
         found += 1
     }
     if found != area.locators.len() { fail invalid("Unresolved paint locator.") }
+    if marks.len() > 0 { edits.areas.push(BoundArea { index: area_index, outer: index, marks: move marks }) }
 }
 
-priv fn verify_content(doc: x.pdf.Document, plan: Plan) fails { Error } {
-    let draft = doc.draft() catch { e => fail pdf_error(e) }
+priv fn traverse(doc: x.pdf.Document, mut draft: x.pdf.Draft, plan: Plan, mut changes: Changes) fails { Error } {
     let pages = draft.pages()
     let visits = 65_536u64
     for p in 0..plan.pages.len() {
@@ -107,7 +134,7 @@ priv fn verify_content(doc: x.pdf.Document, plan: Plan) fails { Error } {
             names.insert(name.clone(), i)
         }
         let found: std.BTreeSet<u64> = std.BTreeSet.new()
-        let latent: std.BTreeSet<u64> = std.BTreeSet.new()
+        let edits = PageEdits {}
         let end = 0u64
         for index in 0..content.marks.len() {
             let mark = content.marks[index]
@@ -115,9 +142,25 @@ priv fn verify_content(doc: x.pdf.Document, plan: Plan) fails { Error } {
             let .Some(i) = names.get_cloned(mark.property) else { continue }
             if index < end || !found.insert(i) { fail invalid("Nested or ambiguous region.") }
             end = mark.next
-            check_area(page, content, index, areas[i], plan, unit, mut latent)?
+            check_area(page, content, index, areas[i], plan, unit, i, changes, mut edits)?
         }
         if found.len() != areas.len() { fail invalid("Missing region.") }
-        check_fills(page, content.paths, latent)?
+        check_fills(page, content.paths, edits.latent)?
+        if edits.changed { let _ = changes.pages.insert(p) }
+        if edits.paints.len() != 0 {
+            page.apply(edits.paints) catch { e => fail pdf_error(e) }
+            let after = page.content() catch { e => fail pdf_error(e) }
+            if after.marks.len() != content.marks.len() || after.frames.len() != content.frames.len() {
+                fail invalid("Paint changed the marked content structure.")
+            }
+            let renamed = for i in 1..content.frames.len() {
+                if content.frames[i].resource != after.frames[i].resource { break true }
+            } else { false }
+            if renamed {
+                for binding in edits.areas {
+                    rebind(after, binding, areas[binding.index], plan, mut changes)?
+                }
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 namespace toji
 
 priv struct Baseline {
+    priv spelling: x.pdf.PaintOperands,
     priv strokes: bool,
     priv fills: bool,
     priv op: str,
@@ -42,7 +43,7 @@ priv fn component(item: std.json.DocNode) -> f64 fails { Error } {
     n
 }
 
-priv fn color(item: std.json.DocNode, stroke: bool) -> x.pdf.DeviceColor fails { Error } {
+priv fn color(item: std.json.DocNode, stroke: bool, mut spelling: Vec<str>) -> x.pdf.DeviceColor fails { Error } {
     fields(item, ["operator", "operands"])?
     let op = text(member(item, "operator")?)?
     let valid = if stroke { op == "G" || op == "RG" } else { op == "g" || op == "rg" }
@@ -55,6 +56,7 @@ priv fn color(item: std.json.DocNode, stroke: bool) -> x.pdf.DeviceColor fails {
     for i in 0..count {
         let .Some(part) = it.next(parts) else { fail invalid("Missing component.") }
         c[i] = component(part)?
+        spelling.push(text(part)?)
     }
     if count == 1 { .Gray(c[0]) } else { .RGB(c[0], c[1], c[2]) }
 }
@@ -68,10 +70,15 @@ priv fn baseline(item: std.json.DocNode) -> Baseline fails { Error } {
         "B" | "B*" | "b" | "b*" => (true, true),
         _ => fail invalid("Invalid baseline operator."),
     }
-    let width = pdf_number(text(member(item, "width")?)?)?
+    let spelling = x.pdf.PaintOperands {
+        width: text(member(item, "width")?)?, stroke: [], fill: [],
+        stroke_alpha: text(member(item, "strokeOpacity")?)?, fill_alpha: text(member(item, "fillOpacity")?)?,
+    }
+    let width = pdf_number(spelling.width)?
     if width < 0.0 { fail invalid("Negative line width.") }
     let style = x.pdf.PathStyle {
-        width, stroke: color(member(item, "stroke")?, true)?, fill: color(member(item, "fill")?, false)?,
+        width, stroke: color(member(item, "stroke")?, true, mut spelling.stroke)?,
+        fill: color(member(item, "fill")?, false, mut spelling.fill)?,
         stroke_alpha: component(member(item, "strokeOpacity")?)?, fill_alpha: component(member(item, "fillOpacity")?)?,
     }
     let display = text(member(item, "display")?)?
@@ -79,7 +86,7 @@ priv fn baseline(item: std.json.DocNode) -> Baseline fails { Error } {
     let rule = text(member(item, "fillRule")?)?
     if rule != "nonzero" && rule != "evenodd" { fail invalid("Invalid fill rule.") }
     if fills && ((rule == "evenodd") != (op.byte(op.len() - 1) == '*')) { fail invalid("Inconsistent fill rule.") }
-    Baseline { strokes, fills, op: move op, style, hidden: display == "none", even_odd: rule == "evenodd" }
+    Baseline { strokes, fills, op: move op, style, spelling: move spelling, hidden: display == "none", even_odd: rule == "evenodd" }
 }
 
 priv fn resource(node: std.json.DocNode) -> str fails { Error } {
@@ -103,12 +110,14 @@ priv struct Locator {
 }
 
 priv struct Area {
+    priv id: str,
     priv marker: str,
     priv target: str,
     priv locators: Vec<Locator>,
 }
 
 priv struct Plan {
+    priv ids: Vec<str> = [],
     priv selected: std.BTreeMap<str, Choices>,
     priv pages: Vec<Vec<Area>> = [],
     priv bases: Vec<Baseline> = [],
@@ -209,6 +218,7 @@ priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut plan: Plan) 
     while it.next(bases) is .Some(field) {
         let id = field.key_str()
         identifier(id)?
+        plan.ids.push(id.clone())
         records.available.insert(move id, plan.bases.len())
         plan.bases.push(baseline(field.value)?)
     }
@@ -257,7 +267,7 @@ priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut plan: Plan) 
             fields(entry, ["page", "marker", "records"])?
             region_capability(mut records, member(entry, "records")?, .None, cost, plan.bases, mut locators)?
         }
-        plan.pages[page].push(Area { marker: move marker, target: owner.clone(), locators: move locators })
+        plan.pages[page].push(Area { id: move key, marker: move marker, target: owner.clone(), locators: move locators })
         let old = out.get_cloned(owner) ?? Capability {}
         out.insert(move owner, Capability { stroke: old.stroke || cap.stroke, fill: old.fill || cap.fill })
     }

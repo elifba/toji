@@ -58,7 +58,7 @@ priv fn manifest_bytes(files: x.pdf.Attachments) -> Option<std.bytes.Bytes> fail
     .Some(checked_file(files, MANIFEST, "application/json", MANIFEST_LIMIT)?)
 }
 
-pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails { Error } {
+priv fn read_plan(doc: x.pdf.Document, mut json: std.json.Doc, mut plan: Plan) -> bool fails { Error } {
     json.reset()
     if doc.bytes().len() > PDF_LIMIT { fail limit("Input PDF exceeds 128 MiB.") }
     let count = doc.pages().len()
@@ -68,13 +68,22 @@ pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails 
     let .Some(bytes) = manifest_bytes(files)? else { return false }
     parse(mut json, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
     let remaining = 512u64 * 1024 * 1024 - bytes.len()
-    let plan = Plan { selected: std.BTreeMap.new() }
     check_manifest(json.root(), files, count, mut remaining, mut plan) catch {
         e => {
             if e.source.len() != 0 { fail move e }
             fail at_manifest(move e, "")
         }
     }
-    if plan.pages.len() != 0 { verify_content(doc, plan)? }
+    true
+}
+
+pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails { Error } {
+    let plan = Plan { selected: std.BTreeMap.new() }
+    if !read_plan(doc, mut json, mut plan)? { return false }
+    if plan.pages.len() != 0 {
+        let draft = doc.draft() catch { e => fail pdf_error(e) }
+        let changes = changeset()
+        traverse(doc, mut draft, plan, mut changes)?
+    }
     true
 }

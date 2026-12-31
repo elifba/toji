@@ -127,3 +127,23 @@ test "physical widths use the page unit and local transform" {
     let (original, reset) = effective(base, true, Choices {}, 1.0, shear)?
     assert original == "s" && reset.width == 0.2
 }
+
+test "combined style requests preserve original bytes on a no-op and reject unknown IDs" {
+    let data = "{\"version\":1,\"pages\":[{\"name\":\"One\"}],\"parameters\":{},\"baselines\":{},\"regions\":{},\"targets\":{}}"
+    let doc = sheet("toji.json", "application/json", data)?
+    defer doc.close()
+    assert std.bytes.eq(style(doc, "{}", .Some("[]"))?.view_of(), doc.bytes())
+    assert std.bytes.eq(style(doc, "{}", .None)?.view_of(), doc.bytes())
+    for bad in ["null", "[]", "{\"opacity\":0.2}"] {
+        let .Err(error) = try style(doc, bad, .Some("[]")) else { assert false; return }
+        assert error.code == "invalid-request"
+    }
+    assert (try style(doc, "{}", .Some("[\"width\"]"))) is .Err(_)
+}
+
+test "paint decimals retain precision without PDF exponent notation" {
+    assert decimal(1e-7)? == "0.0000001"
+    assert decimal(1.25e17)? == "125000000000000000"
+    assert decimal(-0.0)? == "0"
+    assert pdf_number(decimal(1.234567890123456e-10)?)? == 1.234567890123456e-10
+}
