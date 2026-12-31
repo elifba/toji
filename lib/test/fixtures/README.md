@@ -1,10 +1,10 @@
 # Recipe Input cases
 
-These authored inputs generate shared CLI, WASM, and web examples. Generated files stay under
-`.local/var/fixtures/recipe/`.
+Use Node.js, QPDF and the native Imprinter to generate the shared CLI, WASM and web examples. Generated files stay under
+`.local/var/fixtures/recipe/`. Complete the [web setup](../../../web/README.md#development) before you start Vite.
 
 ```sh
-direnv exec . make fixtures-recipe
+make fixtures-recipe
 npm run dev -- --port 5173 --strictPort
 ```
 

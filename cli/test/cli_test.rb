@@ -3,7 +3,7 @@
 require "minitest/autorun"
 require "timeout"
 
-require_relative "../../tools/preserve"
+require_relative "../../tools/support"
 
 module Toji
   class CLITest < Minitest::Test

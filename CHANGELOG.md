@@ -6,6 +6,8 @@
 
 - Load successive PNG previews faster in the browser by keeping the validated PDF open.
 - Build the native CLI and browser processor with Blood and GNU Make. The CLI can omit the SVG Imprinter.
+- Run `make test`, package WASM and generate browser Recipe cases without Ruby. The independent PDF comparison uses
+  libqpdf. Use `make test-native` for the full native integration suite.
 - Use the Blood processor and Vein for CLI and browser PDF edits and Recipe operations. The reader rejects PDF arrays
   and dictionaries with more than 1,048,576 entries.
 - Prepare SVGs with initial style values and an optional PNG preview in a single PDF write.
@@ -18,6 +20,10 @@
 
 ### Fixed
 
+- Keep page previews and style edits with the correct PDF when you switch Inputs. Restart a cancelled preview
+  immediately when the page becomes visible again.
+- Return the complete PDF and its page details when a Plan keeps the original document unchanged.
+- Show the filename first in PDF details and sort the other metadata keys without regard to case.
 - Count each Input instance against the shared limits when several instances use the same PDF in a Recipe.
 - Reject a Recipe if the generated Plan or aligned Recipe exceeds the JSON item limit.
 - Apply the shared traversal limit to form fields and expanded Plan pages. Report the Input instance for invalid source

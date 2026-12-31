@@ -4,7 +4,7 @@ require "minitest/autorun"
 
 require_relative "fixtures"
 
-require_relative "../../tools/preserve"
+require_relative "../../tools/support"
 
 module Toji
   module ContractHelper

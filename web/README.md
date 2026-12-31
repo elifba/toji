@@ -47,6 +47,12 @@ make package-wasm setup-web
 npm run dev
 ```
 
+The web build and tests need no Ruby or Bundler. If you have a verified WASM package, skip `make fetch` and
+`make package-wasm`. Set `TOJI_WASM_DIR` if the package is outside `.local/var/package/wasm/`.
+
+Before the workspace or feedback browser tests, run `make fixtures-recipe` with QPDF and the native Imprinter available.
+This generates the nine shared Recipe cases.
+
 Open the Vite URL and choose or drop PDFs. Add `?demo` to open the examples menu or `?demo=single` to open four sample
 pages with eight Output occurrences. See the [fixture guide](test/fixtures/README.md) for the demo files.
 

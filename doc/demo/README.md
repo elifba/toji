@@ -52,14 +52,15 @@ collection. No large PDF enters the production assets or offline cache.
 ## Optional tools
 
 - Reading samples: ConTeXt LMTX with EB Garamond, QPDF, and `toji` for lorem's metadata-only manifest.
-- Use Kata's locked Ruby dependencies and renderer for the practice samples and Recipe. Put the checkouts at `../kata`
-  and `../onyx`. The `dolor` task requires Onyx to run `toji imprint`.
+- For the practice samples and Recipe, set `KATA` to a Ruby Kata checkout with its locked bundle, `lib/kata.rb` and
+  `test/support/profiles.rb`. The default path is `../kata`. A TypeScript checkout cannot run these producers. The
+  `dolor` task requires Onyx to run `toji imprint`.
 - Recipe covers: Poppler's `pdftoppm`.
 - Magna: `toji` and QPDF. It needs no renderer when the retained dolor PDF is available.
 
-`TOJI_CLI` selects a different native executable. `KATA` selects a different Kata checkout. No task installs tools or
-updates dependencies. The reading samples were rendered with ConTeXt `2026.07.06 13:29` and LuaMetaTeX `2.11.09`. The
-reading sample producer removes the optional creation and modification dates from the PDF Info dictionary.
+`TOJI_CLI` selects a different native executable. No task installs tools or updates dependencies. The reading samples
+were rendered with ConTeXt `2026.07.06 13:29` and LuaMetaTeX `2.11.09`. The reading sample producer removes the optional
+creation and modification dates from the PDF Info dictionary.
 
 ## Review and rights
 

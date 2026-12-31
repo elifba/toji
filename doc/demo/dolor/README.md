@@ -17,8 +17,8 @@ Use the explicit `dolor` task in the [demo guide](../README.md#explicit-producti
 selected pages through Kata and Onyx. The `toji` command verifies the resulting prepared PDF. The script accepts Kata
 and CLI paths, plus an optional output path for integration checks.
 
-Kata's `test/integration/sample.rb` compares profile edits, protected content, reset, and watermark outlines against
-independent exports at 150 and 300 DPI. Independent reference PDFs remain beside the generated output under `.local/`.
-Current Kata uses larger sheet labels than the retained snapshot. Review this difference before replacing fixtures.
+Before you replace a fixture, compare profile edits, protected content, reset and watermark outlines with the
+independent reference PDFs under `.local/` beside the generated output. Check the rendered pages at 150 and 300 DPI,
+including the sheet labels.
 
 Toji uses dolor for Single, Empty, Style tests, and the other practice samples. Keep Kata's authored rights metadata.

@@ -29,18 +29,29 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: inputs.preset == 'native'
         with:
           node-version-file: .node-version
       - name: Install check dependencies
         shell: bash
+        env:
+          PRESET: ${{ inputs.preset }}
         run: |
           # Regional Azure and EC2 mirrors throttled package downloads in CI.
           if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -Ei '/(azure|ec2)\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt; fi
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null
           echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main' | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ccache clang-23 clang-format-23 clang-tidy-23 libclang-rt-23-dev lld-23 libssl-dev make poppler-utils qpdf libcairo2-dev librsvg2-dev librsvg2-bin libxml2-dev libpango1.0-dev libfontconfig1-dev pkg-config
+          case "$PRESET" in
+            web) extra=(lld-23) ;;
+            native) extra=(clang-format-23 clang-tidy-23) ;;
+            sanitize) extra=(libclang-rt-23-dev) ;;
+            *) exit 1 ;;
+          esac
+          if [[ "$PRESET" != web ]]; then
+            extra+=(libqpdf-dev libssl-dev poppler-utils librsvg2-bin)
+          fi
+          sudo apt-get install -y --no-install-recommends ccache clang-23 make qpdf pkg-config \
+            libcairo2-dev librsvg2-dev libxml2-dev libpango1.0-dev libfontconfig1-dev "${extra[@]}"
           echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
       - name: Install Blood
         run: |
@@ -53,48 +64,60 @@ jobs:
       - name: Fetch pinned processor inputs
         run: make fetch
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        if: inputs.preset != 'web'
       - name: Cache Ruby dependencies
+        if: inputs.preset != 'web'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .local/var/ruby
           key: ruby-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'Gemfile.lock') }}
       - name: Install Ruby check dependencies
+        if: inputs.preset != 'web'
         run: bundle install
       - name: Cache compiler output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .local/var/cache/ccache
           key:
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'lib/engine/workspace.sh',
-            '.github/workflows/build.yml', '.github/workflows/check.yml') }}-${{ inputs.preset }}-${{ github.sha }}
+            ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ hashFiles('Makefile', 'VERSION',
+            'cli/src/**', 'lib/src/**', 'lib/engine/**', 'tools/preserve/contents.cpp', '.github/workflows/check.yml')
+            }}
           restore-keys: |
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'lib/engine/workspace.sh', '.github/workflows/build.yml', '.github/workflows/check.yml') }}-${{ inputs.preset }}-
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'lib/engine/workspace.sh', '.github/workflows/build.yml', '.github/workflows/check.yml') }}-
-            ccache-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build and check ${{ inputs.preset }} processor
+            ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-
+            ${{ inputs.preset == 'native' && format('ccache-{0}-{1}-web-', runner.os, runner.arch) || '' }}
+      - name: Reset compiler cache statistics
+        run: ccache --zero-stats
+      - name: Build WASM package and Recipe cases
+        if: inputs.preset == 'web'
         env:
-          TOJI_PRESET: ${{ inputs.preset }}
+          TOJI_REVISION: ${{ github.sha }}
+        run: make -j4 package-wasm fixtures-recipe
+      - name: Check native processor with sanitizers
+        if: inputs.preset == 'sanitize'
+        run: make -j4 test-sanitize
+      - name: Download WASM package for parity
+        if: inputs.preset == 'native'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm
+          path: .local/var/package/wasm
+      - name: Check native processor and WASM parity
+        if: inputs.preset == 'native'
+        env:
+          TOJI_WASM: ${{ github.workspace }}/.local/var/package/wasm/processor.mjs
         run: |
-          ccache --zero-stats
-          make -j4 "test-$TOJI_PRESET"
+          make -j4 test-native
+          make test-wasm
       - name: Check C++ and Blood sources
         if: inputs.preset == 'native'
-        run: make format-check lint test-blood
+        run: make -j4 format-check lint test-blood
       - name: Build and check core CLI without Imprinter
         if: inputs.preset == 'native'
         run: make TOJI_IMPRINTER=OFF -j4 test-native
-      - name: Build WASM and check native parity
-        if: inputs.preset == 'native'
-        run: make test-wasm
       - name: Report compiler cache use
         run: ccache --show-stats
-      - name: Package WASM consumer files
-        if: inputs.preset == 'native'
-        env:
-          TOJI_REVISION: ${{ github.sha }}
-        run: make package-wasm fixtures-recipe
-      - name: Upload WASM package for browser tests
-        if: inputs.preset == 'native'
+      - name: Upload WASM package
+        if: inputs.preset == 'web'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm
@@ -103,7 +126,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Upload Recipe cases for browser tests
-        if: inputs.preset == 'native'
+        if: inputs.preset == 'web'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: recipe-cases

@@ -1,0 +1,171 @@
+namespace preserve
+
+@repr(transparent) @derive(Copy)
+priv struct Doc { priv raw: u64 }
+
+priv extern service Pdf {
+    fn init() -> Option<Doc> = "qpdf_init"
+    fn recovery(doc: Doc, value: i32) = "qpdf_set_attempt_recovery"
+    fn read(doc: Doc, path: std.ffi.CStr, password: std.ffi.CStr) -> i32 = "qpdf_read"
+    fn count(doc: Doc) -> i32 = "qpdf_get_num_pages"
+    fn page(doc: Doc, index: std.ffi.CSize, handle: u64) -> i32 = "inspect_page"
+    fn warnings(doc: Doc) -> i32 = "qpdf_more_warnings"
+    fn error(doc: Doc) -> i32 = "qpdf_has_error"
+    fn close(mut doc: Option<Doc>) = "qpdf_cleanup"
+}
+
+// Each transform or clip gets its position in the protected sequence as an ID.
+// Extra q/Q pairs are harmless if they restore the same state at every use.
+priv struct Scope {
+    priv current: u64 = 0,
+    priv saved: Vec<u64> = [],
+    priv pending: bool = false,
+}
+priv fn balanced(s: Scope) -> bool { s.saved.is_empty() && !s.pending }
+
+priv struct Page {
+    priv scope: Scope = Scope {},
+    priv forms: Vec<Scope> = [],
+    priv fonts: Vec<str> = [],
+    priv sequence: std.crypto.Sha256 = std.crypto.Sha256.new(),
+    priv frame: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv index: u64 = 0,
+}
+
+priv fn record(mut page: Page, name: str, data: [u8]) {
+    page.index += 1
+    page.frame.clear()
+    page.frame.push_u64_le(page.scope.current)
+    page.frame.push_u64_le(name.len())
+    page.frame.push_str(name)
+    page.frame.push_u64_le(data.len())
+    page.sequence.update(page.frame.view_of())
+    page.sequence.update(data)
+}
+
+priv fn accept(mut page: Page, op: str, data: [u8]) -> bool {
+    match op {
+        "q" => {
+            if page.scope.saved.len() >= 64 { return false }
+            page.scope.saved.push(page.scope.current)
+        },
+        "Q" => {
+            let .Ok(saved) = try page.scope.saved.pop() else { return false }
+            page.scope.current = saved
+        },
+        "cm" => {
+            record(mut page, op, data)
+            page.scope.current = page.index
+        },
+        "W" | "W*" => {
+            record(mut page, op, data)
+            page.scope.pending = true
+        },
+        "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n" => {
+            record(mut page, if op == "n" { "n" } else { "paint" }, [])
+            if page.scope.pending {
+                page.scope.current = page.index
+                page.scope.pending = false
+            }
+        },
+        "/Form" => {
+            record(mut page, op, data)
+            page.forms.push(std.mem.replace(mut page.scope, Scope {}))
+        },
+        "/EndForm" => {
+            if !balanced(page.scope) { return false }
+            let .Ok(outer) = try page.forms.pop() else { return false }
+            page.scope = move outer
+            record(mut page, op, data)
+        },
+        "/FontFile" | "/FontFile2" | "/FontFile3" => {
+            let hash = std.enc.hex_32(std.crypto.sha256(data))
+            page.fonts.push("$op $hash")
+        },
+        "BI" => record(mut page, op, data),
+        "m" | "l" | "c" | "v" | "y" | "h" | "re" | "sh" |
+        "BT" | "ET" | "Tf" | "Tj" | "TJ" | "Td" | "TD" | "Tm" | "T*" | "'" | "\"" |
+        "Tc" | "Tw" | "Tz" | "TL" | "Tr" | "Ts" => record(mut page, op, data),
+        _ => { if op.starts_with("/") { record(mut page, op, data) } },
+    }
+    true
+}
+
+@export("inspect_event")
+pub fn event(handle: u64, name: [u8], data: [u8]) -> i32 {
+    let .Ok(op) = try std.text.from_utf8_slice(name) else { return 0 }
+    let valid = std.hot.try_with_box_mut<Page, bool>(handle, |mut page: Page| -> bool {
+        accept(mut page, op, data)
+    }) ?? false
+    if valid { 1 } else { 0 }
+}
+
+@derive(Copy)
+priv struct Invalid {}
+
+priv fn snapshot(doc: Doc, index: u64) -> str needs { Pdf } fails { Invalid } {
+    let .Ok(handle) = std.hot.try_box_new(Page {}) else { fail Invalid {} }
+    let status = Pdf.page(doc, std.ffi.CSize.from_u64(index), handle)
+    let .Some(page) = std.hot.try_box_into_inner<Page>(handle) else { fail Invalid {} }
+    if status != 0 || !balanced(page.scope) || !page.forms.is_empty() { fail Invalid {} }
+    page.fonts.sort()
+    for font in page.fonts { page.sequence.update(font) }
+    std.enc.hex_32(page.sequence.finish())
+}
+
+priv fn inspect(path: str) -> Vec<str> needs { Pdf } fails { Invalid } {
+    let handle = Pdf.init()
+    let .Some(doc) = handle else { fail Invalid {} }
+    defer Pdf.close(mut handle)
+    Pdf.recovery(doc, 0)
+    provide { std.mem.Arena } {
+        let file = std.ffi.CStr.from_str(path) catch { _ => { fail Invalid {} } }
+        if Pdf.read(doc, file, c"") != 0 { fail Invalid {} }
+    }
+    let count = Pdf.count(doc)
+    if count <= 0 { fail Invalid {} }
+    let pages: Vec<str> = []
+    for i in 0..count.to_u64() { pages.push(snapshot(doc, i)?) }
+    if Pdf.error(doc) != 0 || Pdf.warnings(doc) != 0 { fail Invalid {} }
+    pages
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Invalid } {
+    let args = std.os.args()
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("Usage: preserve ORIGINAL [CANDIDATE...]")
+        fail Invalid {}
+    }
+    provide { Pdf } {
+        let original: Vec<str> = []
+        for i in 0..args.len() {
+            let path = args[i]
+            let pages = inspect(path) catch { _ => {
+                std.sys.Stdio.eprintln("Cannot inspect $path")
+                fail Invalid {}
+            } }
+            if i == 0 { original = move pages }
+            else if original != pages {
+                std.sys.Stdio.eprintln("Protected PDF content changed in $path")
+                fail Invalid {}
+            }
+        }
+        let count = original.len()
+        let result = if args.len() == 1 { std.json.encode(original) }
+                     else { "{\"independent\":\"qpdf\",\"pages\":$count,\"protected\":true}" }
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}
+
+test "graphics state must balance inside each Form" {
+    let page = Page {}
+    assert accept(mut page, "q", [])
+    assert accept(mut page, "/Form", [])
+    assert !accept(mut page, "Q", [])
+    assert accept(mut page, "W", [])
+    assert !accept(mut page, "/EndForm", [])
+    assert accept(mut page, "n", [])
+    assert accept(mut page, "/EndForm", [])
+    assert accept(mut page, "Q", [])
+    assert balanced(page.scope)
+}

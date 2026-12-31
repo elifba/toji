@@ -16,7 +16,7 @@ of editable paint.
 | [toji/](toji/)                                                    | PDF operations, validation, composition, and Recipe resolution.              |
 | [engine/](engine/)                                                | Native and WASM sessions, registered Inputs, and result buffers.             |
 | [imprinter.hh](src/imprinter.hh) and [imprinter/](src/imprinter/) | SVG selection and rendering with librsvg and Cairo.                          |
-| [imprint/](imprint/) and [prepare.blood](toji/prepare.blood)      | Form assembly, baseline capture, and manifest generation.                    |
+| [imprint/](imprint/) and [prepare.blood](imprint/prepare.blood)   | Form assembly, baseline capture, and manifest generation.                    |
 | [test/](test/)                                                    | Contract, Imprinter, native/WASM parity, and independent preservation tests. |
 
 Applications supply immutable Inputs separately from their Plans. The [PDF contract](../doc/spec/pdf.md) defines the
@@ -38,3 +38,16 @@ local Vein changes, export `TOJI_VEIN_SOURCE=../vein` before fetching and buildi
 - `make wasm` builds `processor.wasm` and copies [processor.mjs](engine/processor.mjs). Use `make package-wasm` to
   prepare the files for Vite.
 - `make test-blood` checks, lints and tests the Blood workspace.
+
+## Compare protected content
+
+Run `make inspector` with Blood, Clang, pkg-config and the QPDF development files. The [inspector](../tools/preserve/)
+uses libqpdf to read the PDF independently of Vein. The CLI, Imprinter and WASM processor do not link to libqpdf.
+
+In `.local/var/<os>-<arch>/cpp/build/`, run `preserve/preserve original.pdf edited.pdf reset.pdf`. The inspector
+compares each candidate with the original. With one file, it prints a JSON array of page digests for selection and
+reordering tests.
+
+The comparison covers page boxes, rotation, units, path operands, clips, transformations, Form bounds and placement,
+text operators, embedded font programs and images. It allows changes to paint. Use the contract tests for metadata,
+navigation and edit permissions. Compare Poppler rasters separately for appearance.

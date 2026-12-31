@@ -3,6 +3,7 @@
 require "base64"
 require "digest"
 require "fileutils"
+require "hexapdf"
 require "json"
 require "open3"
 require "pathname"
@@ -11,8 +12,11 @@ require "zlib"
 
 module Toji
   ROOT = Pathname(__dir__).parent.expand_path
-  VERSION = ROOT.join("VERSION").read.strip
   Result = Data.define(:stdout, :stderr, :status)
+
+  module Preservation
+    def self.read(path) = JSON.parse(Toji.run(ENV.fetch("TOJI_PRESERVE"), path))
+  end
 
   module_function
 

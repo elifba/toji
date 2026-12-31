@@ -22,7 +22,14 @@ concurrency:
 
 jobs:
   build:
+    name: Prepare web inputs
+    uses: ./.github/workflows/check.yml
+    with:
+      preset: web
+
+  native:
     name: Check native
+    needs: build
     uses: ./.github/workflows/check.yml
     with:
       preset: native
@@ -38,10 +45,6 @@ jobs:
     needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    env:
-      BUNDLE_PATH: ${{ github.workspace }}/.local/var/ruby
-      BUNDLE_APP_CONFIG: ${{ github.workspace }}/.local/var/ruby
-      BUNDLE_FROZEN: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,14 +54,6 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
-      - name: Cache Ruby dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .local/var/ruby
-          key: ruby-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'Gemfile.lock') }}
-      - name: Install frontend check dependencies
-        run: bundle install
       - name: Download WASM package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -66,7 +61,7 @@ jobs:
           path: .local/var/package/wasm
       - name: Check and build Toji
         run: |
-          make setup-web test-web
+          make setup-web
           npm run format:check
           npm run lint
           npm test
@@ -115,17 +110,17 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install browser check dependencies
+        env:
+          WEBKIT: ${{ matrix.webkit }}
+          FULL_CHROMIUM: ${{ matrix.fullChromium }}
         run: |
           make setup-web
           # Regional Azure and EC2 mirrors throttled package downloads in CI.
           if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -Ei '/(azure|ec2)\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt; fi
-          npm --prefix web exec -- playwright install --with-deps --only-shell chromium
-      - name: Install Chromium for native PDF printing
-        if: matrix.fullChromium
-        run: npm --prefix web exec -- playwright install --no-shell chromium
-      - name: Install WebKit for browser regressions
-        if: matrix.webkit
-        run: npm --prefix web exec -- playwright install --with-deps webkit
+          browsers=(chromium)
+          if [[ "$WEBKIT" == true ]]; then browsers+=(webkit); fi
+          if [[ "$FULL_CHROMIUM" != true ]]; then browsers+=(--only-shell); fi
+          web/node_modules/.bin/playwright install --with-deps "${browsers[@]}"
       - name: Download WASM package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -138,7 +133,10 @@ jobs:
           name: recipe-cases
           path: .local/var/fixtures/recipe
       - name: Check browser suite
-        run: npm run test:browser -- ${{ matrix.mode }} ${{ matrix.suite }}
+        env:
+          MODE: ${{ matrix.mode }}
+          SUITE: ${{ matrix.suite }}
+        run: node web/test/run.ts "$MODE" "$SUITE"
       - name: Upload layout failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -154,7 +152,7 @@ jobs:
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [build, sanitize, frontend, browser]
+    needs: [build, native, sanitize, frontend, browser]
     concurrency:
       group: pages
       cancel-in-progress: false

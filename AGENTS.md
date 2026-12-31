@@ -23,7 +23,8 @@ and generated files. Update the owning documents and make sure that relative lin
 ## Ownership and files
 
 Follow the [component boundaries](doc/spec.md#ownership). Keep shared CLI file policy in `cli/src/command.*` and real
-Onyx and Kata integrations in their repositories. The root [Makefile](Makefile) runs the component Minitest suites.
+Onyx and Kata integrations in their repositories. The root [Makefile](Makefile) runs the Blood, Node and Minitest
+suites.
 
 Keep project inputs in Git. Keep dependency checkouts in `.local/src/`, builds and retained evidence in `.local/var/`,
 disposable outputs in `.local/tmp/`, and one-off scripts in `.local/bin/`. Follow
@@ -35,13 +36,14 @@ Published screencasts live in `web/public/help/`.
 
 ## Build and validation
 
-Run commands from the repository root. Use the pinned Ruby and Node versions and CI tool versions.
+Run commands from the repository root. Use the pinned Node version and CI tool versions.
 
 - Install GNU Make, Git, `shasum`, Blood 0.0.28 and Clang 22 or later. CI uses LLVM 23. Put `clang++`, `clang-format`
   and `clang-tidy` on PATH. For WASM, install LLVM's `wasm-ld` or set `BLOOD_WASM_LD` to its path.
 - For the SVG Imprinter, install pkg-config and the development libraries for Cairo, librsvg, libxml2, Pango and
   Fontconfig. Set `TOJI_IMPRINTER=OFF` for the CLI without SVG support.
-- Tests and packaging use Ruby, Bundler, OpenSSL development files, `rsvg-convert`, `qpdf` and `pdftoppm`.
+- For `make test`, install Node.js, pkg-config, QPDF and its development files (`libqpdf-dev` on Ubuntu). Only the
+  independent test inspector links to libqpdf.
 
 Run `make fetch` to get the pinned [Vein](https://github.com/elifba/vein) checkout and verify the locked packages. For
 development with a different checkout, export `TOJI_VEIN_SOURCE` before fetching and building. Run `make` for the native
@@ -49,15 +51,19 @@ CLI. The build directory is `.local/var/<os>-<arch>/cpp/build/`. The `native` an
 Imprinter settings separate. Set `TOJI_CLI` to run native tests against another executable. Sanitizer and package tests
 always use their own builds.
 
-Use `direnv allow .` to load the Bundler paths from `.envrc`, or set them in the shell before installing the bundle.
+Run `make test` for the Blood suite, the independent PDF comparison and the WASM packaging checks. The CLI build, WASM
+package, Recipe cases, core CLI checks (`make TOJI_IMPRINTER=OFF test-native`) and web workflow also run without Ruby.
+See [web setup](web/README.md#development).
+
+The full native, sanitizer, WASM parity and Linux archive checks use Minitest and HexaPDF. For these checks, install the
+pinned Ruby version, Bundler, OpenSSL development files, `rsvg-convert`, `qpdf` and `pdftoppm`. Use the Bundler paths in
+`.envrc` or set them before installing the bundle.
 
 ```sh
 export BUNDLE_PATH="$PWD/.local/var/ruby"
 export BUNDLE_APP_CONFIG="$BUNDLE_PATH"
 bundle install
-make fetch
-make -j4 native
-make test-native
+make -j4 test-native
 ```
 
 Run the applicable gates before publication.
@@ -71,19 +77,21 @@ Run the applicable gates before publication.
 | Packaging                                    | `make test-package` and the relevant package target        |
 | Web asset setup                              | `make setup-web test-web`, followed by the web gates below |
 
-Run native, sanitizer and WASM suites sequentially because they share test outputs. Use `make test-contract` and
-`make test-inspector` for focused checks. For C++ changes, also run `make format-check lint`. Use
-`bundle exec tools/preserve.rb original.pdf edited.pdf reset.pdf` for a HexaPDF content and geometry comparison.
+Run native, sanitizer and WASM suites sequentially on each host because they share test outputs. By default,
+`make test-wasm` builds the WASM module. Set `TOJI_WASM` to the absolute path of a packaged `processor.mjs` to check
+parity against that package. Use `make test-contract` and `make test-inspector` for focused checks. For C++ changes,
+also run `make format-check lint`. See the [independent PDF comparison](lib/README.md#compare-protected-content) for
+manual checks.
 
 ### Processor and Imprinter review
 
 Follow the [library implementation boundaries](doc/spec/lib.md#implementation-boundaries) and the
 [PDF protection rules](doc/spec/pdf.md#protected-content). Review all mutable paths to shared PDF objects. Use
-independent HexaPDF content/geometry comparisons and Poppler appearance comparisons at relevant 150/300 DPI cases.
+independent libqpdf content and geometry comparisons and Poppler appearance comparisons at relevant 150/300 DPI cases.
 
 For Imprinter changes, compare with librsvg. Reject unexplained raster differences before changing references. Measure
-before optimizing. QPDF checks do not prove preservation or full PDF conformance. Record platform versions, revision,
-PDF digests, and results before changing support claims or printer defaults.
+before optimizing. `qpdf --check` alone cannot establish preservation or full PDF conformance. Record platform versions,
+revision, PDF digests, and results before changing support claims or printer defaults.
 
 Physical devices, screen readers, printers, and hosted workflows require their own evidence.
 

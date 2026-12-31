@@ -6,6 +6,8 @@ platform := $(shell uname -s | tr A-Z a-z)-$(shell uname -m)
 root := .local/var/$(platform)/cpp/build
 work := $(root)/workspace
 wasm := $(root)/wasm
+inspector := $(root)/preserve
+export TOJI_PRESERVE := $(abspath $(inspector)/preserve)
 vein_revision := 3294f2b5f1a441799e11498929d508994f7d6215
 pinned := .local/src/vein-$(vein_revision)
 TOJI_VEIN_SOURCE ?= $(pinned)
@@ -163,7 +165,7 @@ $(build)/toji: $(call objects,$(cli)) $(hostlib) $(build)/libengine.a $(headers)
 	$(CXX) $(link) $(LDFLAGS) $(filter %.o %.a,$^) $$(sed -n '2p' $(build)/config) $(libs) -o $@
 
 .PHONY: format format-check lint
-format_sources := $(sources) cli/src/command.hh lib/src/json.hh lib/src/processor.hh lib/src/session.hh
+format_sources := tools/preserve/contents.cpp $(sources) cli/src/command.hh lib/src/json.hh lib/src/processor.hh lib/src/session.hh
 ifeq ($(TOJI_IMPRINTER),ON)
 format_sources += lib/src/imprinter.hh lib/src/imprinter/css.hh lib/src/imprinter/geometry.hh lib/src/imprinter/internal.hh
 endif
@@ -174,13 +176,31 @@ format:
 format-check:
 	clang-format --dry-run --Werror $(format_sources)
 
-lint: $(build)/config $(build)/engine.h
-	clang-tidy $(sources) -- $(compile) $(version_flags)
+tidy := $(addprefix lint-,$(sources))
+.PHONY: $(tidy)
+lint: $(tidy)
+	clang-tidy tools/preserve/contents.cpp -- -std=c++20 $(qpdf_flags)
+
+$(tidy): lint-%: % $(build)/config $(build)/engine.h
+	clang-tidy $< -- $(compile) $(version_flags)
 
 .PHONY: test test-native test-sanitize test-wasm test-cli test-imprinter test-contract test-inspector test-package test-web
-test: test-native
+test: test-blood test-inspector test-wasm-package
 
-native_tests := cli/test/*_test.rb lib/test/contract_*_test.rb lib/test/imprinter_test.rb lib/test/preserve_test.rb
+.PHONY: inspector
+inspector: $(inspector)/preserve
+
+qpdf_flags = $$($(PKG_CONFIG) --cflags libqpdf | sed -E 's/(^|[[:space:]])-I/\1-isystem /g')
+$(inspector)/contents.o: tools/preserve/contents.cpp Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2 $(CXXFLAGS) $(qpdf_flags) -c $< -o $@
+
+$(inspector)/preserve: $(inspector)/contents.o tools/preserve/main.blood tools/preserve/package.blood
+	$(AR) rcs $(@D)/libinspect.a $<
+	cp $(filter %.blood,$^) $(@D)/
+	cd $(@D) && $(blood_cmd) build --frozen --release -o ./preserve
+
+native_tests := cli/test/*_test.rb lib/test/contract_*_test.rb lib/test/imprinter_test.rb
 run_tests = TOJI_CLI="$(TOJI_CLI)" bundle exec ruby $(addprefix -r./,$(wildcard $(1))) -e '' -- $(TESTOPTS)
 
 test-native: native
@@ -197,8 +217,8 @@ ifeq ($(TOJI_IMPRINTER),OFF)
 		tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 		printf '[0]\n' > "$$tmp/pages.json"; \
 		"$(TOJI_CLI)" extract web/test/fixtures/dolor.pdf --pages "$$tmp/pages.json" --output "$$tmp/out.pdf" > /dev/null
-	$(MAKE) test-package
 else
+test-native: test-inspector test-wasm-package
 	$(call run_tests,$(native_tests))
 endif
 
@@ -207,34 +227,44 @@ test-sanitize:
 	cd $(work) && $(blood_cmd) test --frozen --engine native --asan
 	cd $(work) && $(blood_cmd) test --frozen --engine native --ubsan
 
-test-cli: native
+test-cli: native inspector
 	$(call run_tests,cli/test/cli_test.rb cli/test/recipe_test.rb)
 
-test-imprinter: native
+test-imprinter: native inspector
 	$(call run_tests,lib/test/imprinter_test.rb)
 
-test-contract: native
+test-contract: native inspector
 	$(call run_tests,lib/test/contract_*_test.rb)
 
-test-inspector:
-	$(call run_tests,lib/test/preserve_test.rb)
+test-inspector: native inspector
+	cd $(inspector) && $(blood_cmd) check --frozen
+	cd $(inspector) && $(blood_cmd) lint --frozen
+	cd $(inspector) && $(blood_cmd) test --frozen --engine native
+	TOJI_CLI="$(TOJI_CLI)" node --test lib/test/preserve.test.mjs
 
-test-package:
+.PHONY: test-wasm-package
+test-wasm-package:
+	node --test lib/test/package.test.mjs
+
+test-package: test-wasm-package
 	$(call run_tests,cli/test/package_test.rb)
 
 test-web:
-	$(call run_tests,web/test/setup_test.rb)
+	node --test web/test/setup.test.ts
 
-test-wasm: wasm fixtures-parity
+ifeq ($(TOJI_WASM),$(abspath $(wasm)/processor.mjs))
+test-wasm: wasm
+endif
+test-wasm: fixtures-parity inspector
 	$(call run_tests,lib/test/parity_test.rb)
 
 .PHONY: fixtures-parity fixtures-recipe setup-web package-native package-wasm
 fixtures-parity: native
-	TOJI_CLI="$(TOJI_CLI)" bundle exec ruby -r ./tools/preserve -r ./lib/test/fixtures \
+	TOJI_CLI="$(TOJI_CLI)" bundle exec ruby -r ./tools/support -r ./lib/test/fixtures \
 		-e 'Toji::ParityFixtures.new(Toji.workspace("tmp/test/lib"), ENV.fetch("TOJI_CLI")).build_parity'
 
 fixtures-recipe: native
-	bundle exec lib/test/fixtures/build.rb "$(TOJI_CLI)"
+	lib/test/fixtures/build.mjs "$(TOJI_CLI)"
 
 setup-web:
 	mkdir -p .local/var/js
@@ -245,7 +275,8 @@ setup-web:
 
 package-native:
 	$(MAKE) mode=package TOJI_IMPRINTER=ON TESTOPTS= test-native
-	CXX="$(CXX)" bundle exec tools/package.rb native $(root)/package "$$(command -v $(blood_cmd))"
+	tools/package.mjs native $(root)/package "$$(command -v $(blood_cmd))" $(CXX)
+	bundle exec tools/archive.rb .local/var/package/toji-linux-x86_64
 
 package-wasm: wasm
-	bundle exec tools/package.rb wasm $(wasm) "$$(command -v $(blood_cmd))"
+	tools/package.mjs wasm $(wasm) "$$(command -v $(blood_cmd))"

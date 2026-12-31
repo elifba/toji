@@ -15,7 +15,13 @@
       }
     },
     {
-      "files": ["lib/test/**/*.mjs", "doc/help/**/*.mjs", "web/vite.config.ts", "web/test/**/*.{js,ts}"],
+      "files": [
+        "tools/**/*.mjs",
+        "lib/test/**/*.mjs",
+        "doc/help/**/*.mjs",
+        "web/vite.config.ts",
+        "web/test/**/*.{js,ts}"
+      ],
       "env": {
         "node": true
       }

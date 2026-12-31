@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 
-require_relative "../../tools/preserve"
+require_relative "../../tools/support"
 
 module Toji
   class ParityTest < Minitest::Test

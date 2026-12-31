@@ -6,7 +6,6 @@ require "io/nonblock"
 require "stringio"
 require "zlib"
 require "timeout"
-require "hexapdf"
 
 require_relative "../../tools/support"
 
@@ -508,7 +507,7 @@ module Toji
 
     def test_shared_input_cases_enforce_policy_and_emit_jsonl
       fixtures = @directory.join("checks")
-      Toji.run(ROOT.join("lib/test/fixtures/build.rb"), @cli, fixtures)
+      Toji.run(ROOT.join("lib/test/fixtures/build.mjs"), @cli, fixtures)
       cases = JSON.parse(fixtures.join("cases.json").read)
       reference = JSON.parse(fixtures.join("ready.json").read).dig("inputs", "book")
       assert_equal(3, reference["pageCount"])
