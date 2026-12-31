@@ -1,6 +1,6 @@
 // Checks List windowing, section folding, keyboard navigation, and Page/Grid returns.
 
-import { setup, selectPane, outputCount, tab, fixture, gridPage } from "./browser.js"
+import { setup, selectPane, outputCount, tab, fixture, gridPage, waitForWorkspaceLayout } from "./browser.js"
 import { engines, launch } from "./browsers.js"
 import assert from "node:assert/strict"
 import test from "node:test"
@@ -1040,8 +1040,9 @@ test("Landscape Lists keep native scrolling reachable through folding and rotati
         }
       }
       await page.setViewportSize({ width: 393, height: 852 })
+      await waitForWorkspaceLayout(page)
       await selectPane(page.locator(".mobile-workspace-tabs").getByRole("button", { name: "Output", exact: true }))
-      assert.equal(await page.getByRole("group", { name: "Document scroll controls", exact: true }).count(), 0)
+      await page.getByRole("group", { name: "Document scroll controls", exact: true }).waitFor({ state: "hidden" })
       assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), true)
     } finally {
       await browser.close()
