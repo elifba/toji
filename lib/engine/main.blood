@@ -8,13 +8,15 @@ priv linear struct Session {
     priv manifest: bool = false,
     priv description: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv inputs: Vec<toji.Input> = [],
+    priv bound: Vec<toji.Bound> = [],
     priv result: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv provenance: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv status: u32 = 0,
 }
 
 priv fn dispose(move session: Session) {
-    let Session { active, .. } = move session
+    let Session { active, bound, .. } = move session
+    toji.release_inputs(move bound)
     release(move active)
 }
 
@@ -219,10 +221,18 @@ priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
             let bytes = query(mut s, action)?
             s.result = move bytes
         },
-        .Input(key, bytes) => register(mut s, key, bytes)?,
-        .Clear => { s.inputs = [] },
+        .Input(key, bytes) => {
+            register(mut s, key, bytes)?
+            toji.release_inputs(std.mem.replace(mut s.bound, []))
+        },
+        .Clear => {
+            toji.release_inputs(std.mem.replace(mut s.bound, []))
+            s.inputs = []
+        },
         .Compose(plan) => {
-            let artifact = toji.compose(plan, s.inputs)?
+            let bound = std.mem.replace(mut s.bound, [])
+            defer toji.release_inputs(move bound)
+            let artifact = toji.compose_bound(plan, s.inputs, bound)?
             let toji.Artifact { document, provenance } = move artifact
             s.result = move document
             s.provenance = move provenance
@@ -230,7 +240,9 @@ priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
         .Inputs(recipe) => { s.result = toji.recipe_inputs(recipe)? },
         .Resolve(recipe, force) => {
             if force != 0 && force != 1 { fail request("Force must be Boolean.") }
-            s.result = resolution(toji.resolve_recipe(recipe, s.inputs, force == 1)?)
+            toji.release_inputs(std.mem.replace(mut s.bound, []))
+            errdefer toji.release_inputs(std.mem.replace(mut s.bound, []))
+            s.result = resolution(toji.resolve_bound(recipe, s.inputs, force == 1, mut s.bound)?)
         },
     }
 }

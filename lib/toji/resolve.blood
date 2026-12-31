@@ -8,9 +8,9 @@ priv struct Review {
 }
 
 priv fn check_choices(
-    mut review: Review, root: std.json.DocNode, id: str, index: PageIndex, description: std.json.DocNode,
+    mut review: Review, root: std.json.DocNode, id: str, index: PageIndex, manifest: std.json.Doc,
 ) fails { Error } {
-    let options = style_options(description)?
+    let options = style_options(manifest)?
     let sources = member(root, "sources")?
     let it = sources.fields()
     let selected: std.BTreeSet<str> = std.BTreeSet.new()
@@ -37,11 +37,11 @@ priv fn check_choices(
 }
 
 priv fn align_reference(
-    mut out: std.json.Writer, id: str, current: std.json.DocNode, original: std.json.DocNode, ready: bool,
+    mut out: std.json.Writer, id: str, current: Reference, original: std.json.DocNode, ready: bool,
 ) fails { Error } {
     out.key(id)
     out.begin_object()
-    copy_members(mut out, current, "")?
+    write_reference(mut out, current)?
     if ready {
         for key in ["title", "cover", "xmp"] {
             if original.get(key) is .Some(value) {
@@ -55,36 +55,35 @@ priv fn align_reference(
 }
 
 priv fn assess(
-    mut review: Review, root: std.json.DocNode, id: str, doc: x.pdf.Document,
+    mut review: Review, root: std.json.DocNode, id: str, doc: x.pdf.Document, manifest: std.json.Doc,
 ) -> str fails { Error } {
     let path = "/inputs/${pointer(id)}"
     let original = member(member(root, "inputs")?, id)?
-    let bytes = describe(doc)?
-    if bytes.len() > review.remaining { fail limit("Recipe metadata exceeds 512 MiB.") }
-    review.remaining -= bytes.len()
-    let description = std.json.Doc.new()
-    parse(mut description, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
+    let size = if manifest.is_empty() { 0u64 } else { manifest.raw().len() }
+    if size > review.remaining { fail limit("Recipe metadata exceeds 512 MiB.") }
+    review.remaining -= size
     let index = PageIndex { count: doc.pages().len() }
-    let facts = reference(doc, description.root(), mut index)?
-    let current = std.json.Doc.new()
-    parse(mut current, facts.view_of(), "manifest", MANIFEST_LIMIT)?
+    let current = reference(doc, manifest, mut index)?
+    if !manifest.is_empty() { current.publication = manifest.root().get("publication") }
     let out = object_writer()
     out.field_str("input", id)
     out.key("reference")
-    emit(mut out, raw_json(current.root())?)?
+    out.begin_object()
+    write_reference(mut out, current)?
+    out.end_object()
     out.key("diagnostics")
     out.begin_array()
-    let state = match try check_choices(mut review, root, id, index, description.root()) {
-        .Ok(_) => compare_reference(mut out, original, current.root(), path, index.unique)?,
+    let state = match try check_choices(mut review, root, id, index, manifest) {
+        .Ok(_) => compare_reference(mut out, original, current, path, index.unique)?,
         .Err(error) => {
-            diagnostic(mut out, error.code, error.message, error.location, "", "", error.source)?
+            diagnostic(mut out, error.code, error.message, error.location, ("", ""), error.source)?
             "error"
         },
     }
     out.end_array()
     out.field_str("state", state)
     out.end_object()
-    align_reference(mut review.aligned, id, current.root(), original, state == "ready")?
+    align_reference(mut review.aligned, id, current, original, state == "ready")?
     review.pages.insert(id.clone(), move index)
     out.finish()
 }
@@ -97,14 +96,41 @@ pub fn check_recipe_input(
         fail at_request(invalid("Unknown Recipe Input."), "/inputs/${pointer(id)}")
     }
     let review = Review {}
-    let record = assess(mut review, json.root(), id, doc)?
+    let manifest = std.json.Doc.new()
+    let _ = read_manifest(doc, mut manifest)?
+    let record = assess(mut review, json.root(), id, doc, manifest)?
     std.bytes.Bytes.from_vec(std.bytes.of_str(record))
 }
 
-priv fn assess_bytes(mut review: Review, root: std.json.DocNode, input: Input) -> str fails { Error } {
+/// Validated input retained only until composition or a change to the bindings.
+pub linear struct Bound {
+    priv input: u64,
+    priv doc: x.pdf.Document,
+    priv manifest: std.bytes.Bytes,
+    priv model: Manifest,
+    priv remaining: Budget,
+}
+
+pub fn release_inputs(move bound: Vec<Bound>) {
+    bound.drain_with { move item =>
+        let Bound { doc, .. } = move item
+        doc.close()
+    }
+}
+
+priv fn assess_bytes(
+    mut review: Review, root: std.json.DocNode, input: Input, index: u64, mut bound: Vec<Bound>,
+) -> str fails { Error } {
     let doc = open_pdf(input.bytes.view_of())?
-    defer doc.close()
-    assess(mut review, root, input.id, doc)?
+    errdefer doc.close()
+    let manifest = std.json.Doc.new()
+    let model = Manifest { selected: std.BTreeMap.new() }
+    let remaining = Budget {}
+    let _ = validate_model(doc, mut manifest, mut model, mut remaining)?
+    let result = assess(mut review, root, input.id, doc, manifest)?
+    let bytes = if manifest.is_empty() { std.bytes.Bytes.new() } else { std.bytes.Bytes.from_vec(manifest.raw().to_vec()) }
+    bound.push(Bound { input: index, doc: move doc, manifest: move bytes, model: move model, remaining })
+    move result
 }
 
 priv fn assess_error(id: str, error: Error) -> str fails { Error } {
@@ -114,15 +140,15 @@ priv fn assess_error(id: str, error: Error) -> str fails { Error } {
     out.key("diagnostics")
     out.begin_array()
     if error.source.len() == 0 {
-        diagnostic(mut out, error.code, error.message, "/inputs/${pointer(id)}", "", "", "request")?
-    } else { diagnostic(mut out, error.code, error.message, error.location, "", "", error.source)? }
+        diagnostic(mut out, error.code, error.message, "/inputs/${pointer(id)}", ("", ""), "request")?
+    } else { diagnostic(mut out, error.code, error.message, error.location, ("", ""), error.source)? }
     out.end_array()
     out.end_object()
     out.finish()
 }
 
 priv fn check_inputs(
-    mut review: Review, root: std.json.DocNode, inputs: [Input],
+    mut review: Review, root: std.json.DocNode, inputs: [Input], mut bound: Vec<Bound>,
 ) -> (str, bool) fails { Error } {
     let refs = member(root, "inputs")?
     if refs.len() != inputs.len() { fail at_request(invalid("Recipe Input bindings do not match."), "/inputs") }
@@ -144,7 +170,7 @@ priv fn check_inputs(
     let first: Option<Error> = .None
     for pair in order.entries_cloned() {
         let (id, index) = pair
-        let result = assess_bytes(mut review, root, inputs[index]) catch { e => assess_error(id, e)? }
+        let result = assess_bytes(mut review, root, inputs[index], index, mut bound) catch { e => assess_error(id, e)? }
         emit(mut out, result)?
         if out.len() > MANIFEST_LIMIT { fail limit("Checks exceed 16 MiB.") }
         let report = std.json.Doc.parse(result) catch { _ => fail invalid("Invalid assessment.") }
@@ -247,10 +273,17 @@ priv fn resolve_part(
 }
 
 pub fn resolve_recipe(request: [u8], inputs: [Input], force: bool = false) -> Resolution fails { Error } {
+    let bound: Vec<Bound> = []
+    defer release_inputs(move bound)
+    resolve_bound(request, inputs, force, mut bound)?
+}
+
+pub fn resolve_bound(request: [u8], inputs: [Input], force: bool, mut bound: Vec<Bound>) -> Resolution fails { Error } {
+    if !bound.is_empty() { fail invalid("Expected empty Recipe bindings.") }
     let json = read_recipe(request)?
     let root = json.root()
     let review = Review {}
-    let (checks, required) = check_inputs(mut review, root, inputs)?
+    let (checks, required) = check_inputs(mut review, root, inputs, mut bound)?
     let plan = object_writer()
     let intent = object_writer()
     plan.field_u64("version", 1)

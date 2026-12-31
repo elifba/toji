@@ -22,12 +22,13 @@ priv fn register(mut options: Options, kind: u64, move a: str, move b: str) {
     options.matches[group].push(options.entries.len())
 }
 
-priv fn style_options(description: std.json.DocNode) -> Options fails { Error } {
+priv fn style_options(manifest: std.json.Doc) -> Options fails { Error } {
     let options = Options {}
-    let params = member(description, "parameters")?
+    if manifest.is_empty() { return move options }
+    let params = member(manifest.root(), "parameters")?
     let it = params.fields()
     while it.next(params) is .Some(field) {
-        let item = member(field.value, "parameter")?
+        let item = field.value
         let id = field.key_str()
         register(mut options, 0, "", id.clone())
         if item.get("family") is .Some(family) {
@@ -37,7 +38,7 @@ priv fn style_options(description: std.json.DocNode) -> Options fails { Error } 
         let schema = read_schema(member(item, "schema")?, prop)?
         options.entries.push((move id, Setting.Parameter(move schema)))
     }
-    if description.get("profileSets") is .Some(sets) {
+    if manifest.root().get("profileSets") is .Some(sets) {
         let groups = sets.elems()
         while groups.next(sets) is .Some(group) {
             let id = text(member(group, "id")?)?

@@ -291,11 +291,19 @@ test "Recipe alignment preserves selector intent and rechecks every binding" {
     let accepted = resolve_recipe(request, inputs, true)?
     parse(mut json, accepted.intent.view_of(), "manifest", 4096)?
     assert member(member(json.root(), "a")?, "edits")?.len() == 2
-    let replay = resolve_recipe(accepted.aligned.view_of(), inputs)?
+    let bound: Vec<Bound> = []
+    defer release_inputs(move bound)
+    let replay = resolve_bound(accepted.aligned.view_of(), inputs, false, mut bound)?
+    assert bound.len() == 1
     assert std.bytes.eq(accepted.plan.view_of(), replay.plan.view_of())
     parse(mut json, replay.checks.view_of(), "manifest", 4096)?
     assert text(member(json.root(), "state")?)? == "ready"
-    let artifact = compose(replay.plan.view_of(), inputs)?
+    let artifact = compose_bound(replay.plan.view_of(), inputs, bound)?
+    let direct = compose(replay.plan.view_of(), inputs)?
+    assert std.bytes.eq(artifact.document.view_of(), direct.document.view_of())
+    assert std.bytes.eq(artifact.provenance.view_of(), direct.provenance.view_of())
+    let wrong = [Input { id: "book", bytes: std.bytes.Bytes.new() }]
+    assert (try compose_bound(replay.plan.view_of(), wrong, bound)) is .Err(_)
     let result = x.pdf.open(artifact.document.clone())?
     defer result.close()
     assert result.pages().len() == 4

@@ -101,6 +101,12 @@ pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails 
 
 priv fn validate(doc: x.pdf.Document, mut json: std.json.Doc, mut budget: Budget) -> bool fails { Error } {
     let model = Manifest { selected: std.BTreeMap.new() }
+    validate_model(doc, mut json, mut model, mut budget)?
+}
+
+priv fn validate_model(
+    doc: x.pdf.Document, mut json: std.json.Doc, mut model: Manifest, mut budget: Budget,
+) -> bool fails { Error } {
     if !load_manifest(doc, mut json, mut model, mut budget)? { return false }
     if model.pages.len() != 0 {
         let draft = doc.draft() catch { e => fail pdf_error(e) }
