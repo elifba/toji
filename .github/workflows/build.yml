@@ -66,7 +66,7 @@ jobs:
           path: .local/var/package/wasm
       - name: Check and build Toji
         run: |
-          bundle exec rake setup:web test:web
+          make setup-web test-web
           npm run format:check
           npm run lint
           npm test
@@ -127,7 +127,7 @@ jobs:
       - name: Install browser check dependencies
         run: |
           bundle install
-          bundle exec rake setup:web
+          make setup-web
           # Regional Azure and EC2 mirrors throttled package downloads in CI.
           if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -Ei '/(azure|ec2)\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt; fi
           npm --prefix web exec -- playwright install --with-deps --only-shell chromium

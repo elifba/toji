@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 
-load(File.expand_path("../../Rakefile", __dir__)) unless defined?(Toji::Package)
+require_relative "../../tools/package"
 
 module Toji
   class PackageTest < Minitest::Test
@@ -13,7 +13,6 @@ module Toji
         build.join("processor.mjs").write("WASM loader")
         build.join("processor.wasm").binwrite("\0asm")
         destination = Pathname(directory).join("wasm")
-        script = ROOT.join("lib/wasm-provenance.cmake")
 
         error = assert_raises(RuntimeError) do
           Package.install(destination) { |package| Package.wasm_files(build, package, "2.0.0") }
@@ -21,12 +20,20 @@ module Toji
 
         assert_match(/provenance is missing/, error.message)
 
-        Toji.run("cmake", "-DEMSCRIPTEN_VERSION=\"1.0.0\"", "-P", script, chdir: build)
+        build.join("processor-provenance.json").write(
+          JSON.generate(
+            blood: "1.0.0",
+            files: {
+              "processor.mjs" => Digest::SHA256.hexdigest("WASM loader"),
+              "processor.wasm" => Digest::SHA256.hexdigest("\0asm")
+            }
+          )
+        )
         error = assert_raises(RuntimeError) do
           Package.install(destination) { |package| Package.wasm_files(build, package, "2.0.0") }
         end
 
-        assert_match(/different Emscripten version/, error.message)
+        assert_match(/different Blood version/, error.message)
 
         Package.install(destination) { |package| Package.wasm_files(build, package, "1.0.0") }
         build.join("processor.wasm").binwrite("Different WASM module")

@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require "rbconfig"
 
-load(File.expand_path("../../Rakefile", __dir__)) unless defined?(Toji::ROOT)
+require_relative "../../tools/support"
 
 module Toji
   class WebSetupTest < Minitest::Test
@@ -12,7 +11,7 @@ module Toji
         root = Pathname(temporary).join("project with spaces")
         web = root.join("web")
         web.mkpath
-        FileUtils.cp(%w[Rakefile VERSION].map { |name| ROOT.join(name) }, root)
+        FileUtils.cp(ROOT.join("Makefile"), root)
         fixture = root.join("fixture")
         fixture.mkpath
         fixture.join("package.json").write(JSON.generate(name: "fixture", version: "1.0.0"))
@@ -33,10 +32,8 @@ module Toji
           FileUtils.rm_rf(install) if index == 2
           stdout, stderr, status = Open3.capture3(
             environment,
-            RbConfig.ruby,
-            "-S",
-            "rake",
-            "setup:web",
+            "make",
+            "setup-web",
             chdir: root.to_s
           )
           assert(status.success?, "#{stdout}#{stderr}")

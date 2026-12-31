@@ -1,6 +1,6 @@
 # Demo Agent Instructions
 
-- Keep these sources optional. Do not load the demo Rakefile from normal build, test, CI, or application entrypoints.
+- Keep these sources optional. Do not load the demo Makefile from normal build, test, CI, or application entrypoints.
 - Remake samples only on explicit request. Keep versioned application outputs independent of producer installations.
 - Use each sample directory name as the basename of its primary sources and generated outputs.
 - Keep shared production guidance in [README.md](README.md) and sample-specific features beside each sample.

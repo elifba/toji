@@ -4,7 +4,8 @@
 #include <string_view>
 
 static constexpr std::string_view usage = "Usage: toji COMMAND INPUT [OPTIONS]";
-static constexpr std::string_view help = R"(
+static constexpr std::string_view help
+    = R"(
        toji --help
        toji --version
 
@@ -19,11 +20,19 @@ Commands and required options:
   apply RECIPE --output PDF
   resolve RECIPE
   align RECIPE --output JSON
-  imprint SVG --output PDF --declaration JSON
-
+)"
+#ifdef TOJI_HAS_IMPRINTER
+      R"(  imprint SVG --output PDF --declaration JSON
+)"
+#endif
+      R"(
 Recipe options: [--inputs JSON | --root DIRECTORY] [--force] [--verbose] [--jsonl]
-Imprint options: [--width PIXELS] [--height PIXELS] [--dpi DPI] [--preview PNG]
-)";
+)"
+#ifdef TOJI_HAS_IMPRINTER
+      R"(Imprint options: [--width PIXELS] [--height PIXELS] [--dpi DPI] [--preview PNG]
+)"
+#endif
+    ;
 
 static bool valueless_flag(std::string_view key) { return key == "--force" || key == "--verbose" || key == "--jsonl"; }
 
@@ -39,17 +48,19 @@ static int run(int argc, char* argv[])
             ++i;
     }
     try {
-        auto failure = [jsonl](JSON record) {
+        auto failure = [jsonl](toji::Json record) {
             if (jsonl) {
-                if (!record.getDictItem("details").getDictItem("inputs").isNull())
-                    toji::cli::recipe_checks(record.getDictItem("details"), true, true);
-                record.addDictionaryMember("type", JSON::makeString("error"));
+                const auto& details = record.at_or_null("details");
+                if (!details.at_or_null("inputs").is_null())
+                    toji::cli::recipe_checks(details, true, true);
+                record.set("type", toji::Json::string("error"));
             }
-            if (toji::detail::text(record.getDictItem("code")) == "review-required")
-                record.addDictionaryMember("message",
-                    JSON::makeString(
+            const auto& code = record.at_or_null("code");
+            if (code.is_string() && code.as_string() == "review-required")
+                record.set("message",
+                    toji::Json::string(
                         "Review the Input diagnostics. Retry with --force only if you accept the changed PDFs."));
-            (jsonl ? std::cout : std::cerr) << toji::detail::encode(record, toji::pipeline_limit) << '\n';
+            (jsonl ? std::cout : std::cerr) << toji::json::encode(record, toji::pipeline_limit) << '\n';
         };
         try {
             using namespace toji::cli;
@@ -64,10 +75,18 @@ static int run(int argc, char* argv[])
             }
             if (argc < 3)
                 throw std::runtime_error(std::string(usage));
+#ifndef TOJI_HAS_IMPRINTER
+            if (operation == "imprint")
+                throw std::runtime_error("SVG production is disabled in this build.");
+#endif
             const std::map<std::string_view, void (*)(const Arguments&)> commands {{"describe", describe},
                 {"profiles", profiles}, {"verify", toji::cli::verify}, {"apply", apply}, {"reset", reset},
-                {"extract", extract}, {"compose", compose}, {"resolve", resolve}, {"align", align}, {"style", style},
-                {"imprint", imprint}};
+                {"extract", extract}, {"compose", compose}, {"resolve", resolve}, {"align", align}, {"style", style}
+#ifdef TOJI_HAS_IMPRINTER
+                ,
+                {"imprint", imprint}
+#endif
+            };
             auto command = commands.find(operation);
             if (command == commands.end())
                 throw std::runtime_error("Unknown command.");
@@ -89,24 +108,24 @@ static int run(int argc, char* argv[])
             return 0;
         } catch (const toji::cli::Interrupt& error) {
             if (jsonl)
-                failure(toji::detail::dictionary(
-                    {{"code", JSON::makeString("cancelled")}, {"message", JSON::makeString(error.what())}}));
+                failure(toji::Json::object(
+                    {{"code", toji::Json::string("cancelled")}, {"message", toji::Json::string(error.what())}}));
             else
                 std::cerr << "toji: " << error.what() << '\n';
             return 130;
         } catch (const toji::Error& error) {
-            auto parsed = JSON::parse(error.json());
+            auto parsed = toji::json::parse_trusted(error.json());
             if (operation == "verify")
-                std::cout << toji::detail::encode(
-                    toji::detail::dictionary({{"valid", JSON::makeBool(false)}, {"error", parsed}}),
+                std::cout << toji::json::encode(
+                    toji::Json::object({{"valid", toji::Json::boolean(false)}, {"error", parsed}}),
                     toji::pipeline_limit)
                           << '\n';
             failure(std::move(parsed));
             return 1;
         } catch (const std::exception& error) {
             if (jsonl)
-                failure(toji::detail::dictionary(
-                    {{"code", JSON::makeString("host-error")}, {"message", JSON::makeString(error.what())}}));
+                failure(toji::Json::object(
+                    {{"code", toji::Json::string("host-error")}, {"message", toji::Json::string(error.what())}}));
             else
                 std::cerr << "toji: " << error.what() << '\n';
             return 2;

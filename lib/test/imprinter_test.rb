@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 
-load(File.expand_path("../../Rakefile", __dir__)) unless defined?(Toji::Preservation)
+require_relative "../../tools/preserve"
 
 module Toji
   class ImprinterTest < Minitest::Test

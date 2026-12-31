@@ -42,7 +42,7 @@ std::string read(const std::string& path, std::size_t limit)
     check_interrupt();
     std::istream& input = path == "-" ? std::cin : file;
     if (!input.good())
-        throw std::runtime_error("Cannot open input " + JSON::makeString(path).unparse() + ".");
+        throw std::runtime_error("Cannot open input " + json::quote(path) + ".");
     std::array<char, 65536> buffer {};
     while (input.read(buffer.data(), buffer.size()) || input.gcount()) {
         check_interrupt();
@@ -53,7 +53,7 @@ std::string read(const std::string& path, std::size_t limit)
     }
     check_interrupt();
     if (!input.eof())
-        throw std::runtime_error("Cannot read input " + JSON::makeString(path).unparse() + ".");
+        throw std::runtime_error("Cannot read input " + json::quote(path) + ".");
     return result;
 }
 namespace {
@@ -75,14 +75,14 @@ namespace {
 }
 std::map<std::string, std::string> bindings(const std::string& path)
 {
-    auto definitions
-        = detail::request_at("", [&] { return detail::object(detail::parse(read(path, json_limit), "request")); });
+    auto parsed = detail::request_at("", [&] { return json::parse(read(path, json_limit), "request", json_limit); });
+    const auto& definitions = detail::request_at("", [&] { return parsed.as_object(); });
     detail::require(definitions.size() <= input_limit, "Inputs exceed 32.", "limit-exceeded");
     std::map<std::string, std::string> result;
     for (const auto& [id, value] : definitions) {
         auto file = detail::request_at("/" + detail::pointer(id), [&] {
             detail::identifier(id, "invalid-request");
-            return detail::text(value);
+            return value.as_string();
         });
         if (file == "-")
             throw std::runtime_error("PDF bindings require file paths.");

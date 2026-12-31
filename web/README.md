@@ -42,7 +42,8 @@ Set up the [root build dependencies](../AGENTS.md#build-and-validation). Use the
 [`.node-version`](../.node-version). Run from the repository root.
 
 ```sh
-bundle exec rake build:wasm package:wasm setup:web
+make fetch
+make package-wasm setup-web
 npm run dev
 ```
 
@@ -63,5 +64,5 @@ npm --prefix .local/var/js install --offline --no-save ../alef/.local/var/js/eli
 npm run dev -- --force
 ```
 
-This installs the local archive without changing the release pin. Run `bundle exec rake setup:web` to restore the locked
+This installs the local archive without changing the release pin. Run `make setup-web` to restore the locked
 dependencies.

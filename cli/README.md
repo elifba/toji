@@ -8,14 +8,18 @@ paint. Verify accepts any PDF with a valid Toji manifest, including one that dec
 
 ## Build from source
 
-Install CMake 3.25 or later, Clang 22 or later, QPDF 12.4.3, zlib, and pkg-config. Install the development libraries for
-Cairo, librsvg, libxml2, Pango, and Fontconfig. Run these commands from the repository root.
+Install GNU Make, Git, `shasum`, [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang 22 or later. For SVG
+production, also install pkg-config and the development libraries for Cairo, librsvg, libxml2, Pango and Fontconfig. Run
+these commands from the repository root.
 
 ```sh
-cmake -S . -B .local/var/cpp/build/cli -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DTOJI_LINT=OFF
-cmake --build .local/var/cpp/build/cli --target toji
-.local/var/cpp/build/cli/toji --help
+make fetch
+make -j4 native
 ```
+
+Find `toji` in `.local/var/<os>-<arch>/cpp/build/native/`, for example `.local/var/darwin-arm64/cpp/build/native/` on
+Apple silicon. To omit `imprint` and the graphics libraries, run `make TOJI_IMPRINTER=OFF`. That build writes to the
+adjacent `native-core/` directory.
 
 ## Use
 

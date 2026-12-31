@@ -4,7 +4,7 @@ require "minitest/autorun"
 
 require_relative "fixtures"
 
-load(File.expand_path("../../Rakefile", __dir__)) unless defined?(Toji::Preservation)
+require_relative "../../tools/preserve"
 
 module Toji
   module ContractHelper

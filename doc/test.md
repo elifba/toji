@@ -26,7 +26,7 @@ Do not put a compatibility symlink from `.local/` to a moved SDK.
 | Xcode DerivedData            | `~/Library/Developer/Xcode/DerivedData/Toji`                      |
 | Android SDK                  | `~/.local/share/android/`, selected through `ANDROID_HOME`        |
 | Android virtual devices      | `~/.android/avd/`                                                 |
-| Emscripten SDK               | `~/.local/share/emsdk/`, activated through its `emsdk_env.sh`     |
+| WASM linker                  | LLVM `wasm-ld` on PATH or the path in `BLOOD_WASM_LD`             |
 | Pinned Node distributions    | `~/.local/share/nodejs/`; use the version in root `.node-version` |
 | Playwright browser downloads | The platform default user cache; do not override it into Dropbox  |
 
@@ -34,15 +34,13 @@ Vite keeps a separate cache for each checkout under `~/.cache/toji/vite/` on Lin
 macOS. Browser tests use the same configuration. Do not share optimized dependency caches through Dropbox: another host
 can invalidate module URLs and produce blank pages with HTTP 504 responses.
 
-`ANDROID_HOME` selects the SDK. `EMSDK` must identify the activated SDK before CMake configuration or WASM packaging.
-CMake uses that variable for Emscripten and its sysroot. CI can use its ephemeral workspace because it is outside
-Dropbox. Select the host architecture when installing Node; do not synchronize executable tool distributions between
-hosts.
+Use `ANDROID_HOME` to select the SDK. Install the Node distribution for the host architecture. Keep executable tool
+distributions outside Dropbox.
 
 Before moving tools, stop their consumers. Move the installed tree, update environment variables and absolute generated
-configuration, and verify the new path. Reactivate Emscripten after its move. Update Android AVD `path` entries if an
-AVD moves. Reconfigure build trees whose caches contain the old toolchain path. Check build and package tasks before
-deleting obsolete download archives or caches. Preserve retained measurements before cleaning `.local/tmp/`.
+configuration, and verify the new path. Update Android AVD `path` entries if an AVD moves. Reconfigure build trees whose
+caches contain the old toolchain path. Check build and package tasks before deleting obsolete download archives or
+caches. Preserve retained measurements before cleaning `.local/tmp/`.
 
 ## Browser checks
 
@@ -120,7 +118,7 @@ The export suite resolves and composes the downloaded Recipe through WASM. Set `
 native binary to compare the same Recipe through `toji apply`. The native comparison uses QPDF and Poppler.
 
 ```sh
-TOJI_CLI="$PWD/.local/var/cpp/build/native/toji" npm run test:browser -- standard export --test-name-pattern='through WASM replay'
+TOJI_CLI="$PWD/.local/var/$(uname -s | tr A-Z a-z)-$(uname -m)/cpp/build/native/toji" npm run test:browser -- standard export --test-name-pattern='through WASM replay'
 ```
 
 Measure projection time and retained heap on the overlapping bookmark fixture.

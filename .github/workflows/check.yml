@@ -20,29 +20,13 @@ jobs:
       BUNDLE_APP_CONFIG: ${{ github.workspace }}/.local/var/ruby
       BUNDLE_FROZEN: "true"
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-      TOJI_QPDF_SOURCE: ${{ github.workspace }}/.local/src/qpdf
-      EMSDK: ${{ github.workspace }}/.local/var/cpp/emsdk
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CXX: ccache clang++
       CCACHE_DIR: ${{ github.workspace }}/.local/var/cache/ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: qpdf/qpdf
-          ref: ef1d5e746fff340928cbc8ee4dffe82074abbbc7
-          path: .local/src/qpdf
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: inputs.preset == 'native'
-        with:
-          repository: emscripten-core/emsdk
-          ref: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd # 7.0.5
-          path: .local/var/cpp/emsdk
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: inputs.preset == 'native'
@@ -56,8 +40,18 @@ jobs:
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null
           echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main' | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ccache clang-23 clang-format-23 clang-tidy-23 cmake libclang-rt-23-dev libjpeg-dev libssl-dev make poppler-utils python3 qpdf zlib1g-dev libcairo2-dev librsvg2-dev librsvg2-bin libxml2-dev libpango1.0-dev libfontconfig1-dev pkg-config
+          sudo apt-get install -y --no-install-recommends ccache clang-23 clang-format-23 clang-tidy-23 libclang-rt-23-dev lld-23 libssl-dev make poppler-utils qpdf libcairo2-dev librsvg2-dev librsvg2-bin libxml2-dev libpango1.0-dev libfontconfig1-dev pkg-config
           echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+      - name: Install Blood
+        run: |
+          archive=blood-0.0.28-linux-x86_64.tar.gz
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood -print -quit)" >> "$GITHUB_PATH"
+      - name: Fetch pinned processor inputs
+        run: make fetch
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
       - name: Cache Ruby dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -71,45 +65,31 @@ jobs:
         with:
           path: .local/var/cache/ccache
           key:
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json',
+            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'lib/engine/workspace.sh',
             '.github/workflows/build.yml', '.github/workflows/check.yml') }}-${{ inputs.preset }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', '.github/workflows/build.yml', '.github/workflows/check.yml') }}-${{ inputs.preset }}-
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', '.github/workflows/build.yml', '.github/workflows/check.yml') }}-
+            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'lib/engine/workspace.sh', '.github/workflows/build.yml', '.github/workflows/check.yml') }}-${{ inputs.preset }}-
+            ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'lib/engine/workspace.sh', '.github/workflows/build.yml', '.github/workflows/check.yml') }}-
             ccache-${{ runner.os }}-${{ runner.arch }}-
-      - name: Cache Emscripten tools and ports
-        if: inputs.preset == 'native'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .local/var/cpp/emsdk/upstream
-            .local/var/cpp/emsdk/node
-          key:
-            emsdk-${{ runner.os }}-${{ runner.arch }}-7.0.5-${{ hashFiles('.local/var/cpp/emsdk/emsdk_manifest.json',
-            '.local/var/cpp/emsdk/emsdk.py') }}
       - name: Build and check ${{ inputs.preset }} processor
         env:
           TOJI_PRESET: ${{ inputs.preset }}
         run: |
           ccache --zero-stats
-          bundle exec rake "build:$TOJI_PRESET"
-          bundle exec rake "test:$TOJI_PRESET"
+          make -j4 "test-$TOJI_PRESET"
+      - name: Check C++ and Blood sources
+        if: inputs.preset == 'native'
+        run: make format-check lint test-blood
       - name: Build WASM and check native parity
         if: inputs.preset == 'native'
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          .local/var/cpp/emsdk/emsdk install 7.0.5
-          .local/var/cpp/emsdk/emsdk activate 7.0.5
-          source .local/var/cpp/emsdk/emsdk_env.sh
-          bundle exec rake build:wasm test:wasm
+        run: make test-wasm
       - name: Report compiler cache use
         run: ccache --show-stats
       - name: Package WASM consumer files
         if: inputs.preset == 'native'
         env:
           TOJI_REVISION: ${{ github.sha }}
-        run: bundle exec rake package:wasm fixtures:recipe
+        run: make package-wasm fixtures-recipe
       - name: Upload WASM package for browser tests
         if: inputs.preset == 'native'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

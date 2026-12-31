@@ -23,7 +23,7 @@ and generated files. Update the owning documents and make sure that relative lin
 ## Ownership and files
 
 Follow the [component boundaries](doc/spec.md#ownership). Keep shared CLI file policy in `cli/src/command.*` and real
-Onyx and Kata integrations in their repositories. The root `Rakefile` runs the component Minitest suites.
+Onyx and Kata integrations in their repositories. The root [Makefile](Makefile) runs the component Minitest suites.
 
 Keep project inputs in Git. Keep dependency checkouts in `.local/src/`, builds and retained evidence in `.local/var/`,
 disposable outputs in `.local/tmp/`, and one-off scripts in `.local/bin/`. Follow
@@ -37,45 +37,49 @@ Published screencasts live in `web/public/help/`.
 
 Run commands from the repository root. Use the pinned Ruby and Node versions and CI tool versions.
 
-- Native: CMake 3.25+, Clang/clang-tidy/clang-format 22+, QPDF 12.4.3, zlib development files, and pkg-config.
-- SVG Imprinter: Cairo, librsvg, libxml2, Pango, and Fontconfig development files.
-- Tests and packaging: Ruby, Bundler, OpenSSL development files, `rsvg-convert`, `qpdf`, and `pdftoppm`.
+- Install GNU Make, Git, `shasum`, Blood 0.0.28 and Clang 22 or later. CI uses LLVM 23. Put `clang++`, `clang-format`
+  and `clang-tidy` on PATH. For WASM, install LLVM's `wasm-ld` or set `BLOOD_WASM_LD` to its path.
+- For the SVG Imprinter, install pkg-config and the development libraries for Cairo, librsvg, libxml2, Pango and
+  Fontconfig. Set `TOJI_IMPRINTER=OFF` for the CLI without SVG support.
+- Tests and packaging use Ruby, Bundler, OpenSSL development files, `rsvg-convert`, `qpdf` and `pdftoppm`. Only the
+  optional `make test-legacy` comparison requires the QPDF 12.4.3 and zlib development files.
 
-Run `direnv allow .` to load the project's Bundler paths from `.envrc`. You can also set the paths in the shell before
-installing the bundle.
+Run `make fetch` to get the pinned [Vein](https://github.com/elifba/vein) checkout and verify the locked packages. For
+development with a different checkout, export `TOJI_VEIN_SOURCE` before fetching and building. Run `make` for the native
+CLI. The build directory is `.local/var/<os>-<arch>/cpp/build/`. The `native` and `native-core` directories keep the two
+Imprinter settings separate. Set `TOJI_CLI` to run native tests against another executable. Sanitizer and package tests
+always use their own builds.
+
+Use `direnv allow .` to load the Bundler paths from `.envrc`, or set them in the shell before installing the bundle.
 
 ```sh
 export BUNDLE_PATH="$PWD/.local/var/ruby"
 export BUNDLE_APP_CONFIG="$BUNDLE_PATH"
 bundle install
-bundle exec rake build:native test:native
+make fetch
+make -j4 native
+make test-native
 ```
 
-The default Rake task runs native tests. Run the applicable gates before publication.
+Run the applicable gates before publication.
 
-| Change                                       | Tasks                                                                |
-| -------------------------------------------- | -------------------------------------------------------------------- |
-| Processor or shared PDF contract             | `build:native test:native`, then `build:wasm test:wasm package:wasm` |
-| Ownership, bounds, allocation, or arithmetic | Also `build:sanitize test:sanitize` with ASan/UBSan                  |
-| Native Imprinter                             | `build:native test:imprinter`                                        |
-| CLI commands or file policy                  | `build:native test:cli`                                              |
-| Packaging                                    | `test:package` and the relevant package task                         |
-| Web asset setup                              | `setup:web test:web`, followed by the web gates below                |
+| Change                                       | Tasks                                                      |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| Processor or shared PDF contract             | `make test-blood test-native test-wasm package-wasm`       |
+| Ownership, bounds, allocation, or arithmetic | Also `make test-sanitize` with ASan/UBSan                  |
+| Native Imprinter                             | `make test-imprinter`                                      |
+| CLI commands or file policy                  | `make test-cli`                                            |
+| Packaging                                    | `make test-package` and the relevant package target        |
+| Web asset setup                              | `make setup-web test-web`, followed by the web gates below |
 
-Run native, sanitizer, and WASM suites sequentially. They share test outputs. Use `bundle exec rake -T` for focused
-tasks. `TOJI_CLI` defaults to `.local/var/cpp/build/native/toji`. For C++ changes, also run
-`cmake --build --preset format-check` and `cmake --build --preset lint`.
-
-CI uses Clang, clang-tidy, and clang-format from the LLVM 23 release branch. Sanitizer and WASM builds require the QPDF
-revision pinned in [CMakeLists.txt](CMakeLists.txt). Put the checkout in `.local/src/qpdf/` or set `TOJI_QPDF_SOURCE`.
-For WASM, install Python and Emscripten 7.0.5. Keep the SDK outside Dropbox and activate it before you build. `EMSDK`
-identifies the activated SDK. Run `bundle exec rake 'preserve[original.pdf,edited.pdf,reset.pdf]'` for a HexaPDF content
-and geometry comparison.
+Run native, sanitizer and WASM suites sequentially because they share test outputs. Use `make test-contract` and
+`make test-inspector` for focused checks. For C++ changes, also run `make format-check lint`. Use
+`bundle exec tools/preserve.rb original.pdf edited.pdf reset.pdf` for a HexaPDF content and geometry comparison.
 
 ### Processor and Imprinter review
 
 Follow the [library implementation boundaries](doc/spec/lib.md#implementation-boundaries) and the
-[PDF protection rules](doc/spec/pdf.md#protected-content). Review all mutable paths to shared QPDF objects. Use
+[PDF protection rules](doc/spec/pdf.md#protected-content). Review all mutable paths to shared PDF objects. Use
 independent HexaPDF content/geometry comparisons and Poppler appearance comparisons at relevant 150/300 DPI cases.
 
 For Imprinter changes, compare with librsvg. Reject unexplained raster differences before changing references. Measure
@@ -106,8 +110,8 @@ in `tsconfig.worker.json`.
 
 ### Setup and checks
 
-Match `node --version` to `.node-version`. Run `bundle exec rake setup:web` to install or refresh web dependencies.
-Build and package WASM before Vite work. Set `TOJI_WASM_DIR` to use a package outside `.local/var/package/wasm/`.
+Match `node --version` to `.node-version`. Run `make setup-web` to install or refresh web dependencies. Build and
+package WASM before Vite work. Set `TOJI_WASM_DIR` to use a package outside `.local/var/package/wasm/`.
 
 ```sh
 npm run test:minimal
@@ -145,18 +149,13 @@ repo_root=$(git rev-parse --show-toplevel) &&
 
 ## Packaging and releases
 
-The WASM build records its Emscripten version and file digests after linking. `package:wasm` requires matching build
-files and SDK versions. If the record is missing or differs from the build files, clean and rebuild WASM.
+Run `make package-wasm` to build and install the verified browser package in `.local/var/package/wasm/`. The package
+step checks the Blood version, Vein digest and both WASM file digests. If a file differs from its record, rebuild with
+`make -B wasm` before packaging. Use the complete Blood distribution so the package contains its notices.
 
-The Linux development CLI bundle uses pinned QPDF and reviewed zlib/JPEG archives:
-
-```sh
-direnv exec . env ZLIB_PREFIX="$(brew --prefix zlib-ng-compat)" JPEG_PREFIX="$(brew --prefix jpeg-turbo)" bundle exec rake package:native
-```
-
-`ZLIB_SHA256` and `JPEG_SHA256` select reviewed hashes for other archive builds. Packaging runs native tests and writes
-provenance, notices, and `.local/var/package/toji-linux-x86_64.tar.gz`. Retain GPL-3.0-only and pinned dependency inputs
-and notices in packages.
+On Linux x86_64, `make package-native` builds the CLI, runs native tests and writes the development archive to
+`.local/var/package/toji-linux-x86_64.tar.gz`. Keep GPL-3.0-only, dependency versions, notices and provenance in the
+packages.
 
 Keep root `VERSION` as `MAJOR.MINOR.PATCH`, without a prefix. Follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Use `v<VERSION>` for release tags. Contract versions and web

@@ -6,7 +6,7 @@ namespace toji::cli {
 void style(const Arguments& args)
 {
     args.validate({"--output"}, {"--overrides", "--profile", "--set"});
-    bool profile = args.options.contains("--profile");
+    const bool profile = args.options.contains("--profile");
     if (profile == args.options.contains("--overrides"))
         throw std::runtime_error("Supply exactly one of --overrides and --profile.");
     if (args.options.contains("--set") && !profile)
@@ -18,31 +18,31 @@ void style(const Arguments& args)
         changed(args, document.style(read(args.options.at("--overrides"), json_limit)));
         return;
     }
-    auto description = JSON::parse(document.describe());
-    if (detail::object(description.getDictItem("parameters")).empty())
+    const auto description = json::parse_trusted(document.describe());
+    if (description.at_or_null("parameters").as_object().empty())
         throw Error("missing-contract", "PDF has no editable Toji paint.");
-    auto sets = description.getDictItem("profileSets");
-    auto available = JSON::makeArray();
-    std::vector<std::pair<JSON, JSON>> matches;
-    if (!sets.isNull())
-        for (const auto& set : detail::array(sets)) {
-            auto ids = JSON::makeArray();
-            for (const auto& choice : detail::array(set.getDictItem("profiles"))) {
-                ids.addArrayElement(choice.getDictItem("id"));
-                if (detail::text(choice.getDictItem("id")) == args.options.at("--profile")
+    const auto* sets = description.find("profileSets");
+    auto available = Json::array();
+    std::vector<std::pair<const Json*, const Json*>> matches;
+    if (sets && !sets->is_null())
+        for (const auto& set : sets->as_array()) {
+            auto ids = Json::array();
+            for (const auto& choice : set.at_or_null("profiles").as_array()) {
+                ids.push(choice.at_or_null("id"));
+                if (choice.at_or_null("id").as_string() == args.options.at("--profile")
                     && (!args.options.contains("--set")
-                        || detail::text(set.getDictItem("id")) == args.options.at("--set")))
-                    matches.emplace_back(set, choice);
+                        || set.at_or_null("id").as_string() == args.options.at("--set")))
+                    matches.emplace_back(&set, &choice);
             }
-            available.addArrayElement(detail::dictionary({{"set", set.getDictItem("id")}, {"profiles", ids}}));
+            available.push(Json::object({{"set", set.at_or_null("id")}, {"profiles", std::move(ids)}}));
         }
     if (matches.size() != 1)
         throw std::runtime_error(
             std::string(matches.empty() ? "Unknown profile selection. " : "Ambiguous profile ID. Use --set. ")
-            + "Available set and profile IDs: " + detail::encode(available, manifest_limit));
+            + "Available set and profile IDs: " + json::encode(available, manifest_limit));
     const auto& [set, choice] = matches.front();
     changed(args,
-        document.style(detail::encode(choice.getDictItem("overrides"), json_limit),
-            detail::encode(set.getDictItem("parameters"), json_limit)));
+        document.style(json::encode(choice->at_or_null("overrides"), json_limit),
+            json::encode(set->at_or_null("parameters"), json_limit)));
 }
 }

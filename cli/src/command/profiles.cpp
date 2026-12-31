@@ -7,8 +7,9 @@ void profiles(const Arguments& args)
     args.validate({});
     Session document;
     document.open(read(args.input, pdf_limit));
-    auto sets = JSON::parse(document.describe()).getDictItem("profileSets");
+    const auto described = json::parse_trusted(document.describe());
+    const auto* sets = described.find("profileSets");
     check_interrupt();
-    std::cout << detail::encode(sets.isNull() ? JSON::makeArray() : sets, manifest_limit) << '\n';
+    std::cout << json::encode(sets && !sets->is_null() ? *sets : Json::array(), manifest_limit) << '\n';
 }
 }

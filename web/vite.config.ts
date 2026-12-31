@@ -59,7 +59,7 @@ const screencasts: { id: string }[] = JSON.parse(readFileSync("public/help/catal
 
 function prepare() {
   if (!existsSync(`${wasm}/provenance.json`))
-    throw new Error(`Toji WASM package is required at ${wasm}. Build roktas/toji or set TOJI_WASM_DIR.`)
+    throw new Error(`Toji WASM package is required at ${wasm}. Build elifba/toji or set TOJI_WASM_DIR.`)
   const provenanceBytes = readFileSync(`${wasm}/provenance.json`)
   const provenance = JSON.parse(provenanceBytes.toString("utf8"))
   const files = new Map<string, Buffer>()
@@ -69,7 +69,7 @@ function prepare() {
       throw new Error(`Toji package digest mismatch: ${name}`)
     files.set(name, bytes)
   }
-  for (const name of ["toji.txt", "qpdf.txt", "qpdf-notice.txt", "emscripten.txt", "zlib.txt", "jpeg.txt"])
+  for (const name of ["toji.txt", "blood.txt", "blood-notices.md", "unicode.txt", "lexer.txt"])
     if (!existsSync(`${wasm}/notices/${name}`) || !statSync(`${wasm}/notices/${name}`).isFile())
       throw new Error(`Toji package license notice is required: ${name}`)
   const loader = files.get("processor.mjs")!.toString("utf8")
@@ -236,7 +236,7 @@ export default defineConfig({
             const file = resolve("../.local/var/fixtures/recipe", name)
             if (!existsSync(file)) {
               response.statusCode = 404
-              response.end("Build the Recipe fixtures with bundle exec rake fixtures:recipe.")
+              response.end("Build the Recipe fixtures with make fixtures-recipe.")
               return
             }
             response.setHeader("Content-Type", name.endsWith(".pdf") ? "application/pdf" : "application/json")

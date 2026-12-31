@@ -225,7 +225,7 @@ test("Recipe Input checks share policy and preserve explicit alignment intent", 
   const server = await serve()
   const base = server.resolvedUrls.local[0]
   const response = await fetch(`${base}checks/cases.json`)
-  assert.ok(response.ok, "Generate shared examples with bundle exec rake fixtures:recipe")
+  assert.ok(response.ok, "Generate shared examples with make fixtures-recipe")
   const cases = await response.json()
   const screenshots = new URL("../../.local/tmp/web/layout/recipe/", import.meta.url)
   await mkdir(screenshots, { recursive: true })

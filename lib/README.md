@@ -28,10 +28,13 @@ Use the [CLI](../cli/README.md) for batch work. Follow the
 
 ## Build the processor
 
-Put a Vein checkout next to Toji or set the CMake cache entry `TOJI_VEIN_SOURCE` to its absolute path. Install the Blood
-version pinned in that checkout and make `blood` available on PATH. The [build](vein.cmake) creates a workspace in the
-build directory and uses Vein's dependency lock.
+Run `make fetch` from the repository root. The [Makefile](../Makefile) pins a [Vein](https://github.com/elifba/vein)
+commit. It stages the Blood packages under one workspace root and uses Vein's toolchain version and dependency lock. For
+local Vein changes, export `TOJI_VEIN_SOURCE=../vein` before fetching and building.
 
-The native `toji` target links the processor as a static library. The `engine-wasm` target produces `processor.wasm` and
-[processor.mjs](engine/processor.mjs) in the same build directory. The `test-blood` target checks and tests the
-workspace. The native host uses QPDF for JSON processing. Vein reads and writes the PDF artwork.
+- `make native` builds the CLI, `libengine.a` and `engine.h`. With the SVG Imprinter enabled, it also builds
+  `libimprinter.a` and copies the public headers to `include/`. Link the Imprinter before the engine.
+- `make TOJI_IMPRINTER=OFF` builds the CLI without Cairo, librsvg, libxml2, Pango or Fontconfig.
+- `make wasm` builds `processor.wasm` and copies [processor.mjs](engine/processor.mjs). Use `make package-wasm` to
+  prepare the files for Vite.
+- `make test-blood` checks, lints and tests the Blood workspace.

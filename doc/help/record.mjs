@@ -3,6 +3,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { machine } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "../../web/node_modules/playwright/index.mjs"
@@ -266,9 +267,9 @@ try {
         const download = await pending
         const output = join(directory, name)
         await download.saveAs(output)
-        const details = JSON.parse(
-          command(process.env.TOJI_CLI || join(root, ".local/var/cpp/build/native/toji"), ["describe", output]),
-        )
+        const cli =
+          process.env.TOJI_CLI || join(root, `.local/var/${process.platform}-${machine()}/cpp/build/native/toji`)
+        const details = JSON.parse(command(cli, ["describe", output]))
         assert.equal(details.pageCount, 4)
         assert.deepEqual(
           details.pages.map((item) => item.name),

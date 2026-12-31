@@ -8,7 +8,7 @@ require "open3"
 require "tmpdir"
 
 root = File.expand_path("../../..", __dir__)
-cli = File.expand_path(ARGV.fetch(0, File.join(root, ".local/var/cpp/build/native/toji")))
+cli = File.expand_path(ARGV.fetch(0) { ENV.fetch("TOJI_CLI") })
 output = File.expand_path(ARGV.fetch(1, File.join(root, ".local/var/fixtures/recipe")))
 FileUtils.mkdir_p(File.dirname(output))
 directory = Dir.mktmpdir("recipe-", File.dirname(output))

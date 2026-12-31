@@ -2,14 +2,14 @@
 
 require "minitest/autorun"
 
-load(File.expand_path("../../Rakefile", __dir__)) unless defined?(Toji::ROOT)
+require_relative "../../tools/preserve"
 
 module Toji
   class ParityTest < Minitest::Test
     def test_web_recipe_reproduces_native_and_wasm_output
       @directory = Toji.workspace("tmp/test/lib")
       cli = File.expand_path(ENV.fetch("TOJI_CLI"))
-      wasm = File.expand_path(ENV.fetch("TOJI_WASM", ROOT.join(".local/var/cpp/build/wasm/processor.mjs").to_s))
+      wasm = File.expand_path(ENV.fetch("TOJI_WASM"))
       %w[
         recipe-native.pdf
         recipe-direct.pdf
@@ -37,7 +37,7 @@ module Toji
     def test_wasm_matches_native_state_content_and_appearance
       @directory = Toji.workspace("tmp/test/lib")
       native = File.expand_path(ENV.fetch("TOJI_CLI"))
-      wasm = File.expand_path(ENV.fetch("TOJI_WASM", ROOT.join(".local/var/cpp/build/wasm/processor.mjs").to_s))
+      wasm = File.expand_path(ENV.fetch("TOJI_WASM"))
       FileUtils.rm_f(Dir.glob(@directory.join("wasm*").to_s) + Dir.glob(@directory.join("navigation-*-wasm.pdf").to_s))
       file("description.json").binwrite(command(native, "describe", file("prepared.pdf")))
       file("composition-description.json").binwrite(command(native, "describe", file("composed.pdf")))

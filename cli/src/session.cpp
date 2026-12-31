@@ -43,17 +43,16 @@ void Session::check() const
     check_runtime();
     if (status == 0)
         return;
-    auto record = JSON::parse(copy(handle, false));
+    auto record = json::parse_trusted(copy(handle, false));
     if (status == 2)
-        throw std::runtime_error(detail::text(record.getDictItem("hostError")));
-    auto field = [&](const char* name) {
-        std::string value;
-        record.getDictItem(name).getString(value);
-        return value;
+        throw std::runtime_error(record.at_or_null("hostError").as_string());
+    auto field = [&](std::string_view name) {
+        const auto& value = record.at_or_null(name);
+        return value.is_string() ? value.as_string() : std::string {};
     };
-    auto details = record.getDictItem("details");
+    const auto* details = record.find("details");
     throw Error(field("code"), field("message"), field("source"), field("location"),
-        details.isNull() ? "" : detail::encode(details, pipeline_limit));
+        details && !details->is_null() ? json::encode(*details, pipeline_limit) : std::string {});
 }
 
 std::string Session::result() const

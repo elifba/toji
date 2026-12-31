@@ -2,16 +2,16 @@
 #include <iostream>
 
 namespace toji::cli {
-void recipe_checks(JSON report, bool jsonl, bool verbose)
+void recipe_checks(const Json& report, bool jsonl, bool verbose)
 {
-    for (const auto& input : detail::array(report.getDictItem("inputs"))) {
-        if (!jsonl && !verbose && detail::text(input.getDictItem("state")) != "review")
+    for (const auto& input : report.at_or_null("inputs").as_array()) {
+        if (!jsonl && !verbose && input.at_or_null("state").as_string() != "review")
             continue;
-        auto event = JSON::makeDictionary();
-        for (const auto& [key, value] : detail::object(input))
-            event.addDictionaryMember(key, value);
-        event.addDictionaryMember("type", JSON::makeString("input"));
-        (jsonl ? std::cout : std::cerr) << detail::encode(event, pipeline_limit) << '\n';
+        auto event = Json::object();
+        for (const auto& [key, value] : input.as_object())
+            event.set(key, value);
+        event.set("type", Json::string("input"));
+        (jsonl ? std::cout : std::cerr) << json::encode(event, pipeline_limit) << '\n';
     }
 }
 static void recipe(const Arguments& args, const std::string& operation)
@@ -25,7 +25,8 @@ static void recipe(const Arguments& args, const std::string& operation)
         throw std::runtime_error("Use --inputs for explicit bindings or --root for filename lookup.");
     auto recipe = read(args.input, recipe_limit);
     Session session;
-    auto definitions = detail::object(JSON::parse(session.recipe_inputs(recipe)));
+    const auto parsed_definitions = json::parse_trusted(session.recipe_inputs(recipe));
+    const auto& definitions = parsed_definitions.as_object();
     std::map<std::string, std::string> paths;
     if (mapped) {
         paths = bindings(args.options.at("--inputs"));
@@ -53,38 +54,37 @@ static void recipe(const Arguments& args, const std::string& operation)
         } catch (const Error& error) {
             auto location = "/inputs/" + detail::pointer(id);
             auto reported = error.source().empty() ? Error(error.code(), error.what(), "request", location) : error;
-            auto checks = JSON::makeArray();
-            auto diagnostics = JSON::makeArray();
-            diagnostics.addArrayElement(JSON::parse(reported.json()));
-            checks.addArrayElement(detail::dictionary(
-                {{"input", JSON::makeString(id)}, {"state", JSON::makeString("error")}, {"diagnostics", diagnostics}}));
+            auto checks = Json::array();
+            auto diagnostics = Json::array();
+            diagnostics.push(json::parse_trusted(reported.json()));
+            checks.push(Json::object({{"input", Json::string(id)}, {"state", Json::string("error")},
+                {"diagnostics", std::move(diagnostics)}}));
             throw Error(reported.code(), reported.what(), "request", location,
-                detail::encode(
-                    detail::dictionary({{"state", JSON::makeString("error")}, {"inputs", checks}}), recipe_limit));
+                json::encode(
+                    Json::object({{"state", Json::string("error")}, {"inputs", std::move(checks)}}), recipe_limit));
         } catch (const std::exception& error) {
-            throw std::runtime_error("Cannot bind Recipe Input " + JSON::makeString(id).unparse() + " from "
-                + JSON::makeString(file).unparse() + ": " + error.what());
+            throw std::runtime_error(
+                "Cannot bind Recipe Input " + json::quote(id) + " from " + json::quote(file) + ": " + error.what());
         }
     }
     check_interrupt();
-    auto resolved = JSON::parse(session.resolve(recipe, args.options.contains("--force")));
+    const auto resolved = json::parse_trusted(session.resolve(recipe, args.options.contains("--force")));
     check_interrupt();
-    bool jsonl = args.options.contains("--jsonl");
-    recipe_checks(resolved.getDictItem("checks"), jsonl, args.options.contains("--verbose"));
+    const bool jsonl = args.options.contains("--jsonl");
+    recipe_checks(resolved.at_or_null("checks"), jsonl, args.options.contains("--verbose"));
     std::string result;
     if (operation == "resolve")
-        result = detail::encode(resolved.getDictItem("plan"), json_limit);
+        result = json::encode(resolved.at_or_null("plan"), json_limit);
     else if (operation == "align") {
-        install(args.options.at("--output"), detail::encode(resolved.getDictItem("aligned"), recipe_limit), "\n");
+        install(args.options.at("--output"), json::encode(resolved.at_or_null("aligned"), recipe_limit), "\n");
         result = "{\"ok\":true}";
     } else {
-        auto output = session.compose(detail::encode(resolved.getDictItem("plan"), json_limit));
+        auto output = session.compose(json::encode(resolved.at_or_null("plan"), json_limit));
         result = session.provenance();
         install(args.options.at("--output"), output);
     }
     if (jsonl) {
-        auto prefix = "{\"type\":\"result\",\"operation\":" + detail::encode(JSON::makeString(operation), json_limit)
-            + ",\"result\":";
+        auto prefix = "{\"type\":\"result\",\"operation\":" + json::quote(operation) + ",\"result\":";
         detail::require(result.size() <= pipeline_limit - prefix.size() - 1,
             "Serialized JSON exceeds the trusted byte limit.", "limit-exceeded");
         std::cout << prefix << result << "}\n";

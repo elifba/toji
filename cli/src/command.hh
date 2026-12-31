@@ -1,6 +1,6 @@
 #ifndef TOJI_COMMAND_HH
 #define TOJI_COMMAND_HH
-#include "contract.hh"
+#include "json.hh"
 #include "session.hh"
 #include <cstddef>
 #include <initializer_list>
@@ -37,12 +37,14 @@ void verify(const Arguments&);
 void apply(const Arguments&);
 void resolve(const Arguments&);
 void align(const Arguments&);
-void recipe_checks(JSON report, bool jsonl, bool verbose);
+void recipe_checks(const Json& report, bool jsonl, bool verbose);
 void reset(const Arguments&);
 void extract(const Arguments&);
 void compose(const Arguments&);
 void style(const Arguments&);
+#ifdef TOJI_HAS_IMPRINTER
 void imprint(const Arguments&);
+#endif
 void version();
 }
 #endif

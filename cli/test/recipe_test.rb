@@ -7,7 +7,7 @@ require "stringio"
 require "zlib"
 require "timeout"
 
-load(File.expand_path("../../Rakefile", __dir__)) unless defined?(Toji::ROOT)
+require_relative "../../tools/support"
 
 module Toji
   class RecipeTest < Minitest::Test
@@ -493,6 +493,16 @@ module Toji
         assert_equal("/publication", JSON.parse(failure.stderr)["location"])
         refute_path_exists(@output)
       end
+    end
+
+    def test_jsonl_reports_non_utf8_paths
+      path = @directory.to_s.b + "/çizim-\xff.json".b
+      failure = command("resolve", path, "--jsonl", status: 2)
+      assert_empty(failure.stderr)
+      assert(failure.stdout.force_encoding("UTF-8").valid_encoding?)
+      record = JSON.parse(failure.stdout)
+      assert_equal("host-error", record.fetch("code"))
+      assert_includes(record.fetch("message"), "çizim-\uFFFD.json")
     end
 
     def test_shared_input_cases_enforce_policy_and_emit_jsonl

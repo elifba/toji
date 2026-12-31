@@ -17,7 +17,6 @@ GEM
     openssl (4.0.2)
     prism (2.2.0)
     prism (2.2.0-x86_64-linux-gnu)
-    rake (13.4.2)
     stringio (3.2.0)
     strscan (3.1.8)
 
@@ -29,7 +28,6 @@ DEPENDENCIES
   base64 (~> 0.3)
   hexapdf (~> 1.12)
   minitest (~> 6.0)
-  rake (~> 13.4)
 
 CHECKSUMS
   base64 (0.3.0) sha256=27337aeabad6ffae05c265c450490628ef3ebd4b67be58257393227588f5a97b
@@ -42,7 +40,6 @@ CHECKSUMS
   openssl (4.0.2) sha256=1037ad2868ae58df9ad917891c0c0f9815a1172f6846d4bcdd508e4c2ee747c2
   prism (2.2.0) sha256=34e8bfae4d247e14d24e21b3db8486745d3e6683582d5103ceff6372f674d1c1
   prism (2.2.0-x86_64-linux-gnu) sha256=be8d63b7769a6c0fe78a17768f42ac9d1a747cb138dc1ea2440c7216e7969eaf
-  rake (13.4.2) sha256=cb825b2bd5f1f8e91ca37bddb4b9aaf345551b4731da62949be002fa89283701
   stringio (3.2.0) sha256=c37cb2e58b4ffbd33fe5cd948c05934af997b36e0b6ca6fdf43afa234cf222e1
   strscan (3.1.8) sha256=aae2db611a225559f21ffbb71765c9a4e60fd262534a9ea84f4f11c7f32f679e
 

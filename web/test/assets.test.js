@@ -37,7 +37,7 @@ test("Vite verifies Toji packages and publishes complete asset revisions", () =>
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /Toji package license notice is required/)
     mkdirSync(join(packagePath, "notices"))
-    for (const name of ["toji.txt", "qpdf.txt", "qpdf-notice.txt", "emscripten.txt", "zlib.txt", "jpeg.txt"])
+    for (const name of ["toji.txt", "blood.txt", "blood-notices.md", "unicode.txt", "lexer.txt"])
       writeFileSync(join(packagePath, "notices", name), "Test notice.")
     result = build()
     assert.notEqual(result.status, 0)

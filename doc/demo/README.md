@@ -1,7 +1,7 @@
 # Demo sources
 
 This directory retains optional production sources for Toji demos. Normal builds, tests, and runtime use the versioned
-outputs in [web/test/fixtures](../../web/test/fixtures/README.md). They never load this Rakefile or require its
+outputs in [web/test/fixtures](../../web/test/fixtures/README.md). They never load this Makefile or require its
 producers. Remake a sample only on request. A source change alone does not refresh an application fixture.
 
 ## Samples
@@ -25,9 +25,9 @@ Their headings use a fixed selection of placeholder words. Remakes do not random
 Run from the Toji root. Use the existing Ruby bundle and a built native CLI:
 
 ```sh
-direnv exec . bundle exec rake -f doc/demo/Rakefile -T
-direnv exec . bundle exec rake -f doc/demo/Rakefile lorem ipsum
-direnv exec . bundle exec rake -f doc/demo/Rakefile install
+direnv exec . make -f doc/demo/Makefile help
+direnv exec . make -f doc/demo/Makefile lorem ipsum
+direnv exec . make -f doc/demo/Makefile install
 ```
 
 The default task prints guidance without production. Named tasks remake only those samples. `install` copies completed
@@ -37,8 +37,8 @@ unchanged. Review outputs before installation. If a Recipe Input changes, remake
 To explicitly remake the entire collection and then install it:
 
 ```sh
-direnv exec . bundle exec rake -f doc/demo/Rakefile remake
-direnv exec . bundle exec rake -f doc/demo/Rakefile install
+direnv exec . make -f doc/demo/Makefile remake
+direnv exec . make -f doc/demo/Makefile install
 ```
 
 The `remake` task orders dolor, its derivatives, nulla, and the reading samples. Individual derivative tasks use a

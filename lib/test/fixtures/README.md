@@ -4,7 +4,7 @@ These authored inputs generate shared CLI, WASM, and web examples. Generated fil
 `.local/var/fixtures/recipe/`.
 
 ```sh
-direnv exec . bundle exec rake build:native fixtures:recipe
+direnv exec . make fixtures-recipe
 npm run dev -- --port 5173 --strictPort
 ```
 

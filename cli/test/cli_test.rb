@@ -3,7 +3,7 @@
 require "minitest/autorun"
 require "timeout"
 
-load(File.expand_path("../../Rakefile", __dir__)) unless defined?(Toji::ROOT)
+require_relative "../../tools/preserve"
 
 module Toji
   class CLITest < Minitest::Test

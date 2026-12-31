@@ -4,14 +4,16 @@
 
 ### Changed
 
-- Use the Blood processor and Vein for CLI PDF edits and Recipe operations. The reader rejects PDF arrays and
-  dictionaries with more than 1,048,576 entries.
+- Build the native CLI and browser processor with Blood and GNU Make. The CLI can omit the SVG Imprinter.
+- Use the Blood processor and Vein for CLI and browser PDF edits and Recipe operations. The reader rejects PDF arrays
+  and dictionaries with more than 1,048,576 entries.
 - Prepare SVGs with initial style values and an optional PNG preview in a single PDF write.
 - Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce output PDF sizes with in-place Form
   replacement, repeated `<use>` template instancing, shared row Forms, raw PNG preview storage, and sub-Form caching.
 
 ### Fixed
 
+- Keep Recipe JSON Lines valid when a file name contains invalid UTF-8 bytes.
 - Newly written prepared PDFs declare at least PDF 1.7. Composition retains higher input versions.
 - Toji no longer requests a missing JavaScript file at startup.
 
