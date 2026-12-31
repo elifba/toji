@@ -25,12 +25,7 @@ priv fn color_sample(value: x.pdf.DeviceColor) -> Sample {
 priv fn observe(
     mut result: Summary, p: Property, base: Baseline, latent: bool, page: u64, unit: f64, matrix: x.pdf.Matrix,
 ) fails { Error } {
-    let eligible = match p {
-        .Width | .StrokeColor | .StrokeOpacity => base.strokes,
-        .FillColor | .FillOpacity => base.fills || latent,
-        .Display => true,
-    }
-    if !eligible { return }
+    if !eligible(p, Capability { stroke: base.strokes, fill: base.fills || latent }) { return }
     let count = result.pages.len()
     if count == 0 || result.pages[count - 1] != page { result.pages.push(page) }
     if result.mixed { return }

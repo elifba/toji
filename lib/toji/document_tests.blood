@@ -210,3 +210,22 @@ test "latent fill and selective reset survive a round trip through the public pr
     assert member(items, "alpha")?.get("value") is .None
     assert real(member(member(items, "width")?, "value")?)? == 0.5
 }
+
+test "page extraction remaps records and drops a manifest with no retained data" {
+    let source = prepared_sheet()?
+    defer source.close()
+    assert std.bytes.eq(extract(source, "[0,1]")?.view_of(), source.bytes())
+    let reverse = x.pdf.open(extract(source, "[1,0]")?)?
+    defer reverse.close()
+    let json = std.json.Doc.new()
+    assert read_manifest(reverse, mut json)?
+    let row = member(member(json.root(), "regions")?, "r")?
+    assert member(row, "page")?.as_u64() == .Some(1)
+    let plain = x.pdf.open(extract(source, "[1]")?)?
+    defer plain.close()
+    assert plain.pages().len() == 1 && !read_manifest(plain, mut json)?
+    for bad in ["[]", "[0,0]", "[-1]", "[2]", "null"] {
+        let .Err(error) = try extract(source, bad) else { assert false; return }
+        assert error.code == "invalid-request"
+    }
+}

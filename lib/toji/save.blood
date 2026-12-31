@@ -4,10 +4,10 @@ priv fn emit(mut out: std.json.Writer, raw: str) fails { Error } {
     out.raw(raw) catch { _ => fail invalid("Invalid manifest fragment.") }
 }
 
-priv fn copy_members(mut out: std.json.Writer, object: std.json.DocNode, skip: str) fails { Error } {
+priv fn copy_members(mut out: std.json.Writer, object: std.json.DocNode, skip: str, other: str = "") fails { Error } {
     let fields = object.fields()
     while fields.next(object) is .Some(field) {
-        if field.key_eq(skip) { continue }
+        if field.key_eq(skip) || field.key_eq(other) { continue }
         out.key(field.key_str())
         emit(mut out, raw_json(field.value)?)?
     }
@@ -147,9 +147,14 @@ pub fn style(
     let _ = traverse(doc, mut draft, model, mut changes, manifest.root())?
     if changes.values.is_empty() { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
     update_manifest(mut draft, manifest.root(), changes)?
+    finish(move draft, true)?
+}
+
+priv fn finish(move draft: x.pdf.Draft, prepared: bool) -> std.bytes.Bytes fails { Error } {
     let result = draft.finish() catch { e => fail pdf_error(e) }
     errdefer result.close()
     if result.bytes().len() > PDF_LIMIT { fail limit("Output PDF exceeds 128 MiB.") }
-    if !read_manifest(result, mut manifest)? { fail invalid("Missing output manifest.") }
+    let manifest = std.json.Doc.new()
+    if read_manifest(result, mut manifest)? != prepared { fail invalid("Unexpected output manifest state.") }
     result.into_bytes()
 }

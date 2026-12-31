@@ -7,6 +7,14 @@ priv struct Bindings {
     priv semantics: std.BTreeMap<(str, str), Property>,
 }
 
+priv fn eligible(p: Property, cap: Capability) -> bool {
+    match p {
+        .Width | .StrokeColor | .StrokeOpacity => cap.stroke,
+        .FillColor | .FillOpacity => cap.fill,
+        .Display => true,
+    }
+}
+
 priv fn parameter(item: std.json.DocNode, mut bindings: Bindings, mut model: Manifest, index: u64) -> Schema fails { Error } {
     fields(item, ["schema", "binding"], ["value", "family", "key"])?
     let binding = member(item, "binding")?
@@ -17,12 +25,7 @@ priv fn parameter(item: std.json.DocNode, mut bindings: Bindings, mut model: Man
     if item.get("value") is .Some(value) { choice(schema, value)? }
     for id in ids(member(binding, "targets")?)? {
         let .Some(cap) = bindings.targets.get_cloned(id) else { fail invalid("Unknown binding target.") }
-        let eligible = match p {
-            .Width | .StrokeColor | .StrokeOpacity => cap.stroke,
-            .FillColor | .FillOpacity => cap.fill,
-            .Display => true,
-        }
-        if !eligible { fail invalid("No eligible records in target.") }
+        if !eligible(p, cap) { fail invalid("No eligible records in target.") }
         if !bindings.owners.insert((id.clone(), name.clone())) { fail invalid("Conflicting parameter bindings.") }
         let links = model.bindings.get_cloned(id) ?? []
         links.push((index, p))
