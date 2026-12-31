@@ -589,6 +589,11 @@
   @media (hover: hover) and (pointer: fine) {
     @scope (.composer) {
       @container composer (width > 55em) {
+        /* Measure the same width as Page, excluding the scrollbar gutter. */
+        .grid-view {
+          container-type: inline-size;
+        }
+
         :is(.composition-grid, .page-reference) {
           --grid-fit: 1;
           --card-height: var(--grid-height);
