@@ -29,15 +29,12 @@ add_custom_target(test-blood
   COMMAND "${BLOOD_EXECUTABLE}" test --frozen --engine native
   WORKING_DIRECTORY "${work}"
   VERBATIM)
-foreach(package IN ITEMS imprint engine)
-  add_custom_command(OUTPUT "${work}/lib${package}.a" "${work}/${package}.h"
-    COMMAND "${BLOOD_EXECUTABLE}" build ${package}.main --frozen --release --opt 3
-      --emit staticlib -o lib${package}.a --emit-header ${package}.h
-    WORKING_DIRECTORY "${work}"
-    DEPENDS ${sources}
-    VERBATIM)
-endforeach()
-add_custom_target(engine-native DEPENDS "${work}/libengine.a" "${work}/engine.h")
+add_custom_command(OUTPUT "${work}/libengine.a" "${work}/engine.h"
+  COMMAND "${BLOOD_EXECUTABLE}" build engine.main --frozen --release --opt 3
+    --emit staticlib -o libengine.a --emit-header engine.h
+  WORKING_DIRECTORY "${work}"
+  DEPENDS ${sources}
+  VERBATIM)
 configure_file(lib/engine/processor.mjs "${CMAKE_CURRENT_BINARY_DIR}/processor.mjs" COPYONLY)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/processor.wasm"
   COMMAND "${BLOOD_EXECUTABLE}" build engine.main --frozen --release --opt 3
@@ -47,7 +44,6 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/processor.wasm"
   DEPENDS ${sources}
   VERBATIM)
 add_custom_target(engine-wasm DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/processor.wasm")
-target_sources(imprinter PRIVATE "${work}/imprint.h")
-target_include_directories(imprinter PRIVATE "${work}")
-target_compile_definitions(imprinter PRIVATE TOJI_VEIN)
-target_link_libraries(imprinter PRIVATE "${work}/libimprint.a" ${CMAKE_DL_LIBS})
+target_sources(toji PRIVATE "${work}/engine.h")
+target_include_directories(toji PRIVATE "${work}")
+target_link_libraries(toji PRIVATE "${work}/libengine.a" ${CMAKE_DL_LIBS})

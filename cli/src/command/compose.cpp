@@ -7,15 +7,16 @@ void compose(const Arguments& args)
     args.validate({"--inputs", "--output"});
     auto plan = read(args.input, json_limit);
     auto paths = bindings(args.options.at("--inputs"));
-    std::map<std::string, std::string> inputs;
+    Session session;
     std::size_t remaining = pdf_limit;
     for (const auto& [id, file] : paths) {
         auto bytes = read(file, remaining);
         remaining -= bytes.size();
-        inputs.emplace(id, std::move(bytes));
+        session.input(id, bytes);
     }
-    auto result = toji::compose(plan, inputs);
-    install(args.options.at("--output"), result.document.pdf());
-    std::cout << result.provenance << "\n";
+    auto result = session.compose(plan);
+    auto provenance = session.provenance();
+    install(args.options.at("--output"), result);
+    std::cout << provenance << "\n";
 }
 }

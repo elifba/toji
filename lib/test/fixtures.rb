@@ -133,8 +133,7 @@ module Toji
       preview_fixture(source) do |document|
         document.catalog[:Dense] = Array.new(4_194_304, 0)
       end
-      changed = operation(source, "preview-fanout-changed.pdf", {"opacity" => 0.4})
-      changed
+      source
     end
 
     def fixed_visibility_fixture

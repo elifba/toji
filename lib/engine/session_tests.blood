@@ -11,6 +11,7 @@ test "failed operations leave the active document open and retired handles stay 
     defer destroy(session)
     let id = read(session, doc.bytes())
     assert id != 0
+    assert !has_manifest(session, id)
     assert read(session, doc.bytes()) == 0
     assert status(session) == 2
     extract(session, id, "[5]")

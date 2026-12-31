@@ -5,6 +5,7 @@ pub fn main() {}
 priv linear struct Session {
     priv serial: u32 = 0,
     priv active: Option<x.pdf.Document> = .None,
+    priv manifest: bool = false,
     priv description: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv inputs: Vec<toji.Input> = [],
     priv result: std.bytes.Bytes = std.bytes.Bytes.new(),
@@ -126,9 +127,18 @@ priv fn open(mut s: Session, input: [u8]) fails { toji.Error } {
     if s.serial == std.u32.MAX { fail host("Document handle limit reached.") }
     let doc = toji.open_pdf(input)?
     errdefer doc.close()
-    s.description = toji.describe(doc)?
+    let (description, manifest) = toji.inspect(doc)?
+    s.description = move description
+    s.manifest = manifest
     release(std.mem.replace(mut s.active, .Some(move doc)))
     s.serial += 1
+}
+
+@export("toji_has_manifest")
+pub fn has_manifest(handle: u64, id: u32) -> bool {
+    std.hot.try_with_box<Session, bool>(handle, |s: Session| -> bool {
+        s.active.is_some() && s.serial == id && s.manifest
+    }) ?? false
 }
 
 @export("toji_close")

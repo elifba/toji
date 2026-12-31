@@ -1,6 +1,7 @@
 #ifndef TOJI_COMMAND_HH
 #define TOJI_COMMAND_HH
 #include "contract.hh"
+#include "session.hh"
 #include <cstddef>
 #include <initializer_list>
 #include <map>
@@ -29,7 +30,7 @@ void check_directory(const std::string& root);
 void check_interrupt();
 void signals();
 void install(const std::string&, const std::string&, std::string_view suffix = {});
-void changed(const Arguments&, const Document&);
+void changed(const Arguments&, const std::string&);
 void describe(const Arguments&);
 void profiles(const Arguments&);
 void verify(const Arguments&);

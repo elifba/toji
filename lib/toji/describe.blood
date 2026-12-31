@@ -58,6 +58,12 @@ priv fn describe_parameters(mut out: std.json.Writer, items: std.json.DocNode, s
 }
 
 pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
+    let (description, _) = inspect(doc)?
+    move description
+}
+
+/// Return the description and whether validation found a Toji manifest.
+pub fn inspect(doc: x.pdf.Document) -> (std.bytes.Bytes, bool) fails { Error } {
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
     let budget = Budget {}
@@ -89,5 +95,5 @@ pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
     }
     out.end_object()
     if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
-    out.finish_bytes()
+    (out.finish_bytes(), prepared)
 }

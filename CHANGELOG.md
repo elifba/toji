@@ -2,12 +2,10 @@
 
 ## Unreleased
 
-### Added
-
-- Native builds can select the Vein packager for SVG Imprinter comparisons with `TOJI_VEIN_SOURCE`.
-
 ### Changed
 
+- Use the Blood processor and Vein for CLI PDF edits and Recipe operations. The reader rejects PDF arrays and
+  dictionaries with more than 1,048,576 entries.
 - Prepare SVGs with initial style values and an optional PNG preview in a single PDF write.
 - Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce output PDF sizes with in-place Form
   replacement, repeated `<use>` template instancing, shared row Forms, raw PNG preview storage, and sub-Form caching.

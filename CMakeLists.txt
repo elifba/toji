@@ -108,15 +108,13 @@ else()
   add_library(imprinter ${imprinter_sources})
   target_compile_features(imprinter PUBLIC cxx_std_20)
   target_link_libraries(imprinter PUBLIC processor PRIVATE qpdf::libqpdf PkgConfig::SVG)
-  set(TOJI_VEIN_SOURCE "" CACHE PATH "Optional Vein checkout for native PDF packaging")
-  if(TOJI_VEIN_SOURCE)
-    include(lib/vein.cmake)
-  endif()
-  set(cli_sources cli/src/main.cpp cli/src/command.cpp cli/src/command/describe.cpp cli/src/command/profiles.cpp
+  set(TOJI_VEIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../vein" CACHE PATH "Vein source checkout")
+  set(cli_sources cli/src/main.cpp cli/src/command.cpp cli/src/session.cpp cli/src/command/describe.cpp cli/src/command/profiles.cpp
     cli/src/command/verify.cpp
     cli/src/command/style.cpp cli/src/command/reset.cpp cli/src/command/extract.cpp cli/src/command/compose.cpp cli/src/command/recipe.cpp
     cli/src/command/imprint.cpp cli/src/command/version.cpp)
   add_executable(toji ${cli_sources})
+  include(lib/vein.cmake)
   target_compile_definitions(toji PRIVATE TOJI_VERSION="${PROJECT_VERSION}")
   target_include_directories(toji PRIVATE cli/src)
   target_link_libraries(toji PRIVATE imprinter qpdf::libqpdf PkgConfig::FONT_CACHE PkgConfig::SVG)
@@ -126,7 +124,7 @@ else()
     find_program(CLANG_FORMAT_EXECUTABLE clang-format REQUIRED)
     set(format_sources ${toji_sources} lib/test/wasm_test.cpp lib/src/processor.hh lib/src/contract.hh lib/src/content.hh
       lib/src/pipeline.hh lib/src/imprinter.hh lib/src/recipe.hh lib/src/imprinter/internal.hh
-      lib/src/processor/engine.hh cli/src/command.hh)
+      lib/src/processor/engine.hh cli/src/command.hh cli/src/session.hh)
     add_custom_target(format
       COMMAND ${CLANG_FORMAT_EXECUTABLE} -i ${format_sources}
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

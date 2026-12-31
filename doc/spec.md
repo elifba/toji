@@ -1,7 +1,7 @@
 ---
 state: active
 created: 2026-12-05
-updated: 2026-12-17
+updated: 2026-12-31
 ---
 
 # Toji specification
@@ -45,8 +45,8 @@ It does not interpret source selectors or regenerate pages from SVG or rasters. 
 | Host                  | Bind files or bytes, schedule calls, handle cancellation, and install or hand off completed results |
 | Consuming application | Define parameter meaning, publication defaults, page choices, repetition, layout, and imposition    |
 
-One C++20/QPDF processor serves native and WASM hosts. It imports no producer or application code. The native Imprinter
-and other producers publish the same file contract. The processor requires no producer installation.
+One Blood processor serves native and WASM hosts. It imports no producer or application code. The native Imprinter and
+other producers publish the same file contract. The processor requires no producer installation.
 
 Toji imports neither Onyx nor Kata. Onyx owns the generic Imprint DSL and its export integration. Kata owns publication
 policy and parameter semantics. Their real integrations remain in those repositories.

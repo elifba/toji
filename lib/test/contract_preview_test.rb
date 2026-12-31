@@ -89,15 +89,14 @@ module Toji
       assert_equal(Preservation.read(source), Preservation.read(changed))
     end
 
-    def test_preview_cleanup_rejects_excessive_reference_fanout
-      changed = fanout_preview_fixture
-      original = changed.binread
+    def test_oversized_pdf_array_rejects_extraction_without_writing
+      source = fanout_preview_fixture
+      original = source.binread
       output = file("preview-fanout-extracted.pdf")
-      FileUtils.rm_f(output)
-      failure = command(@cli, "extract", changed, "--pages", write("request.json", [0]), "--output", output, ok: false)
+      failure = command(@cli, "extract", source, "--pages", write("request.json", [0]), "--output", output, ok: false)
       assert_equal("limit-exceeded", JSON.parse(failure.stderr)["code"])
       refute_path_exists(output)
-      assert_equal(original, changed.binread)
+      assert_equal(original, source.binread)
     end
 
     def test_preview_references_validate_attachment_identity
@@ -174,10 +173,11 @@ module Toji
       fixture(
         source,
         pdf_objects: -> (objects, stream) {
-          objects << stream.call(
-            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8",
-            "\x00"
-          )
+          objects <<
+            stream.call(
+              "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8",
+              "\x00"
+            )
           objects[2] = objects[2].sub("/Row 6 0 R", "/Row 6 0 R /Pic 15 0 R")
           objects[4] = objects[4].sub("\nendstream", "\nq /Pic Do Q\nendstream")
         }
@@ -185,18 +185,19 @@ module Toji
       first = operation(source, "image-alpha-1.pdf", {"guide-display" => "inline", "guide-fill" => 0.5})
       second = operation(first, "image-alpha-2.pdf", {"guide-fill" => 0.8})
       third = operation(second, "image-alpha-3.pdf", {"guide-fill" => 0.3})
-      alpha_keys = -> (path) {
+      alpha_pairs = -> (path) {
         pdf = pdf_json(path)
         objects = pdf["qpdf"][1]
         page = resolve(pdf["pages"][0]["object"], objects)
         states = resolve(resolve(page["/Resources"], objects)["/ExtGState"], objects)
-        states.keys.select { |key| key.start_with?("/TojiAlpha") }
+        states.values.map { |state| resolve(state, objects).values_at("/CA", "/ca") }.sort
       }
-      assert_equal(1, alpha_keys.call(first).length)
-      assert_equal(1, alpha_keys.call(second).length)
-      assert_equal(1, alpha_keys.call(third).length)
+      {first => 0.5, second => 0.8, third => 0.3}.each do |path, opacity|
+        assert_equal([[1, 0.4], [1, opacity]].sort, alpha_pairs.call(path))
+      end
+
       reset = operation(third, "image-alpha-reset.pdf", %w[guide-display guide-fill], reset: true)
-      assert_equal(1, alpha_keys.call(reset).length)
+      assert_equal(alpha_pairs.call(source), alpha_pairs.call(reset))
     end
   end
 end

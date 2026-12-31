@@ -40,6 +40,6 @@ void imprint(const Arguments& args)
     auto declaration = read(args.options.at("--declaration"), json_limit);
     RendererCaches caches;
     auto result = toji::imprint(svg, declaration, options);
-    changed(args, result);
+    changed(args, result.pdf());
 }
 }

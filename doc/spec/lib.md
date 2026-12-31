@@ -1,13 +1,13 @@
 ---
 state: active
 created: 2026-12-11
-updated: 2026-12-17
+updated: 2026-12-31
 ---
 
 # Toji library contract
 
-The library implements one C++20/QPDF processor for native and WebAssembly hosts, plus a native SVG Imprinter. This
-document owns operations, errors, resource limits, adapter ownership, Plans, Recipes, and SVG declarations. The
+The library implements one Blood processor for native and WebAssembly hosts, plus a native SVG Imprinter. This document
+owns operations, errors, resource limits, adapter ownership, Plans, Recipes, and SVG declarations. The
 [PDF contract](pdf.md) owns the embedded manifest, painting rules, and producer-independent file requirements. The
 [CLI](cli.md) owns filesystem access and output installation. The [web application](web.md) owns workspace state.
 
@@ -23,13 +23,12 @@ document owns operations, errors, resource limits, adapter ownership, Plans, Rec
 
 ## Implementation boundaries
 
-Follow the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines). Use RAII with scoped
-QPDF and standard-library values. Headers remain self-contained and destructors do not throw. Owners remain alive while
-values borrow their storage. Native and WASM hosts catch exceptions at their boundaries and retain structured error
-codes. Hosts copy module results before another call or cleanup.
+Vein owns PDF objects and edits. The Blood processor owns the Toji contract and operations. Each host owns a session.
+Use scoped ownership in the native host and close each document before opening another. Retain structured errors at both
+host boundaries. Hosts copy module results before another call or cleanup.
 
-Copied `QPDFObjectHandle` values share objects. Isolate each changed occurrence and every mutable resource dictionary on
-its path. Retain immutable sharing and Inputs. Shared syntax never implies shared mutable painting state.
+PDF references can share objects. Isolate each changed occurrence and every mutable resource dictionary on its path.
+Retain immutable sharing and Inputs. Shared syntax never implies shared mutable painting state.
 
 Protected numeric tokens and original streams retain their precision. Floating point serves style values and derived
 scales. Reject overflow and unrepresentable values without clamping. Enforce bounds before allocation or decoded-buffer
@@ -38,7 +37,7 @@ growth. Validate completed serialized outputs. Pipeline budgets and WASM heap ca
 ## Processor operations
 
 Operations return results without modifying input bytes or document handles. Adapters own handles, buffers, lifetime,
-and error conversion, without exposing QPDF object graphs.
+and error conversion, without exposing PDF object graphs.
 
 | Operation  | Request and result                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------ |
@@ -56,9 +55,9 @@ presentation. `reset` accepts optional unique existing parameter IDs. Omission r
 fail even without a current override. Reset removes `value`, never assigning defaults or changing definitions. An
 explicit baseline value still creates an override. Unchanged stored state from valid style/reset returns original bytes.
 
-Native `Document::style(overrides, reset)` combines a patch with a reset-ID array. Patch values take precedence for IDs
-in both inputs. Both inputs must be valid before any change. The processor writes and validates the final state once.
-Unchanged final overrides return original bytes.
+The style operation combines a patch with a reset-ID array. Patch values take precedence for IDs in both inputs. Both
+inputs must be valid before any change. The processor writes and validates the final state once. Unchanged final
+overrides return original bytes.
 
 Style and reset retain page names and tags. A changed stored assignment removes the preview reference from every page in
 that parameter's scope. Other pages retain their preview references. No-op operations retain the images and original
@@ -162,6 +161,8 @@ expansion. Exhaustion returns no successful output. Documents cannot raise limit
 | Scope                                     | Ceiling    |
 | ----------------------------------------- | ---------- |
 | PDF input/output bytes                    | 128 MiB    |
+| Elements in one PDF array or dictionary   | 1,048,576  |
+| Decoded bytes in one content stream       | 32 MiB     |
 | Shared processor pipeline bytes per call  | 512 MiB    |
 | Embedded manifest                         | 16 MiB     |
 | Pixels per preview image                  | 16,777,216 |
@@ -173,9 +174,10 @@ expansion. Exhaustion returns no successful output. Documents cannot raise limit
 | Shared Form/attachment/field/Plan visits  | 65,536     |
 | Preview cleanup references per traversal  | 4,194,304  |
 
-Preview cleanup counts each inspected reference, including scalar array elements and repeated references. It expands
-shared indirect objects once. Its separate traversal budget does not consume the shared Form/attachment/field/Plan visit
-budget.
+The reader rejects an oversized collection when it parses the object. Preview cleanup has a separate limit for
+references across the graph. It counts each inspected reference, including scalar array elements and repeated
+references. It expands shared indirect objects once. Its separate traversal budget does not consume the shared
+Form/attachment/field/Plan visit budget.
 
 Locator accounting counts each shared-array occurrence, including repeated Input instance and completed-result
 validation. For each occurrence, it counts UTF-8 region, target, and resolved baseline IDs, paint marker, fill
@@ -592,11 +594,8 @@ follow [Style profiles](pdf.md#style-profiles) and do not apply automatically du
 The producer captures baselines and applies authored `value` overrides before it attaches the supplied PNG. The image
 represents that final saved appearance. The producer validates the completed PDF, including its preview, before success.
 
-The default native build attaches the manifest and optional PNG in QPDF before the single write. The
-[optional Vein build](../../lib/README.md#optional-vein-packager) passes the serialized page and attachment bytes to
-`x.pdf` through a native adapter. Both builds use the same declaration rules, preview checks, output limit and final
-Toji validation. The adapter reports the required capacity without writing a partial PDF. The host can retry once within
-the output limit. A packaging failure stops the operation.
+The Imprinter attaches the manifest and optional PNG before the single PDF write. A packaging failure stops the
+operation. The host installs the result only after validation.
 
 Declaration selectors support only `#id` and `#id > use.class`. Selector IDs/classes use `[A-Za-z_][A-Za-z0-9_-]*`. They
 select whole `g` elements or `use` placements, not content inside `defs` or `symbol`. Selected use placements need

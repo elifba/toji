@@ -261,9 +261,9 @@ void Arguments::validate(
     if (stdin_count > 1)
         throw std::runtime_error("Only one input can use stdin.");
 }
-void changed(const Arguments& args, const Document& document)
+void changed(const Arguments& args, const std::string& pdf)
 {
-    install(args.options.at("--output"), document.pdf());
+    install(args.options.at("--output"), pdf);
     std::cout << "{\"ok\":true}\n";
 }
 }

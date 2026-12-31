@@ -11,15 +11,17 @@ void style(const Arguments& args)
         throw std::runtime_error("Supply exactly one of --overrides and --profile.");
     if (args.options.contains("--set") && !profile)
         throw std::runtime_error("--set requires --profile.");
-    auto document = Document::read(read(args.input, pdf_limit));
+    Session document;
+    document.open(read(args.input, pdf_limit));
     check_interrupt();
     if (!profile) {
         changed(args, document.style(read(args.options.at("--overrides"), json_limit)));
         return;
     }
-    if (!document.prepared())
+    auto description = JSON::parse(document.describe());
+    if (detail::object(description.getDictItem("parameters")).empty())
         throw Error("missing-contract", "PDF has no editable Toji paint.");
-    auto sets = JSON::parse(document.describe()).getDictItem("profileSets");
+    auto sets = description.getDictItem("profileSets");
     auto available = JSON::makeArray();
     std::vector<std::pair<JSON, JSON>> matches;
     if (!sets.isNull())

@@ -1,4 +1,3 @@
-#include "recipe.hh"
 #include "command.hh"
 #include <iostream>
 
@@ -25,7 +24,8 @@ static void recipe(const Arguments& args, const std::string& operation)
     if (mapped && args.options.contains("--root"))
         throw std::runtime_error("Use --inputs for explicit bindings or --root for filename lookup.");
     auto recipe = read(args.input, recipe_limit);
-    auto definitions = detail::object(detail::parse(recipe_inputs(recipe), "request", recipe_limit));
+    Session session;
+    auto definitions = detail::object(JSON::parse(session.recipe_inputs(recipe)));
     std::map<std::string, std::string> paths;
     if (mapped) {
         paths = bindings(args.options.at("--inputs"));
@@ -40,8 +40,6 @@ static void recipe(const Arguments& args, const std::string& operation)
     auto root = args.options.contains("--root") ? args.options.at("--root") : ".";
     if (args.options.contains("--root"))
         check_directory(root);
-    std::map<std::string, std::string> raw_inputs;
-    std::map<std::string, Document> parsed_inputs;
     std::size_t remaining = pdf_limit;
     for (const auto& [id, definition] : definitions) {
         (void)definition;
@@ -49,20 +47,7 @@ static void recipe(const Arguments& args, const std::string& operation)
         try {
             auto bytes = mapped ? read(file, remaining) : read_at(root, file, remaining);
             remaining -= bytes.size();
-            if (operation == "apply") {
-                try {
-                    auto document = Document::read(bytes);
-                    parsed_inputs.emplace(id, std::move(document));
-                    check_interrupt();
-                    continue;
-                } catch (const Error&) {
-                    // Retain raw bytes so resolve_recipe_bound reports multi-input validation errors.
-                    check_interrupt();
-                    raw_inputs.emplace(id, std::move(bytes));
-                    continue;
-                }
-            }
-            raw_inputs.emplace(id, std::move(bytes));
+            session.input(id, bytes);
         } catch (const Interrupt&) {
             throw;
         } catch (const Error& error) {
@@ -82,25 +67,20 @@ static void recipe(const Arguments& args, const std::string& operation)
         }
     }
     check_interrupt();
-    detail::Bindings bound;
-    for (const auto& [id, document] : parsed_inputs)
-        bound.emplace(id, detail::BoundInput {document.pdf(), &document});
-    for (const auto& [id, bytes] : raw_inputs)
-        bound.emplace(id, detail::BoundInput {bytes, nullptr});
-    auto resolved = detail::resolve_recipe_bound(recipe, bound, args.options.contains("--force"));
+    auto resolved = JSON::parse(session.resolve(recipe, args.options.contains("--force")));
     check_interrupt();
     bool jsonl = args.options.contains("--jsonl");
-    recipe_checks(JSON::parse(resolved.checks), jsonl, args.options.contains("--verbose"));
+    recipe_checks(resolved.getDictItem("checks"), jsonl, args.options.contains("--verbose"));
     std::string result;
     if (operation == "resolve")
-        result = resolved.plan;
+        result = detail::encode(resolved.getDictItem("plan"), json_limit);
     else if (operation == "align") {
-        install(args.options.at("--output"), resolved.aligned, "\n");
+        install(args.options.at("--output"), detail::encode(resolved.getDictItem("aligned"), recipe_limit), "\n");
         result = "{\"ok\":true}";
     } else {
-        auto output = detail::compose_bound(resolved.plan, bound);
-        install(args.options.at("--output"), output.document.pdf());
-        result = output.provenance;
+        auto output = session.compose(detail::encode(resolved.getDictItem("plan"), json_limit));
+        result = session.provenance();
+        install(args.options.at("--output"), output);
     }
     if (jsonl) {
         auto prefix = "{\"type\":\"result\",\"operation\":" + detail::encode(JSON::makeString(operation), json_limit)

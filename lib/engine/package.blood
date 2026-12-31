@@ -8,6 +8,7 @@ Package {
             "toji_destroy",
             "toji_copy",
             "toji_read",
+            "toji_has_manifest",
             "toji_close",
             "toji_style",
             "toji_reset",

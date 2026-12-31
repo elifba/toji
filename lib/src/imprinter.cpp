@@ -2,9 +2,6 @@
 #include "imprinter/internal.hh"
 #include "pipeline.hh"
 #include "processor/engine.hh"
-#ifdef TOJI_VEIN
-#include "imprint.h"
-#endif
 #include <algorithm>
 #include <new>
 #include <qpdf/Pipeline.hh>
@@ -122,28 +119,6 @@ namespace {
     std::string package(QPDF& document, JSON root, const std::optional<std::string>& png)
     {
         auto payload = detail::encode(root, manifest_limit);
-#ifdef TOJI_VEIN
-        auto layers = serialize(document);
-        std::string_view preview = png ? std::string_view(*png) : "";
-        std::string output(std::min(pdf_limit, layers.size() + payload.size() + preview.size() + 4096), '\0');
-        auto write = [&] {
-            auto size = toji_package(reinterpret_cast<const uint8_t*>(layers.data()), layers.size(),
-                reinterpret_cast<const uint8_t*>(payload.data()), payload.size(),
-                reinterpret_cast<const uint8_t*>(preview.data()), preview.size(),
-                reinterpret_cast<uint8_t*>(output.data()), output.size());
-            require(size != -1 && size <= static_cast<int32_t>(pdf_limit), "Packaged PDF exceeds limits.",
-                "limit-exceeded");
-            require(size > 0, "Vein could not package the PDF.", "imprinter-error");
-            return static_cast<std::size_t>(size);
-        };
-        auto size = write();
-        if (size > output.size()) {
-            output.resize(size);
-            require(write() == size, "Vein returned an inconsistent size.", "imprinter-error");
-        }
-        output.resize(size);
-        return output;
-#else
         if (png) {
             auto image = document.newStream();
             image.replaceStreamData(*png, Object::newNull(), Object::newNull());
@@ -161,7 +136,6 @@ namespace {
         QPDFEmbeddedFileDocumentHelper(document).replaceEmbeddedFile("toji.json",
             QPDFFileSpecObjectHelper::createFileSpec(document, "toji.json", QPDFEFStreamObjectHelper(stream)));
         return serialize(document);
-#endif
     }
 }
 void detail::Engine::apply_initial_values(JSON authored)
