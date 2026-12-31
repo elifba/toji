@@ -1,10 +1,12 @@
 namespace toji
 
-@derive(Copy)
 priv struct Baseline {
     priv strokes: bool,
     priv fills: bool,
-    priv transparent_fill: bool,
+    priv op: str,
+    priv style: x.pdf.PathStyle,
+    priv hidden: bool,
+    priv even_odd: bool,
 }
 
 @derive(Copy)
@@ -40,7 +42,7 @@ priv fn component(item: std.json.DocNode) -> f64 fails { Error } {
     n
 }
 
-priv fn color(item: std.json.DocNode, stroke: bool) fails { Error } {
+priv fn color(item: std.json.DocNode, stroke: bool) -> x.pdf.DeviceColor fails { Error } {
     fields(item, ["operator", "operands"])?
     let op = text(member(item, "operator")?)?
     let valid = if stroke { op == "G" || op == "RG" } else { op == "g" || op == "rg" }
@@ -49,7 +51,12 @@ priv fn color(item: std.json.DocNode, stroke: bool) fails { Error } {
     let count = if op.len() == 1 { 1u64 } else { 3u64 }
     if !parts.is_array() || parts.len() != count { fail invalid("Wrong component count.") }
     let it = parts.elems()
-    while it.next(parts) is .Some(part) { let _ = component(part)? }
+    let c: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..count {
+        let .Some(part) = it.next(parts) else { fail invalid("Missing component.") }
+        c[i] = component(part)?
+    }
+    if count == 1 { .Gray(c[0]) } else { .RGB(c[0], c[1], c[2]) }
 }
 
 priv fn baseline(item: std.json.DocNode) -> Baseline fails { Error } {
@@ -61,17 +68,18 @@ priv fn baseline(item: std.json.DocNode) -> Baseline fails { Error } {
         "B" | "B*" | "b" | "b*" => (true, true),
         _ => fail invalid("Invalid baseline operator."),
     }
-    if pdf_number(text(member(item, "width")?)?)? < 0.0 { fail invalid("Negative line width.") }
-    color(member(item, "stroke")?, true)?
-    color(member(item, "fill")?, false)?
-    let _ = component(member(item, "strokeOpacity")?)?
-    let alpha = component(member(item, "fillOpacity")?)?
+    let width = pdf_number(text(member(item, "width")?)?)?
+    if width < 0.0 { fail invalid("Negative line width.") }
+    let style = x.pdf.PathStyle {
+        width, stroke: color(member(item, "stroke")?, true)?, fill: color(member(item, "fill")?, false)?,
+        stroke_alpha: component(member(item, "strokeOpacity")?)?, fill_alpha: component(member(item, "fillOpacity")?)?,
+    }
     let display = text(member(item, "display")?)?
     if display != "inline" && display != "none" { fail invalid("Invalid display value.") }
     let rule = text(member(item, "fillRule")?)?
     if rule != "nonzero" && rule != "evenodd" { fail invalid("Invalid fill rule.") }
     if fills && ((rule == "evenodd") != (op.byte(op.len() - 1) == '*')) { fail invalid("Inconsistent fill rule.") }
-    Baseline { strokes, fills, transparent_fill: alpha == 0.0 }
+    Baseline { strokes, fills, op: move op, style, hidden: display == "none", even_odd: rule == "evenodd" }
 }
 
 priv fn resource(node: std.json.DocNode) -> str fails { Error } {
@@ -86,24 +94,48 @@ priv fn resource(node: std.json.DocNode) -> str fails { Error } {
     move name
 }
 
-priv fn record_cost(record: std.json.DocNode) -> u64 fails { Error } {
+priv struct Step { priv name: str, priv occurrence: u64 }
+priv struct Locator {
+    priv steps: Vec<Step>,
+    priv marker: str,
+    priv base: u64,
+    priv latent: bool,
+}
+
+priv struct Area {
+    priv marker: str,
+    priv target: str,
+    priv locators: Vec<Locator>,
+}
+
+priv struct Plan {
+    priv selected: std.BTreeMap<str, Choices>,
+    priv pages: Vec<Vec<Area>> = [],
+    priv bases: Vec<Baseline> = [],
+}
+
+priv fn locator(record: std.json.DocNode, base: u64, latent: bool) -> (Locator, u64) fails { Error } {
     fields(record, ["path", "marker", "baseline", "fill"])?
     let path = member(record, "path")?
     if !path.is_array() { fail invalid("Expected a Form path.") }
     if path.len() > 16 { fail limit("Form path exceeds 16.") }
-    let bytes = resource(member(record, "marker")?)?.len()
+    let marker = resource(member(record, "marker")?)?
+    let bytes = marker.len()
+    let steps: Vec<Step> = Vec.with_capacity(path.len())
     let it = path.elems()
     while it.next(path) is .Some(step) {
         fields(step, ["resource", "occurrence"])?
-        bytes += resource(member(step, "resource")?)?.len()
+        let name = resource(member(step, "resource")?)?
+        bytes += name.len()
         let n = member(step, "occurrence")?.as_u64() ?? std.u64.MAX
         if n > 65_536 { fail invalid("Invalid Form occurrence.") }
+        steps.push(Step { name: move name, occurrence: n })
     }
-    bytes
+    (Locator { steps: move steps, marker: move marker, base, latent }, bytes)
 }
 
 priv struct Records {
-    priv available: std.BTreeMap<str, Baseline>,
+    priv available: std.BTreeMap<str, u64>,
     priv used: std.BTreeSet<str>,
     priv remaining: u64 = 500_000,
     priv bytes: u64 = PDF_LIMIT,
@@ -111,6 +143,7 @@ priv struct Records {
 
 priv fn region_capability(
     mut records: Records, list: std.json.DocNode, refs: Option<std.json.DocNode>, prefix: u64,
+    bases: [Baseline], mut locators: Vec<Locator>,
 ) -> Capability fails { Error } {
     if !list.is_array() || list.len() == 0 { fail invalid("Missing paint locators.") }
     if list.len() > records.remaining { fail limit("More than 500000 paint occurrences.") }
@@ -129,22 +162,24 @@ priv fn region_capability(
     let cap = Capability {}
     let it = list.elems()
     while it.next(list) is .Some(item) {
-        let cost = record_cost(item)?
         let key = text(member(item, "baseline")?)?
         let id = if refs is .Some(_) {
             let .Some(value) = slots.get_cloned(key) else { fail invalid("Missing baseline reference.") }
             let _ = bound.insert(move key)
             move value
         } else { move key }
-        let .Some(base) = records.available.get_cloned(id) else { fail invalid("Unknown baseline.") }
+        let .Some(index) = records.available.get_cloned(id) else { fail invalid("Unknown baseline.") }
+        let base = bases[index]
         let fill = text(member(item, "fill")?)?
+        let (entry, cost) = locator(item, index, fill == "latent")?
         let total = prefix + id.len() + cost + fill.len()
         if total > records.bytes { fail limit("Expanded paint locators exceed 128 MiB.") }
         records.bytes -= total
         let _ = records.used.insert(move id)
         if fill != "latent" && fill != "existing" && fill != "none" { fail invalid("Invalid fill capability.") }
         if (fill == "existing") != base.fills { fail invalid("Fill capability disagrees with baseline.") }
-        if fill == "latent" && !base.transparent_fill { fail invalid("Latent fill has nonzero opacity.") }
+        if fill == "latent" && base.style.fill_alpha != 0.0 { fail invalid("Latent fill has nonzero opacity.") }
+        locators.push(move entry)
         cap.stroke = cap.stroke || base.strokes
         cap.fill = cap.fill || fill != "none"
     }
@@ -166,14 +201,16 @@ priv fn ids(node: std.json.DocNode, allow_empty: bool = false) -> Vec<str> fails
     move values
 }
 
-priv fn target_capabilities(root: std.json.DocNode, pages: u64) -> std.BTreeMap<str, Capability> fails { Error } {
+priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut plan: Plan) -> std.BTreeMap<str, Capability> fails { Error } {
+    for _ in 0..pages { plan.pages.push([]) }
     let records = Records { available: std.BTreeMap.new(), used: std.BTreeSet.new() }
     let bases = member(root, "baselines")?
     let it = bases.fields()
     while it.next(bases) is .Some(field) {
         let id = field.key_str()
         identifier(id)?
-        records.available.insert(move id, baseline(field.value)?)
+        records.available.insert(move id, plan.bases.len())
+        plan.bases.push(baseline(field.value)?)
     }
     let sets: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
     let used_sets: std.BTreeSet<str> = std.BTreeSet.new()
@@ -207,18 +244,20 @@ priv fn target_capabilities(root: std.json.DocNode, pages: u64) -> std.BTreeMap<
         let .Some(owner) = owners.get_cloned(key) else { fail invalid("Unbound region.") }
         let page = member(entry, "page")?.as_u64() ?? std.u64.MAX
         if page >= pages { fail invalid("Region page is out of range.") }
-        let _ = resource(member(entry, "marker")?)?
+        let marker = resource(member(entry, "marker")?)?
+        let locators: Vec<Locator> = []
         let cost = key.len() + owner.len()
         let cap = if entry.get("recordSet") is .Some(shared) {
             fields(entry, ["page", "marker", "recordSet", "baselineRefs"])?
             let id = text(shared)?
             let .Some(list) = sets.get_cloned(id) else { fail invalid("Unknown record set.") }
             let _ = used_sets.insert(id.clone())
-            region_capability(mut records, list, entry.get("baselineRefs"), cost)?
+            region_capability(mut records, list, entry.get("baselineRefs"), cost, plan.bases, mut locators)?
         } else {
             fields(entry, ["page", "marker", "records"])?
-            region_capability(mut records, member(entry, "records")?, .None, cost)?
+            region_capability(mut records, member(entry, "records")?, .None, cost, plan.bases, mut locators)?
         }
+        plan.pages[page].push(Area { marker: move marker, target: owner.clone(), locators: move locators })
         let old = out.get_cloned(owner) ?? Capability {}
         out.insert(move owner, Capability { stroke: old.stroke || cap.stroke, fill: old.fill || cap.fill })
     }

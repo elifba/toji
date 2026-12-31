@@ -68,11 +68,13 @@ pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails 
     let .Some(bytes) = manifest_bytes(files)? else { return false }
     parse(mut json, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
     let remaining = 512u64 * 1024 * 1024 - bytes.len()
-    check_manifest(json.root(), files, count, mut remaining) catch {
+    let plan = Plan { selected: std.BTreeMap.new() }
+    check_manifest(json.root(), files, count, mut remaining, mut plan) catch {
         e => {
             if e.source.len() != 0 { fail move e }
             fail at_manifest(move e, "")
         }
     }
+    if plan.pages.len() != 0 { verify_content(doc, plan)? }
     true
 }

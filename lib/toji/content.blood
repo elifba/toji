@@ -1,0 +1,123 @@
+namespace toji
+
+priv fn check_scope(
+    page: x.pdf.EditPage, mark: x.pdf.Mark, base: Baseline,
+    latent: bool, selected: Choices, unit: f64,
+) fails { Error } {
+    let g = mark.graphics
+    if mark.optional || !g.normal_blend || g.masked || g.stroke_overprint || g.fill_overprint ||
+        g.alpha_is_shape || !g.isolated_groups || !g.default_colors {
+        fail unsupported("Unsupported editable painting context.")
+    }
+    let path = page.isolated(mark) catch { e => fail pdf_error(e) }
+    if latent && !(if base.op == "s" { path.closed_implicit } else { path.closed }) {
+        fail invalid("Open subpath cannot acquire fill.")
+    }
+    let (op, style) = effective(base, latent, selected, unit, g.matrix)?
+    if path.operator != op || path.style != style { fail invalid("Current paint disagrees with saved choices.") }
+}
+
+priv fn geometry_key(page: x.pdf.EditPage, index: u64) -> str fails { Error } {
+    let (matrix, commands) = page.geometry(index) catch { e => fail pdf_error(e) }
+    let key = ""
+    for v in [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f] {
+        let bits = if v == 0.0 { 0u64 } else { v.to_bits() }
+        key = "$key$bits "
+    }
+    "$key$commands"
+}
+
+priv fn check_fills(page: x.pdf.EditPage, paths: x.pdf.Paths, latent: std.BTreeSet<u64>) fails { Error } {
+    if latent.is_empty() { return }
+    let strokes: std.BTreeSet<str> = std.BTreeSet.new()
+    for i in 0..paths.len() {
+        if latent.contains(i) { let _ = strokes.insert(geometry_key(page, i)?) }
+    }
+    for i in 0..paths.len() {
+        if latent.contains(i) { continue }
+        let op = paths.operator(i) catch { e => fail pdf_error(e) }
+        if op != "s" && op != "S" && strokes.contains(geometry_key(page, i)?) {
+            fail invalid("Latent stroke duplicates a separate fill.")
+        }
+    }
+}
+
+priv fn check_area(
+    page: x.pdf.EditPage, content: x.pdf.Content, index: u64, area: Area, plan: Plan, unit: f64,
+    mut latent: std.BTreeSet<u64>,
+) fails { Error } {
+    let outer = content.marks[index]
+    if !outer.balanced || !outer.empty_properties { fail invalid("Invalid region scope.") }
+    let .Some(selected) = plan.selected.get_cloned(area.target) else { fail invalid("Unbound target.") }
+    // The first step counts within the region. All later steps count within one Form.
+    let counts: std.BTreeMap<(u64, str), u64> = std.BTreeMap.new()
+    let frames: std.BTreeMap<(u64, str, u64), u64> = std.BTreeMap.new()
+    for i in outer.first_frame..outer.end_frame {
+        let call = content.frames[i]
+        let key = (call.parent, call.resource.clone())
+        let n = counts.get_cloned(key) ?? 0
+        counts.insert(move key, n + 1)
+        frames.insert((call.parent, call.resource.clone(), n), i)
+    }
+    let wanted: std.BTreeMap<(u64, str), u64> = std.BTreeMap.new()
+    for i in 0..area.locators.len() {
+        let loc = area.locators[i]
+        let frame = 0u64
+        for step in loc.steps {
+            let key = (frame, step.name.clone(), step.occurrence)
+            let .Some(child) = frames.get_cloned(key) else { fail invalid("Unresolved Form invocation.") }
+            if content.frames[child].inherited { fail invalid("Missing Form resources.") }
+            frame = child
+        }
+        let key = (frame, loc.marker.clone())
+        if wanted.contains(key) { fail invalid("Duplicate paint locator.") }
+        wanted.insert(move key, i)
+    }
+    let found = 0u64
+    for i in (index + 1)..outer.next {
+        let mark = content.marks[i]
+        if mark.tag != "Figure" { continue }
+        let .Some(n) = wanted.get_cloned((mark.frame, mark.property.clone())) else { continue }
+        if n != found { fail invalid("Ambiguous or out-of-order paint marker.") }
+        if !mark.empty_properties || mark.next != i + 1 { fail invalid("Invalid paint marker.") }
+        let loc = area.locators[n]
+        check_scope(page, mark, plan.bases[loc.base], loc.latent, selected, unit)?
+        if loc.latent { let _ = latent.insert(mark.first_path) }
+        found += 1
+    }
+    if found != area.locators.len() { fail invalid("Unresolved paint locator.") }
+}
+
+priv fn verify_content(doc: x.pdf.Document, plan: Plan) fails { Error } {
+    let draft = doc.draft() catch { e => fail pdf_error(e) }
+    let pages = draft.pages()
+    let visits = 65_536u64
+    for p in 0..plan.pages.len() {
+        let source = doc.pages().get(p.to_i64()) catch { e => fail pdf_error(e) }
+        let unit = source.user_unit()
+        let page = pages.get(p.to_i64()) catch { e => fail pdf_error(e) }
+        let content = page.content() catch { e => fail pdf_error(e) }
+        if content.frames.len() > visits { fail limit("Form traversal exceeds limit.") }
+        visits -= content.frames.len()
+        let areas = plan.pages[p]
+        let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
+        for i in 0..areas.len() {
+            let name = areas[i].marker
+            if names.contains(name) { fail invalid("Repeated region name.") }
+            names.insert(name.clone(), i)
+        }
+        let found: std.BTreeSet<u64> = std.BTreeSet.new()
+        let latent: std.BTreeSet<u64> = std.BTreeSet.new()
+        let end = 0u64
+        for index in 0..content.marks.len() {
+            let mark = content.marks[index]
+            if mark.frame != 0 || mark.tag != "Figure" { continue }
+            let .Some(i) = names.get_cloned(mark.property) else { continue }
+            if index < end || !found.insert(i) { fail invalid("Nested or ambiguous region.") }
+            end = mark.next
+            check_area(page, content, index, areas[i], plan, unit, mut latent)?
+        }
+        if found.len() != areas.len() { fail invalid("Missing region.") }
+        check_fills(page, content.paths, latent)?
+    }
+}

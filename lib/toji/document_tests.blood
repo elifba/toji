@@ -109,3 +109,21 @@ test "baseline paint keeps PDF numbers and rejects unsupported grammar" {
     parse(mut json, std.text.replace(body, "evenodd", "nonzero"), "manifest", 4096)?
     assert (try baseline(json.root())) is .Err(_)
 }
+
+test "physical widths use the page unit and local transform" {
+    let source = "{\"width\":\".2\",\"stroke\":{\"operator\":\"G\",\"operands\":[\"1\"]},\"fill\":{\"operator\":\"g\",\"operands\":[\"0\"]},\"paint\":\"s\",\"fillRule\":\"evenodd\",\"display\":\"none\",\"strokeOpacity\":\"1\",\"fillOpacity\":\"0\"}"
+    let json = std.json.Doc.new()
+    parse(mut json, source, "manifest", 4096)?
+    let base = baseline(json.root())?
+    let choices = Choices { width_bound: true, width: .Some(25.4), fill_alpha: .Some(0.5) }
+    let rotated = x.pdf.Matrix { a: 0.0, b: -2.0, c: 2.0, d: 0.0 }
+    let (paint, hidden) = effective(base, true, choices, 3.0, rotated)?
+    assert paint == "b*" && hidden.width == 12.0 && hidden.stroke_alpha == 0.0 && hidden.fill_alpha == 0.0
+    choices.hidden = .Some(false)
+    let (stroke, shown) = effective(base, false, choices, 1.0, rotated)?
+    assert stroke == "s" && shown.width == 36.0 && shown.stroke_alpha == 1.0 && shown.fill_alpha == 0.0
+    let shear = x.pdf.Matrix { b: 0.25 }
+    assert (try effective(base, true, choices, 1.0, shear)) is .Err(_)
+    let (original, reset) = effective(base, true, Choices {}, 1.0, shear)?
+    assert original == "s" && reset.width == 0.2
+}

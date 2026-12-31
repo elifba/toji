@@ -98,7 +98,7 @@ priv fn validate_pages(
 }
 
 priv fn check_manifest(
-    root: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64,
+    root: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64, mut plan: Plan,
 ) fails { Error } {
     fields(root, ["version", "pages", "regions", "baselines", "targets", "parameters"],
         ["groups", "recordSets", "profileSets", "publication"])?
@@ -115,7 +115,8 @@ priv fn check_manifest(
         if !map.is_object() || (map.len() > 0) != paints { fail invalid("Inconsistent paint maps.") }
     }
     if paints {
-        parameters(root, target_capabilities(root, count)?)?
+        let targets = target_capabilities(root, count, mut plan)?
+        plan.selected = parameters(root, move targets)?
     } else {
         if !annotated { fail invalid("A metadata-only manifest needs page metadata.") }
         for key in ["groups", "recordSets", "profileSets"] {

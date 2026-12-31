@@ -1,6 +1,7 @@
 namespace toji
 
 priv struct Bindings {
+    priv selected: std.BTreeMap<str, Choices>,
     priv targets: std.BTreeMap<str, Capability>,
     priv owners: std.BTreeSet<(str, str)>,
     priv used: std.BTreeSet<str>,
@@ -24,6 +25,10 @@ priv fn parameter(item: std.json.DocNode, mut bindings: Bindings) -> Schema fail
         }
         if !eligible { fail invalid("No eligible records in target.") }
         if !bindings.owners.insert((id.clone(), name.clone())) { fail invalid("Conflicting parameter bindings.") }
+        let current = bindings.selected.get_cloned(id) ?? Choices {}
+        if p is .Width { current.width_bound = true }
+        if item.get("value") is .Some(value) { select(mut current, p, value)? }
+        bindings.selected.insert(id.clone(), current)
         let _ = bindings.used.insert(id.clone())
     }
     if item.get("family") is .Some(family) {
@@ -86,9 +91,12 @@ priv fn profiles(sets: std.json.DocNode, parameters: std.BTreeMap<str, Schema>) 
     }
 }
 
-priv fn parameters(root: std.json.DocNode, move targets: std.BTreeMap<str, Capability>) fails { Error } {
+priv fn parameters(
+    root: std.json.DocNode, move targets: std.BTreeMap<str, Capability>,
+) -> std.BTreeMap<str, Choices> fails { Error } {
     let bindings = Bindings {
         targets: move targets, owners: std.BTreeSet.new(), used: std.BTreeSet.new(), semantics: std.BTreeMap.new(),
+        selected: std.BTreeMap.new(),
     }
     let schemas: std.BTreeMap<str, Schema> = std.BTreeMap.new()
     let items = member(root, "parameters")?
@@ -119,4 +127,5 @@ priv fn parameters(root: std.json.DocNode, move targets: std.BTreeMap<str, Capab
             }
         }
     }
+    std.mem.take(mut bindings.selected)
 }
