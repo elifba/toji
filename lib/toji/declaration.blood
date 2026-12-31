@@ -1,0 +1,55 @@
+namespace toji
+
+/// Check the producer declaration and return the ungrouped parameter IDs in sorted order.
+pub fn read_declaration(bytes: [u8], preview: bool, mut json: std.json.Doc) -> Vec<str> fails { Error } {
+    parse(mut json, bytes, "declaration", 1_048_576)?
+    declaration(json.root(), preview) catch {
+        e => {
+            e.source = "declaration"
+            fail move e
+        }
+    }
+}
+
+priv fn declaration(root: std.json.DocNode, preview: bool) -> Vec<str> fails { Error } {
+    fields(root, ["targets", "parameters"], ["groups", "profileSets", "publication", "page"])?
+    if root.get("publication") is .Some(item) {
+        publication(item) catch { e => fail at_manifest(move e, "/publication") }
+    }
+    let definitions = member(root, "targets")?
+    let items = member(root, "parameters")?
+    if !definitions.is_object() || !items.is_object() || (definitions.len() == 0) != (items.len() == 0) {
+        fail invalid("Targets and parameters must be objects and must be empty together.")
+    }
+    if root.get("page") is .Some(page) {
+        if page.len() == 0 || page.get("preview") is .Some(_) { fail invalid("Invalid page annotations.") }
+        page_metadata(page)?
+    }
+    if definitions.len() == 0 {
+        if !preview && root.get("page") is .None { fail invalid("Missing page metadata.") }
+        if root.get("groups") is .Some(_) || root.get("profileSets") is .Some(_) {
+            fail invalid("Unexpected paint definitions.")
+        }
+        return []
+    }
+    let targets: std.BTreeMap<str, Capability> = std.BTreeMap.new()
+    let it = definitions.fields()
+    while it.next(definitions) is .Some(field) {
+        let id = field.key_str()
+        identifier(id)?
+        let target = field.value
+        fields(target, ["selectors"], ["fill", "display"])?
+        let _ = ids(member(target, "selectors")?)?
+        if target.get("fill") is .Some(value) && value.as_bool() is .None {
+            fail invalid("Expected a Boolean fill flag.")
+        }
+        if target.get("display") is .Some(value) {
+            let display = text(value)?
+            if display != "inline" && display != "none" { fail invalid("Invalid target display.") }
+        }
+        // Only the captured paint establishes which properties the target supports.
+        targets.insert(move id, Capability { stroke: true, fill: true })
+    }
+    let model = Manifest { selected: std.BTreeMap.new() }
+    parameters(root, move targets, mut model, true)?
+}

@@ -11,7 +11,7 @@ struct ImprintOptions {
     double dpi {96};
     std::optional<std::string> preview;
 };
-// SVG and declaration bytes in; an independently validated, prepared PDF out.
+// The native renderer receives a checked declaration from the processor.
 Document imprint(const std::string& svg, const std::string& declaration, const ImprintOptions& = {});
 }
 #endif

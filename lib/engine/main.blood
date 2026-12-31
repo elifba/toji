@@ -63,6 +63,7 @@ priv fn error_bytes(error: toji.Error) -> std.bytes.Bytes {
 @derive(Copy)
 priv enum Operation {
     Read([u8]),
+    Declaration([u8], Option<[u8]>),
     Close(u32),
     Document(u32, Query),
     Input([u8], [u8]),
@@ -204,6 +205,10 @@ priv fn resolution(result: toji.Resolution) -> std.bytes.Bytes {
 priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
     match op {
         .Read(input) => open(mut s, input)?,
+        .Declaration(bytes, preview) => {
+            if std.os.target() is .Wasm { fail host("SVG production requires a native host.") }
+            s.result = imprint.declaration(bytes, preview)?
+        },
         .Close(id) => {
             if id != s.serial || s.active.is_none() { fail host("Invalid document handle.") }
             release(std.mem.replace(mut s.active, .None))
@@ -228,6 +233,12 @@ priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
             s.result = resolution(toji.resolve_recipe(recipe, s.inputs, force == 1)?)
         },
     }
+}
+
+@target(os: "linux", os: "macos")
+@export("toji_declaration")
+pub fn declaration(handle: u64, bytes: [u8], preview: [u8], supplied: bool) {
+    let _ = call(handle, .Declaration(bytes, if supplied { .Some(preview) } else { .None }))
 }
 
 @export("toji_describe")

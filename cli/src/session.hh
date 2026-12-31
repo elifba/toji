@@ -14,6 +14,7 @@ public:
     Session& operator=(const Session&) = delete;
 
     void open(const std::string& pdf);
+    std::string declaration(const std::string& bytes, const std::optional<std::string>& preview);
     bool has_manifest() const;
     std::string describe();
     std::string style(const std::string& changes, const std::string& reset = "[]");

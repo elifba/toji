@@ -1,52 +1,54 @@
 namespace imprint
 
-pub fn main() {}
-
-priv fn wrap(data: [u8]) -> std.bytes.Bytes { std.bytes.Bytes.from_vec(data.to_vec()) }
-
-priv fn pack(input: [u8], manifest: [u8], preview: [u8]) -> std.bytes.Bytes fails { x.pdf.Error } {
-    let source = x.pdf.open(wrap(input))?
-    defer source.close()
-    let draft = source.draft()?
-    let files = draft.attachments()
-    if preview.len() > 0 { files.add("preview.png", "image/png", wrap(preview))? }
-    files.add("toji.json", "application/json", wrap(manifest))?
-    let output = draft.finish()?
-    output.into_bytes()
-}
-
-// A positive result is the required capacity. A short buffer stays untouched.
-@export("toji_package")
-pub fn toji_package(input: [u8], manifest: [u8], preview: [u8], mut output: [u8]) -> i32 {
-    let result = try pack(input, manifest, preview)
-    match move result {
-        .Ok(bytes) => {
-            if bytes.len() <= output.len() {
-                for i in 0..bytes.len() { output[i] = bytes.byte(i) }
-            }
-            bytes.len().to_i32()
-        },
-        .Err(.Limit { .. }) => -1,
-        .Err(_) => -2,
+/// Prepare the checked declaration for the native SVG renderer.
+pub fn declaration(bytes: [u8], preview: Option<[u8]>) -> std.bytes.Bytes fails { toji.Error } {
+    if preview is .Some(image) {
+        if image.len() > toji.PDF_LIMIT { fail toji.Error { code: "limit-exceeded", message: "Preview exceeds 128 MiB." } }
+        let _ = toji.png(image)?
     }
+    let json = std.json.Doc.new()
+    let remaining = toji.read_declaration(bytes, preview.is_some(), mut json)?
+    if remaining.len() == 0 { return std.bytes.Bytes.from_vec(bytes.to_vec()) }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    let root = json.root()
+    let fields = root.fields()
+    while fields.next(root) is .Some(field) {
+        if field.key_eq("groups") { continue }
+        out.key(field.key_str())
+        append(mut out, field.value)?
+    }
+    out.key("groups")
+    out.begin_array()
+    if root.get("groups") is .Some(groups) {
+        let it = groups.elems()
+        while it.next(groups) is .Some(group) { append(mut out, group)? }
+    }
+    out.begin_object()
+    out.field_str("title", "Other controls")
+    out.field("parameters", remaining)
+    out.end_object()
+    out.end_array()
+    out.end_object()
+    out.finish_bytes()
 }
 
-test "packaging reports the required capacity without a partial write" {
-    let draft = x.pdf.new()
-    let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
-    let input = draft.finish()?
-    defer input.close()
-    let small: [u8; 1] = [42]
-    let data = "{\"version\":1,\"pages\":[{\"name\":\"One\"}],\"parameters\":{},\"baselines\":{},\"regions\":{},\"targets\":{}}"
-    let size = toji_package(input.bytes(), data, "", mut small)
-    assert size > 1 && small[0] == 42
-    let output: Vec<u8> = Vec.filled(size.to_u64(), 0u8)
-    assert toji_package(input.bytes(), data, "", mut output) == size
-    let result = x.pdf.open(std.bytes.Bytes.from_vec(move output))?
-    defer result.close()
-    let manifest = std.json.Doc.new()
-    assert toji.read_manifest(result, mut manifest)?
-    assert std.bytes.eq(manifest.raw(), data)
-    assert toji_package("broken", "{}", "", mut small) < 0 && small[0] == 42
+priv fn append(mut out: std.json.Writer, item: std.json.DocNode) fails { toji.Error } {
+    let raw = std.bytes.to_str(item.raw_bytes()) catch {
+        _ => fail toji.Error { code: "invalid-contract", message: "Invalid declaration text." }
+    }
+    out.raw(raw) catch { _ => fail toji.Error { code: "invalid-contract", message: "Invalid declaration item." } }
+}
+
+test "metadata needs a page annotation or a separate valid preview" {
+    let data = r#"{"targets":{},"parameters":{},"page":{"name":"One"}}"#
+    assert std.bytes.eq(declaration(data, .None)?, data)
+    assert (try declaration(r#"{"targets":{},"parameters":{}}"#, .None)) is .Err(_)
+    assert (try declaration(data, .Some(""))) is .Err(_)
+}
+
+test "report declaration errors at the parameter that owns the binding" {
+    let data = r##"{"targets":{"t":{"selectors":["#Ink"]}},"parameters":{"a/b":{"schema":{"type":"number"},"binding":{"targets":["other"],"property":"stroke-width"}}}}"##
+    let .Err(error) = try declaration(data, .None) else { assert false; return }
+    assert error.source == "declaration" && error.location == "/parameters/a~1b"
 }

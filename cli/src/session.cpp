@@ -68,6 +68,13 @@ void Session::open(const std::string& pdf)
     check();
 }
 
+std::string Session::declaration(const std::string& bytes, const std::optional<std::string>& preview)
+{
+    toji_declaration(handle, data(bytes), bytes.size(), preview ? data(*preview) : nullptr,
+        preview ? preview->size() : 0, preview.has_value());
+    return result();
+}
+
 bool Session::has_manifest() const
 {
     auto found = toji_has_manifest(handle, document);

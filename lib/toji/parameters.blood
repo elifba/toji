@@ -98,7 +98,8 @@ priv fn profiles(sets: std.json.DocNode, parameters: std.BTreeMap<str, Schema>) 
 
 priv fn parameters(
     root: std.json.DocNode, move targets: std.BTreeMap<str, Capability>, mut model: Manifest,
-) fails { Error } {
+    complete_groups: bool = false,
+) -> Vec<str> fails { Error } {
     let bindings = Bindings {
         targets: move targets, owners: std.BTreeSet.new(), used: std.BTreeSet.new(), semantics: std.BTreeMap.new(),
     }
@@ -116,11 +117,11 @@ priv fn parameters(
         }
         schemas.insert(move id, move definition)
     }
-    if bindings.used.len() != bindings.targets.len() { fail invalid("Unbound target.") }
+    if bindings.used.len() != bindings.targets.len() { fail invalid("Every target requires a parameter binding.") }
     if root.get("profileSets") is .Some(sets) { profiles(sets, schemas)? }
+    let grouped: std.BTreeSet<str> = std.BTreeSet.new()
     if root.get("groups") is .Some(groups) {
         if !groups.is_array() { fail invalid("Expected groups.") }
-        let grouped: std.BTreeSet<str> = std.BTreeSet.new()
         let rows = groups.elems()
         while rows.next(groups) is .Some(group) {
             fields(group, ["title", "parameters"], ["description", "details"])?
@@ -131,4 +132,9 @@ priv fn parameters(
             }
         }
     }
+    let remaining: Vec<str> = []
+    if complete_groups {
+        schemas.for_each { id, _ => if !grouped.contains(id) { remaining.push(id.clone()) } }
+    }
+    move remaining
 }

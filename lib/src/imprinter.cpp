@@ -10,98 +10,11 @@
 #include <qpdf/QPDFFileSpecObjectHelper.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
 #include <qpdf/QPDFWriter.hh>
-#include <set>
 
 namespace toji {
 namespace {
     using namespace detail;
     using Object = QPDFObjectHandle;
-    JSON declaration(const std::string& bytes, bool preview)
-    {
-        auto root = parse(bytes, "declaration");
-        auto present = fields(root, {"targets", "parameters"}, {"groups", "profileSets", "publication", "page"});
-        if (present.contains("publication"))
-            publication(root.getDictItem("publication"), "declaration");
-        auto targets = object(root.getDictItem("targets"));
-        auto parameters = object(root.getDictItem("parameters"));
-        require(targets.empty() == parameters.empty(), "Targets and parameters must be empty together.");
-        if (present.contains("page")) {
-            auto page = root.getDictItem("page");
-            auto supplied = fields(page, {}, {"name", "tags"});
-            require(!supplied.empty(), "Page annotations must not be empty.");
-            page_metadata(page);
-        }
-        require(!targets.empty() || present.contains("page") || preview, "Declaration has no paint or page metadata.");
-        require(!targets.empty() || (!present.contains("groups") && !present.contains("profileSets")),
-            "Metadata-only declarations cannot contain paint presentation.");
-        for (const auto& [id, target] : targets) {
-            identifier(id);
-            auto fields_present = fields(target, {"selectors"}, {"fill", "display"});
-            auto selectors = array(target.getDictItem("selectors"));
-            require(!selectors.empty(), "Target selectors must not be empty.");
-            std::set<std::string> unique;
-            for (const auto& selector : selectors)
-                require(unique.insert(text(selector)).second, "Repeated selector.");
-            if (fields_present.contains("fill")) {
-                bool value = false;
-                require(target.getDictItem("fill").getBool(value), "Target fill must be a boolean.");
-            }
-            if (fields_present.contains("display")) {
-                auto display = text(target.getDictItem("display"));
-                require(display == "inline" || display == "none", "Invalid target display.");
-            }
-        }
-        std::set<std::pair<std::string, std::string>> bound;
-        std::set<std::string> used_targets;
-        for (const auto& [id, parameter] : parameters) {
-            identifier(id);
-            auto fields_present = fields(parameter, {"schema", "binding"}, {"value", "family", "key"});
-            auto binding = parameter.getDictItem("binding");
-            fields(binding, {"targets", "property"});
-            auto property = text(binding.getDictItem("property"));
-            require(std::set<std::string> {"stroke-width", "stroke-color", "stroke-opacity", "fill-color",
-                        "fill-opacity", "display"}
-                        .contains(property),
-                "Unsupported parameter property.");
-            schema(parameter.getDictItem("schema"), property);
-            if (fields_present.contains("value"))
-                value(parameter.getDictItem("value"), parameter.getDictItem("schema"), property);
-            auto selected = array(binding.getDictItem("targets"));
-            require(!selected.empty(), "Binding targets must not be empty.");
-            for (const auto& target : selected) {
-                auto target_id = text(target);
-                require(targets.contains(target_id) && bound.emplace(target_id, property).second,
-                    "Unknown, duplicate, or conflicting binding target.");
-                used_targets.insert(target_id);
-            }
-        }
-        require(used_targets.size() == targets.size(), "Every target requires a parameter binding.");
-        semantics(parameters, "declaration");
-        if (present.contains("profileSets"))
-            profile_sets(root.getDictItem("profileSets"), parameters);
-        auto groups = present.contains("groups") ? root.getDictItem("groups") : JSON::makeArray();
-        std::set<std::string> grouped;
-        for (const auto& group : array(groups)) {
-            auto group_fields = fields(group, {"title", "parameters"}, {"description", "details"});
-            text(group.getDictItem("title"));
-            annotations(group, group_fields);
-            for (const auto& id : array(group.getDictItem("parameters")))
-                require(parameters.contains(text(id)) && grouped.insert(text(id)).second,
-                    "Unknown or repeated group parameter.");
-        }
-        auto remaining = JSON::makeArray();
-        for (const auto& [id, definition] : parameters) {
-            (void)definition;
-            if (!grouped.contains(id))
-                remaining.addArrayElement(JSON::makeString(id));
-        }
-        if (!array(remaining).empty())
-            groups.addArrayElement(
-                dictionary({{"title", JSON::makeString("Other controls")}, {"parameters", remaining}}));
-        if (!parameters.empty())
-            root.addDictionaryMember("groups", groups);
-        return root;
-    }
     std::string serialize(QPDF& document)
     {
         std::size_t remaining = pdf_limit;
@@ -152,10 +65,7 @@ void detail::Engine::apply_initial_values(JSON authored)
 Document imprint(const std::string& svg, const std::string& bytes, const ImprintOptions& options)
 {
     try {
-        require(!options.preview || options.preview->size() <= pdf_limit, "Preview exceeds 128 MiB.", "limit-exceeded");
-        if (options.preview)
-            png_metadata(*options.preview);
-        auto source = declaration(bytes, options.preview.has_value());
+        auto source = JSON::parse(bytes);
         auto targets = JSON::makeDictionary(), parameters = JSON::makeDictionary();
         for (const auto& [id, definition] : object(source.getDictItem("targets"))) {
             (void)definition;

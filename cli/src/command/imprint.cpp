@@ -37,7 +37,8 @@ void imprint(const Arguments& args)
     if (args.options.contains("--preview"))
         options.preview = read(args.options.at("--preview"), pdf_limit);
     auto svg = read(args.input, pdf_limit);
-    auto declaration = read(args.options.at("--declaration"), json_limit);
+    Session session;
+    auto declaration = session.declaration(read(args.options.at("--declaration"), json_limit), options.preview);
     RendererCaches caches;
     auto result = toji::imprint(svg, declaration, options);
     changed(args, result.pdf());

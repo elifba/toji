@@ -116,7 +116,7 @@ priv fn check_manifest(
     }
     if paints {
         let targets = target_capabilities(root, count, mut model, mut budget.locators)?
-        parameters(root, move targets, mut model)?
+        let _ = parameters(root, move targets, mut model)?
     } else {
         if !annotated { fail invalid("A metadata-only manifest needs page metadata.") }
         for key in ["groups", "recordSets", "profileSets"] {
