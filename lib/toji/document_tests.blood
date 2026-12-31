@@ -128,9 +128,20 @@ test "physical widths use the page unit and local transform" {
     assert original == "s" && reset.width == 0.2
 }
 
-test "combined style requests preserve original bytes on a no-op and reject unknown IDs" {
+test "page metadata alone supports description but not styling" {
     let data = "{\"version\":1,\"pages\":[{\"name\":\"One\"}],\"parameters\":{},\"baselines\":{},\"regions\":{},\"targets\":{}}"
     let doc = sheet("toji.json", "application/json", data)?
+    defer doc.close()
+    let response = describe(doc)?
+    let json = std.json.Doc.new()
+    parse(mut json, response.view_of(), "manifest", 4096)?
+    assert member(json.root(), "parameters")?.len() == 0
+    let .Err(error) = try style(doc, "{}", .Some("[]")) else { assert false; return }
+    assert error.code == "missing-contract"
+}
+
+test "combined style requests preserve original bytes on a no-op and reject unknown IDs" {
+    let doc = prepared_sheet()?
     defer doc.close()
     assert std.bytes.eq(style(doc, "{}", .Some("[]"))?.view_of(), doc.bytes())
     assert std.bytes.eq(style(doc, "{}", .None)?.view_of(), doc.bytes())
@@ -138,7 +149,7 @@ test "combined style requests preserve original bytes on a no-op and reject unkn
         let .Err(error) = try style(doc, bad, .Some("[]")) else { assert false; return }
         assert error.code == "invalid-request"
     }
-    assert (try style(doc, "{}", .Some("[\"width\"]"))) is .Err(_)
+    assert (try style(doc, "{}", .Some("[\"unknown\"]"))) is .Err(_)
 }
 
 test "paint decimals retain precision without PDF exponent notation" {
@@ -146,4 +157,56 @@ test "paint decimals retain precision without PDF exponent notation" {
     assert decimal(1.25e17)? == "125000000000000000"
     assert decimal(-0.0)? == "0"
     assert pdf_number(decimal(1.234567890123456e-10)?)? == 1.234567890123456e-10
+}
+
+priv fn prepared_sheet() -> x.pdf.Document fails { x.pdf.Error } {
+    let source = "%PDF-1.7\n"
+    let xref = "xref\n0 6\n0000000000 65535 f \n"
+    let commands = "/Figure /Row BDC /Figure /Ink BDC q +.2 w 0 G 0 g /A gs 1 1 5 5 re S Q EMC EMC"
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] /MediaBox [0 0 100 200] /Resources << /Properties << /Row <<>> /Ink <<>> >> /ExtGState << /A << /Type /ExtGState /CA 1 /ca 0 >> >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        "<< /Length ${commands.len()} >>\nstream\n$commands\nendstream",
+        "<< /Type /Page /Parent 2 0 R >>",
+    ]
+    for i in 0..objects.len() {
+        xref.push_u64_pad_start(source.len(), 10, std.text.Char(48))
+        xref.push(" 00000 n \n")
+        source.push("${i + 1} 0 obj\n${objects[i]}\nendobj\n")
+    }
+    let start = source.len()
+    source.push("${xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n$start\n%%EOF\n")
+    let input = x.pdf.open(std.bytes.Bytes.from_vec(std.bytes.of_str(source)))?
+    defer input.close()
+    let draft = input.draft()?
+    let files = draft.attachments()
+    let data = r#"{"version":1,"pages":[{"name":"Practice"},{}],"targets":{"t":["r"]},"regions":{"r":{"page":0,"marker":"Row","records":[{"path":[],"marker":"Ink","baseline":"b","fill":"latent"}]}},"baselines":{"b":{"paint":"S","width":"+.2","stroke":{"operator":"G","operands":["0"]},"fill":{"operator":"g","operands":["0"]},"strokeOpacity":"1","fillOpacity":"0","display":"inline","fillRule":"evenodd"}},"parameters":{"width":{"binding":{"property":"stroke-width","targets":["t"]},"schema":{"type":"number"}},"alpha":{"binding":{"property":"fill-opacity","targets":["t"]},"schema":{"type":"number","default":0}}}}"#
+    files.add("toji.json", "application/json", std.bytes.Bytes.from_vec(std.bytes.of_str(data)))?
+    draft.finish()?
+}
+
+test "latent fill and selective reset survive a round trip through the public processor" {
+    let original = prepared_sheet()?
+    defer original.close()
+    let bytes = style(original, r#"{"width":0.5,"alpha":0.8}"#, .Some(r#"["alpha"]"#))?
+    let painted = x.pdf.open(move bytes)?
+    defer painted.close()
+    let draft = painted.draft()?
+    let pages = draft.pages()
+    let page = pages.first()?
+    assert page.paths()?.first()?.operator == "B*"
+    let output = describe(painted)?
+    let json = std.json.Doc.new()
+    parse(mut json, output.view_of(), "manifest", 4096)?
+    let params = member(json.root(), "parameters")?
+    let alpha = member(params, "alpha")?
+    assert real(member(member(alpha, "baseline")?, "value")?)? == 0.0
+    assert real(member(member(alpha, "parameter")?, "value")?)? == 0.8
+    let restored = x.pdf.open(style(painted, "{}", .Some(r#"["alpha"]"#))?)?
+    defer restored.close()
+    assert read_manifest(restored, mut json)?
+    let items = member(json.root(), "parameters")?
+    assert member(items, "alpha")?.get("value") is .None
+    assert real(member(member(items, "width")?, "value")?)? == 0.5
 }

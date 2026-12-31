@@ -30,7 +30,7 @@ priv fn raw_json(node: std.json.DocNode) -> str fails { Error } {
 }
 
 priv fn assign(
-    mut changes: Changes, plan: Plan, id: str, definition: std.json.DocNode, next: Option<std.json.DocNode>,
+    mut changes: Changes, model: Manifest, id: str, definition: std.json.DocNode, next: Option<std.json.DocNode>,
 ) fails { Error } {
     let binding = member(definition, "binding")?
     let p = property(text(member(binding, "property")?)?)?
@@ -49,7 +49,7 @@ priv fn assign(
         changes.values.insert(id.clone(), "")
     }
     for target in ids(member(binding, "targets")?)? {
-        let .Some(saved) = plan.selected.get_cloned(target) else { fail invalid("Unknown target.") }
+        let .Some(saved) = model.selected.get_cloned(target) else { fail invalid("Unknown target.") }
         let current = changes.targets.get_cloned(target) ?? saved
         if next is .Some(value) { select(mut current, p, value)? } else { clear(mut current, p) }
         changes.targets.insert(target.clone(), current)
@@ -57,7 +57,7 @@ priv fn assign(
 }
 
 priv fn requested(
-    parameters: std.json.DocNode, plan: Plan, patch: std.json.DocNode, resets: Option<std.json.DocNode>,
+    parameters: std.json.DocNode, model: Manifest, patch: std.json.DocNode, resets: Option<std.json.DocNode>,
 ) -> Changes fails { Error } {
     if !patch.is_object() { fail invalid("Expected an object of overrides.") }
     let updates: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
@@ -76,7 +76,7 @@ priv fn requested(
         let value = updates.get_cloned(id)
         if value is .Some(_) { matched += 1 }
         if remove || value is .Some(_) {
-            assign(mut changes, plan, id, field.value, value) catch {
+            assign(mut changes, model, id, field.value, value) catch {
                 e => {
                     let key = std.text.replace(std.text.replace(id, "~", "~0"), "/", "~1")
                     let error = json_error("request", e.message)

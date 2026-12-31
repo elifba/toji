@@ -74,9 +74,9 @@ priv fn read_preview(files: x.pdf.Attachments, name: str, mut remaining: u64) ->
 
 priv fn validate_pages(
     pages: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64,
+    mut images: std.BTreeMap<str, Dimensions>,
 ) -> bool fails { Error } {
     if !pages.is_array() || pages.len() != count { fail invalid("Wrong number of page records.") }
-    let images: std.BTreeMap<str, Dimensions> = std.BTreeMap.new()
     let annotated = false
     let i = 0u64
     let it = pages.elems()
@@ -98,7 +98,7 @@ priv fn validate_pages(
 }
 
 priv fn check_manifest(
-    root: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64, mut plan: Plan,
+    root: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64, mut model: Manifest,
 ) fails { Error } {
     fields(root, ["version", "pages", "regions", "baselines", "targets", "parameters"],
         ["groups", "recordSets", "profileSets", "publication"])?
@@ -108,15 +108,15 @@ priv fn check_manifest(
     if root.get("publication") is .Some(item) {
         publication(item) catch { e => fail at_manifest(move e, "/publication") }
     }
-    let annotated = validate_pages(member(root, "pages")?, files, count, mut remaining)?
+    let annotated = validate_pages(member(root, "pages")?, files, count, mut remaining, mut model.previews)?
     let paints = member(root, "parameters")?.len() > 0
     for key in ["parameters", "targets", "regions", "baselines"] {
         let map = member(root, key)?
         if !map.is_object() || (map.len() > 0) != paints { fail invalid("Inconsistent paint maps.") }
     }
     if paints {
-        let targets = target_capabilities(root, count, mut plan)?
-        plan.selected = parameters(root, move targets)?
+        let targets = target_capabilities(root, count, mut model)?
+        parameters(root, move targets, mut model)?
     } else {
         if !annotated { fail invalid("A metadata-only manifest needs page metadata.") }
         for key in ["groups", "recordSets", "profileSets"] {

@@ -116,7 +116,9 @@ priv struct Area {
     priv locators: Vec<Locator>,
 }
 
-priv struct Plan {
+priv struct Manifest {
+    priv previews: std.BTreeMap<str, Dimensions> = std.BTreeMap.new(),
+    priv bindings: std.BTreeMap<str, Vec<(u64, Property)>> = std.BTreeMap.new(),
     priv ids: Vec<str> = [],
     priv selected: std.BTreeMap<str, Choices>,
     priv pages: Vec<Vec<Area>> = [],
@@ -210,17 +212,17 @@ priv fn ids(node: std.json.DocNode, allow_empty: bool = false) -> Vec<str> fails
     move values
 }
 
-priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut plan: Plan) -> std.BTreeMap<str, Capability> fails { Error } {
-    for _ in 0..pages { plan.pages.push([]) }
+priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut model: Manifest) -> std.BTreeMap<str, Capability> fails { Error } {
+    for _ in 0..pages { model.pages.push([]) }
     let records = Records { available: std.BTreeMap.new(), used: std.BTreeSet.new() }
     let bases = member(root, "baselines")?
     let it = bases.fields()
     while it.next(bases) is .Some(field) {
         let id = field.key_str()
         identifier(id)?
-        plan.ids.push(id.clone())
-        records.available.insert(move id, plan.bases.len())
-        plan.bases.push(baseline(field.value)?)
+        model.ids.push(id.clone())
+        records.available.insert(move id, model.bases.len())
+        model.bases.push(baseline(field.value)?)
     }
     let sets: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
     let used_sets: std.BTreeSet<str> = std.BTreeSet.new()
@@ -262,12 +264,12 @@ priv fn target_capabilities(root: std.json.DocNode, pages: u64, mut plan: Plan) 
             let id = text(shared)?
             let .Some(list) = sets.get_cloned(id) else { fail invalid("Unknown record set.") }
             let _ = used_sets.insert(id.clone())
-            region_capability(mut records, list, entry.get("baselineRefs"), cost, plan.bases, mut locators)?
+            region_capability(mut records, list, entry.get("baselineRefs"), cost, model.bases, mut locators)?
         } else {
             fields(entry, ["page", "marker", "records"])?
-            region_capability(mut records, member(entry, "records")?, .None, cost, plan.bases, mut locators)?
+            region_capability(mut records, member(entry, "records")?, .None, cost, model.bases, mut locators)?
         }
-        plan.pages[page].push(Area { id: move key, marker: move marker, target: owner.clone(), locators: move locators })
+        model.pages[page].push(Area { id: move key, marker: move marker, target: owner.clone(), locators: move locators })
         let old = out.get_cloned(owner) ?? Capability {}
         out.insert(move owner, Capability { stroke: old.stroke || cap.stroke, fill: old.fill || cap.fill })
     }

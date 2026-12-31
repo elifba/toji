@@ -2,7 +2,7 @@ namespace toji
 
 // Edits preserve execution order, but splitting one shared Form can renumber later calls.
 priv fn rebind(
-    content: x.pdf.Content, binding: BoundArea, area: Area, plan: Plan, mut changes: Changes,
+    content: x.pdf.Content, binding: BoundArea, area: Area, model: Manifest, mut changes: Changes,
 ) fails { Error } {
     let outer = content.marks[binding.outer]
     let counts: std.BTreeMap<(u64, str), u64> = std.BTreeMap.new()
@@ -42,8 +42,8 @@ priv fn rebind(
         }
         out.end_array()
         out.field_str("marker", loc.marker)
-        out.field_str("baseline", plan.ids[loc.base])
-        let fill = if loc.latent { "latent" } else if plan.bases[loc.base].fills { "existing" } else { "none" }
+        out.field_str("baseline", model.ids[loc.base])
+        let fill = if loc.latent { "latent" } else if model.bases[loc.base].fills { "existing" } else { "none" }
         out.field_str("fill", fill)
         out.end_object()
         if out.len() > MANIFEST_LIMIT { fail limit("Expanded record set exceeds 16 MiB.") }

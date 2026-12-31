@@ -57,12 +57,13 @@ priv fn check_fills(page: x.pdf.EditPage, paths: x.pdf.Paths, latent: std.BTreeS
 }
 
 priv fn check_area(
-    page: x.pdf.EditPage, content: x.pdf.Content, index: u64, area: Area, plan: Plan, unit: f64,
-    area_index: u64, changes: Changes, mut edits: PageEdits,
+    page: x.pdf.EditPage, content: x.pdf.Content, index: u64, area: Area, model: Manifest, unit: f64,
+    area_index: u64, changes: Changes, mut edits: PageEdits, mut summaries: Vec<Summary>,
 ) fails { Error } {
     let outer = content.marks[index]
     if !outer.balanced || !outer.empty_properties { fail invalid("Invalid region scope.") }
-    let .Some(selected) = plan.selected.get_cloned(area.target) else { fail invalid("Unbound target.") }
+    let .Some(selected) = model.selected.get_cloned(area.target) else { fail invalid("Unbound target.") }
+    let .Some(links) = model.bindings.get_view(area.target) else { fail invalid("Missing bindings.") }
     // The first step counts within the region. All later steps count within one Form.
     let counts: std.BTreeMap<(u64, str), u64> = std.BTreeMap.new()
     let frames: std.BTreeMap<(u64, str, u64), u64> = std.BTreeMap.new()
@@ -98,8 +99,11 @@ priv fn check_area(
         if n != found { fail invalid("Ambiguous or out-of-order paint marker.") }
         if !mark.empty_properties || mark.next != i + 1 { fail invalid("Invalid paint marker.") }
         let loc = area.locators[n]
-        let base = plan.bases[loc.base]
+        let base = model.bases[loc.base]
         let path = check_scope(page, mark, base, loc.latent, selected, unit)?
+        for (parameter, prop) in links {
+            observe(mut summaries[parameter], prop, base, loc.latent, page.index().to_u64(), unit, mark.graphics.matrix)?
+        }
         if loc.latent { let _ = edits.latent.insert(mark.first_path) }
         if !changes.targets.is_empty() { marks.push(i) }
         if update is .Some(next) {
@@ -116,17 +120,22 @@ priv fn check_area(
     if marks.len() > 0 { edits.areas.push(BoundArea { index: area_index, outer: index, marks: move marks }) }
 }
 
-priv fn traverse(doc: x.pdf.Document, mut draft: x.pdf.Draft, plan: Plan, mut changes: Changes) fails { Error } {
+priv fn traverse(
+    doc: x.pdf.Document, mut draft: x.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
+) -> Vec<Summary> fails { Error } {
+    let definitions = member(root, "parameters")?
+    let summaries: Vec<Summary> = []
+    for _ in 0..definitions.len() { summaries.push(Summary {}) }
     let pages = draft.pages()
     let visits = 65_536u64
-    for p in 0..plan.pages.len() {
+    for p in 0..model.pages.len() {
         let source = doc.pages().get(p.to_i64()) catch { e => fail pdf_error(e) }
         let unit = source.user_unit()
         let page = pages.get(p.to_i64()) catch { e => fail pdf_error(e) }
         let content = page.content() catch { e => fail pdf_error(e) }
         if content.frames.len() > visits { fail limit("Form traversal exceeds limit.") }
         visits -= content.frames.len()
-        let areas = plan.pages[p]
+        let areas = model.pages[p]
         let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
         for i in 0..areas.len() {
             let name = areas[i].marker
@@ -142,7 +151,7 @@ priv fn traverse(doc: x.pdf.Document, mut draft: x.pdf.Draft, plan: Plan, mut ch
             let .Some(i) = names.get_cloned(mark.property) else { continue }
             if index < end || !found.insert(i) { fail invalid("Nested or ambiguous region.") }
             end = mark.next
-            check_area(page, content, index, areas[i], plan, unit, i, changes, mut edits)?
+            check_area(page, content, index, areas[i], model, unit, i, changes, mut edits, mut summaries)?
         }
         if found.len() != areas.len() { fail invalid("Missing region.") }
         check_fills(page, content.paths, edits.latent)?
@@ -158,9 +167,11 @@ priv fn traverse(doc: x.pdf.Document, mut draft: x.pdf.Draft, plan: Plan, mut ch
             } else { false }
             if renamed {
                 for binding in edits.areas {
-                    rebind(after, binding, areas[binding.index], plan, mut changes)?
+                    rebind(after, binding, areas[binding.index], model, mut changes)?
                 }
             }
         }
     }
+    summarize(definitions, mut summaries)?
+    move summaries
 }

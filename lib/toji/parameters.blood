@@ -1,14 +1,13 @@
 namespace toji
 
 priv struct Bindings {
-    priv selected: std.BTreeMap<str, Choices>,
     priv targets: std.BTreeMap<str, Capability>,
     priv owners: std.BTreeSet<(str, str)>,
     priv used: std.BTreeSet<str>,
     priv semantics: std.BTreeMap<(str, str), Property>,
 }
 
-priv fn parameter(item: std.json.DocNode, mut bindings: Bindings) -> Schema fails { Error } {
+priv fn parameter(item: std.json.DocNode, mut bindings: Bindings, mut model: Manifest, index: u64) -> Schema fails { Error } {
     fields(item, ["schema", "binding"], ["value", "family", "key"])?
     let binding = member(item, "binding")?
     fields(binding, ["targets", "property"])?
@@ -25,10 +24,13 @@ priv fn parameter(item: std.json.DocNode, mut bindings: Bindings) -> Schema fail
         }
         if !eligible { fail invalid("No eligible records in target.") }
         if !bindings.owners.insert((id.clone(), name.clone())) { fail invalid("Conflicting parameter bindings.") }
-        let current = bindings.selected.get_cloned(id) ?? Choices {}
+        let links = model.bindings.get_cloned(id) ?? []
+        links.push((index, p))
+        model.bindings.insert(id.clone(), move links)
+        let current = model.selected.get_cloned(id) ?? Choices {}
         if p is .Width { current.width_bound = true }
         if item.get("value") is .Some(value) { select(mut current, p, value)? }
-        bindings.selected.insert(id.clone(), current)
+        model.selected.insert(id.clone(), current)
         let _ = bindings.used.insert(id.clone())
     }
     if item.get("family") is .Some(family) {
@@ -92,11 +94,10 @@ priv fn profiles(sets: std.json.DocNode, parameters: std.BTreeMap<str, Schema>) 
 }
 
 priv fn parameters(
-    root: std.json.DocNode, move targets: std.BTreeMap<str, Capability>,
-) -> std.BTreeMap<str, Choices> fails { Error } {
+    root: std.json.DocNode, move targets: std.BTreeMap<str, Capability>, mut model: Manifest,
+) fails { Error } {
     let bindings = Bindings {
         targets: move targets, owners: std.BTreeSet.new(), used: std.BTreeSet.new(), semantics: std.BTreeMap.new(),
-        selected: std.BTreeMap.new(),
     }
     let schemas: std.BTreeMap<str, Schema> = std.BTreeMap.new()
     let items = member(root, "parameters")?
@@ -104,7 +105,7 @@ priv fn parameters(
     while it.next(items) is .Some(field) {
         let id = field.key_str()
         identifier(id)?
-        let definition = parameter(field.value, mut bindings) catch {
+        let definition = parameter(field.value, mut bindings, mut model, schemas.len()) catch {
             e => {
                 let key = std.text.replace(std.text.replace(id, "~", "~0"), "/", "~1")
                 fail at_manifest(move e, "/parameters/$key")
@@ -127,5 +128,4 @@ priv fn parameters(
             }
         }
     }
-    std.mem.take(mut bindings.selected)
 }

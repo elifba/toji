@@ -131,10 +131,10 @@ priv fn request_error(move error: Error) -> Error {
 pub fn style(
     doc: x.pdf.Document, overrides: [u8], reset: Option<[u8]>,
 ) -> std.bytes.Bytes fails { Error } {
-    let plan = Plan { selected: std.BTreeMap.new() }
+    let model = Manifest { selected: std.BTreeMap.new() }
     let manifest = std.json.Doc.new()
-    if !read_plan(doc, mut manifest, mut plan)? {
-        fail Error { code: "missing-contract", message: "Styling needs a prepared PDF." }
+    if !load_manifest(doc, mut manifest, mut model)? || model.pages.len() == 0 {
+        fail Error { code: "missing-contract", message: "PDF has no editable Toji paint." }
     }
     let patch = std.json.Doc.new()
     let ids = std.json.Doc.new()
@@ -142,9 +142,9 @@ pub fn style(
     if reset is .Some(bytes) { parse(mut ids, bytes, "request", 1_048_576)? }
     let list: Option<std.json.DocNode> = if ids.is_empty() { .None } else { .Some(ids.root()) }
     let items = member(manifest.root(), "parameters")?
-    let changes = requested(items, plan, patch.root(), list) catch { e => fail request_error(move e) }
+    let changes = requested(items, model, patch.root(), list) catch { e => fail request_error(move e) }
     let draft = doc.draft() catch { e => fail pdf_error(e) }
-    traverse(doc, mut draft, plan, mut changes)?
+    let _ = traverse(doc, mut draft, model, mut changes, manifest.root())?
     if changes.values.is_empty() { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
     update_manifest(mut draft, manifest.root(), changes)?
     let result = draft.finish() catch { e => fail pdf_error(e) }

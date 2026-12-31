@@ -1,0 +1,112 @@
+namespace toji
+
+@derive(Copy, Eq)
+priv enum Sample {
+    Scalar(f64),
+    Hidden(bool),
+    Color(f64, f64, f64),
+    Unscaled(f64, f64, f64),
+}
+
+priv struct Summary {
+    priv pages: Vec<u64> = [],
+    priv first: Option<Sample> = .None,
+    priv mixed: bool = false,
+    priv value: Option<str> = .None,
+}
+
+priv fn color_sample(value: x.pdf.DeviceColor) -> Sample {
+    match value {
+        .Gray(n) => .Color(n, n, n),
+        .RGB(r, g, b) => .Color(r, g, b),
+    }
+}
+
+priv fn observe(
+    mut result: Summary, p: Property, base: Baseline, latent: bool, page: u64, unit: f64, matrix: x.pdf.Matrix,
+) fails { Error } {
+    let eligible = match p {
+        .Width | .StrokeColor | .StrokeOpacity => base.strokes,
+        .FillColor | .FillOpacity => base.fills || latent,
+        .Display => true,
+    }
+    if !eligible { return }
+    let count = result.pages.len()
+    if count == 0 || result.pages[count - 1] != page { result.pages.push(page) }
+    if result.mixed { return }
+    let s = base.style
+    let sample: Sample = match p {
+        .Width => {
+            let scale = uniform_scale(matrix)?
+            let mm = s.width * scale * unit * (25.4 / 72.0)
+            if !mm.is_finite() || (s.width > 0.0 && mm == 0.0) {
+                .Unscaled(s.width, scale, unit)
+            } else { .Scalar(mm) }
+        },
+        .Display => .Hidden(base.hidden),
+        .StrokeOpacity => .Scalar(s.stroke_alpha),
+        .FillOpacity => .Scalar(s.fill_alpha),
+        .StrokeColor => color_sample(s.stroke),
+        .FillColor => color_sample(s.fill),
+    }
+    if result.first is .Some(first) { result.mixed = first != sample } else { result.first = .Some(sample) }
+}
+
+priv fn spelling(schema: std.json.DocNode, canonical: str) -> str fails { Error } {
+    if schema.get("default") is .Some(value) {
+        let s = text(value)?
+        if std.text.eq_ignore_ascii_case(s, canonical) { return move s }
+    }
+    if schema.get("enum") is .Some(items) {
+        let it = items.elems()
+        while it.next(items) is .Some(value) {
+            let s = text(value)?
+            if std.text.eq_ignore_ascii_case(s, canonical) { return move s }
+        }
+    }
+    canonical.clone()
+}
+
+priv fn candidate(sample: Sample, schema: std.json.DocNode) -> Option<str> fails { Error } {
+    match sample {
+        .Unscaled(_, _, _) => .None,
+        .Hidden(hidden) => .Some(if hidden { "\"none\"" } else { "\"inline\"" }),
+        .Scalar(n) => .Some(decimal(n)?),
+        .Color(r, g, b) => {
+            let out = std.bytes.Bytes.new()
+            out.push_byte('#')
+            for n in [r, g, b] {
+                let v = (n * 255.0 + 0.5).to_u64()
+                if v.to_f64() / 255.0 != n { return .None }
+                out.push_hex(v, 2, .Upper)
+            }
+            let hex = std.bytes.to_str(out.view_of()) catch { _ => fail invalid("Invalid color bytes.") }
+            .Some(std.json.encode(spelling(schema, hex)?))
+        },
+    }
+}
+
+priv fn summarize(definitions: std.json.DocNode, mut results: Vec<Summary>) fails { Error } {
+    let it = definitions.fields()
+    for i in 0..results.len() {
+        let .Some(field) = it.next(definitions) else { fail invalid("Missing parameter.") }
+        let item = field.value
+        let definition = member(item, "schema")?
+        let p = property(text(member(member(item, "binding")?, "property")?)?)?
+        let .Some(first) = results[i].first else { fail invalid("Missing baseline.") }
+        if !results[i].mixed && candidate(first, definition)? is .Some(raw) {
+            let doc = std.json.Doc.parse(raw) catch { _ => fail invalid("Invalid baseline scalar.") }
+            let schema = read_schema(definition, p)?
+            if (try choice(schema, doc.root())) is .Ok(_) { results[i].value = .Some(raw.clone()) }
+        }
+        if definition.get("default") is .Some(expected) {
+            let valid = if results[i].value is .Some(raw) {
+                if numeric(p) { pdf_number(raw)? == real(expected)? } else { raw == std.json.encode(text(expected)?) }
+            } else { false }
+            if !valid {
+                let id = std.text.replace(std.text.replace(field.key_str(), "~", "~0"), "/", "~1")
+                fail at_manifest(invalid("Schema default disagrees with baseline."), "/parameters/$id/schema/default")
+            }
+        }
+    }
+}

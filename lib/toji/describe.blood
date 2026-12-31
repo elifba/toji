@@ -1,0 +1,92 @@
+namespace toji
+
+priv fn describe_pages(
+    mut out: std.json.Writer, count: u64, labels: [Option<str>], pages: Option<std.json.DocNode>, model: Manifest,
+) fails { Error } {
+    out.key("pages")
+    out.begin_array()
+    for i in 0..count {
+        out.begin_object()
+        if labels[i] is .Some(label) { out.field_str("label", label) }
+        if pages is .Some(items) {
+            let .Some(page) = items.at(i) else { fail invalid("Missing page.") }
+            copy_members(mut out, page, "preview")?
+            if page.get("preview") is .Some(value) {
+                let name = text(value)?
+                let .Some(size) = model.previews.get_cloned(name) else { fail invalid("Missing preview.") }
+                out.key("preview")
+                out.begin_object()
+                out.field_str("file", name)
+                out.field_u64("width", size.width.to_u64())
+                out.field_u64("height", size.height.to_u64())
+                out.end_object()
+            }
+        }
+        out.end_object()
+    }
+    out.end_array()
+}
+
+priv fn describe_parameters(mut out: std.json.Writer, items: std.json.DocNode, summaries: [Summary]) fails { Error } {
+    let it = items.fields()
+    for summary in summaries {
+        let .Some(field) = it.next(items) else { fail invalid("Missing parameter.") }
+        out.key(field.key_str())
+        out.begin_object()
+        out.key("parameter")
+        emit(mut out, raw_json(field.value)?)?
+        out.key("baseline")
+        out.begin_object()
+        if summary.mixed {
+            out.field_str("kind", "mixed")
+        } else if summary.value is .Some(value) {
+            out.field_str("kind", "uniform")
+            out.key("value")
+            emit(mut out, value)?
+        } else {
+            out.field_str("kind", "unrepresentable")
+            out.field_str("reason", "The original paint has no value in this parameter's domain.")
+        }
+        out.end_object()
+        out.key("pages")
+        out.begin_array()
+        for p in summary.pages { out.u64(p) }
+        out.end_array()
+        out.end_object()
+        if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
+    }
+}
+
+pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
+    let manifest = std.json.Doc.new()
+    let model = Manifest { selected: std.BTreeMap.new() }
+    let prepared = load_manifest(doc, mut manifest, mut model)?
+    let draft = doc.draft() catch { e => fail pdf_error(e) }
+    let labels = draft.labels(MANIFEST_LIMIT, 4096) catch { e => fail pdf_error(e) }
+    let count = doc.pages().len()
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("version", 1)
+    out.field_u64("pageCount", count)
+    let pages: Option<std.json.DocNode> = if prepared { manifest.root().get("pages") } else { .None }
+    describe_pages(mut out, count, labels, pages, model)?
+    out.key("parameters")
+    out.begin_object()
+    if prepared {
+        let changes = changeset()
+        let summaries = traverse(doc, mut draft, model, mut changes, manifest.root())?
+        describe_parameters(mut out, member(manifest.root(), "parameters")?, summaries)?
+    }
+    out.end_object()
+    if prepared {
+        for name in ["groups", "profileSets", "publication"] {
+            if manifest.root().get(name) is .Some(value) {
+                out.key(name)
+                emit(mut out, raw_json(value)?)?
+            }
+        }
+    }
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
+    out.finish_bytes()
+}
