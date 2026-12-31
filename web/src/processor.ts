@@ -30,15 +30,12 @@ export class Processor {
   private buffer?: string
   private sourceBytes?: Uint8Array
   private sourceIdentity = 0
-  private lastSource = false
   private previewInput?: Uint8Array
   private identity = 0
   private active?: {
     revision: number
     buffer?: string
     sourceBytes?: Uint8Array
-    sourceId?: number
-    lastSource?: boolean
     previewInput?: Uint8Array
     resolve: (result: Success) => void
     reject: (error: Error) => void
@@ -55,8 +52,6 @@ export class Processor {
       undefined,
       undefined,
       bytes,
-      sourceId,
-      true,
     ).then((result) => {
       if (!("description" in result)) throw new Error("The processor returned no Input description.")
       return result
@@ -74,20 +69,18 @@ export class Processor {
   ): Promise<Result> {
     if (this.active) return Promise.reject(new Error("A processing operation is already active."))
     const buffer = changes?.buffer && JSON.stringify(changes.buffer)
-    const keepSource = Boolean(changes && !buffer)
-    const reusedBuffer = Boolean(buffer && buffer === this.buffer)
-    const reusedSource = Boolean(keepSource && this.lastSource && this.sourceBytes === bytes)
-    const sourceId = keepSource ? (reusedSource ? this.sourceIdentity : ++this.sourceIdentity) : undefined
-    const input = reusedBuffer || reusedSource ? new ArrayBuffer(0) : bytes.slice().buffer
+    // A full no-op returns the transferred PDF itself, so it needs the original bytes.
+    const retain = changes && (buffer || changes.reset.length || Object.keys(changes.overrides).length)
+    const reuse = retain && this.sourceBytes === bytes && this.buffer === buffer
+    const sourceId = retain ? (reuse ? this.sourceIdentity : ++this.sourceIdentity) : undefined
+    const input = reuse ? new ArrayBuffer(0) : bytes.slice().buffer
     return this.send(
       { bytes: input, sourceId, changes },
       revision,
       [input],
       buffer,
       undefined,
-      keepSource ? bytes : undefined,
-      sourceId,
-      keepSource,
+      retain ? bytes : undefined,
     ).then(document)
   }
 
@@ -139,14 +132,11 @@ export class Processor {
     buffer?: string,
     previewInput?: Uint8Array,
     sourceBytes?: Uint8Array,
-    sourceId?: number,
-    lastSource = false,
   ): Promise<Success> {
     idle.delete(this)
     if (!("preview" in operation)) this.previewInput = undefined
     if (!("bytes" in operation) && !("opening" in operation)) {
       this.sourceBytes = undefined
-      this.lastSource = false
       this.buffer = undefined
     }
     if (!this.worker) {
@@ -161,7 +151,6 @@ export class Processor {
         if ("failure" in reply) {
           this.buffer = undefined
           this.sourceBytes = undefined
-          this.lastSource = false
           this.previewInput = undefined
           active.reject(new OperationError(reply.failure))
           if (idle.size > 0) this.dispose()
@@ -170,8 +159,6 @@ export class Processor {
         }
         this.buffer = active.buffer
         this.sourceBytes = active.sourceBytes
-        if (active.sourceId !== undefined) this.sourceIdentity = active.sourceId
-        this.lastSource = Boolean(active.lastSource)
         if (active.previewInput) this.previewInput = active.previewInput
         active.resolve(reply)
         idle.add(this)
@@ -186,7 +173,7 @@ export class Processor {
       )
     }
     return new Promise((resolve, reject) => {
-      this.active = { revision, resolve, reject, buffer, previewInput, sourceBytes, sourceId, lastSource }
+      this.active = { revision, resolve, reject, buffer, previewInput, sourceBytes }
       try {
         this.worker!.postMessage({ revision, ...operation }, transfers)
       } catch (error) {
@@ -207,7 +194,6 @@ export class Processor {
     idle.delete(this)
     this.buffer = undefined
     this.sourceBytes = undefined
-    this.lastSource = false
     this.previewInput = undefined
     this.worker?.terminate()
     this.worker = undefined

@@ -23,7 +23,6 @@ type ProcessorModule = {
 }
 
 let module: ProcessorModule | undefined
-let extracted: { input: string; pages: string; bytes: Uint8Array<ArrayBuffer> } | undefined
 let activeDoc:
   | { kind: "source" | "buffer" | "preview"; key: string | number; handle: number; bytes?: Uint8Array<ArrayBuffer> }
   | undefined
@@ -73,10 +72,6 @@ async function run(request: Request): Promise<Success> {
           ? new Uint8Array(request.bytes)
           : new Uint8Array(0)
   const selection = "bytes" in request ? request.changes?.buffer : undefined
-  if (!selection) extracted = undefined
-  const pages = selection ? JSON.stringify(selection.pages) : ""
-  const cached = Boolean(selection && extracted?.input === selection.input && extracted.pages === pages)
-  if (cached && extracted) bytes = extracted.bytes
   let provenance: Provenance | undefined
   let provenanceSize = 0
   let handle = activeDoc?.handle ?? 0
@@ -132,6 +127,20 @@ async function run(request: Request): Promise<Success> {
     styled.results.set(key, reused)
     return { ...reused.result, revision: request.revision, bytes: reused.result.bytes.slice(0) }
   }
+  function remember(reply: Result, metadataSize: number) {
+    if (!styleKey || !styleInput?.length) return
+    const size = reply.bytes.byteLength + encoder.encode(styleKey).length + metadataSize
+    if (styleInput.length + size > styleLimit) return
+    styled ??= { input: styleInput, results: new Map(), size: styleInput.length }
+    while (styled.results.size && (styled.results.size >= 4 || styled.size + size > styleLimit)) {
+      const first = styled.results.keys().next().value
+      if (first === undefined) break
+      styled.size -= styled.results.get(first)?.size ?? 0
+      styled.results.delete(first)
+    }
+    styled.results.set(styleKey, { result: { ...reply, bytes: reply.bytes.slice(0) }, size })
+    styled.size += size
+  }
   function open(): void {
     if (handle) return
     handle = wasm.read(bytes)
@@ -169,7 +178,7 @@ async function run(request: Request): Promise<Success> {
           kind: "source",
           key: sourceId,
           handle,
-          bytes: bytes.length <= styleLimit ? bytes.slice() : undefined,
+          bytes: bytes.length <= styleLimit ? bytes : undefined,
         }
         handle = 0
       }
@@ -216,62 +225,35 @@ async function run(request: Request): Promise<Success> {
         provenanceSize = composed.provenance.byteLength
         provenance = JSON.parse(decoder.decode(composed.provenance))
       })
-      let descriptionBytes: Uint8Array<ArrayBuffer> | undefined
-      try {
-        descriptionBytes = wasm.recentDescribe()
-      } catch {
-        open()
-        descriptionBytes = wasm.describe(handle)
-        close()
-      }
+      const descriptionBytes = wasm.recentDescribe()
       const description = JSON.parse(decoder.decode(descriptionBytes))
       const reply: Result = { revision: request.revision, bytes: bytes.buffer, description, provenance }
-      if (styleKey && styleInput) {
-        const size =
-          reply.bytes.byteLength + encoder.encode(styleKey).length + descriptionBytes.byteLength + provenanceSize
-        if (styleInput.length + size <= styleLimit) {
-          styled ??= { input: styleInput.slice(), results: new Map(), size: styleInput.length }
-          while (styled.results.size && (styled.results.size >= 4 || styled.size + size > styleLimit)) {
-            const first = styled.results.keys().next().value
-            if (first === undefined) break
-            const evicted = styled.results.get(first)
-            styled.size -= evicted?.size ?? 0
-            styled.results.delete(first)
-          }
-          styled.results.set(styleKey, { result: { ...reply, bytes: reply.bytes.slice(0) }, size })
-          styled.size += size
-        }
-      }
+      remember(reply, descriptionBytes.byteLength + provenanceSize)
       return reply
     }
     if (selection) {
-      const bufferKey = `${selection.input}:${pages}`
-      if (cached) {
-        if (!matchesActive("buffer", bufferKey)) {
-          if (handle) close()
-          open()
-        }
+      if (matchesActive("buffer", request.sourceId) && kept?.bytes) {
+        bytes = kept.bytes
       } else {
-        if (handle) close()
-        open()
-        bytes = wasm.extract(handle, pages)
         close()
-        extracted = { input: selection.input, pages, bytes }
+        open()
+        bytes = wasm.extract(handle, JSON.stringify(selection.pages))
+        close()
         open()
       }
       keepKind = "buffer"
-      keepKey = bufferKey
-      keepBytes = extracted?.bytes && extracted.bytes.length <= styleLimit ? extracted.bytes : undefined
+      keepKey = request.sourceId
+      keepBytes = bytes
     } else {
       if (!matchesActive("source", request.sourceId)) {
-        if (handle) close()
+        close()
         if (!bytes.length) throw new Error("The Input document is unavailable.")
         open()
       }
       if (request.sourceId !== undefined) {
         keepKind = "source"
         keepKey = request.sourceId
-        keepBytes = bytes.length > 0 ? (bytes.length <= styleLimit ? bytes.slice() : undefined) : kept?.bytes
+        keepBytes = bytes.length > 0 ? (bytes.length <= styleLimit ? bytes : undefined) : kept?.bytes
       }
     }
     let descriptionBytes: Uint8Array<ArrayBuffer>
@@ -292,17 +274,6 @@ async function run(request: Request): Promise<Success> {
           }
           return reused
         }
-      } else if (styled) {
-        const reused = styled.results.get(styleKey)
-        if (reused) {
-          styled.results.delete(styleKey)
-          styled.results.set(styleKey, reused)
-          if (keepKind && keepKey !== undefined) {
-            activeDoc = { kind: keepKind, key: keepKey, handle, bytes: keepBytes }
-            handle = 0
-          }
-          return { ...reused.result, revision: request.revision, bytes: reused.result.bytes.slice(0) }
-        }
       }
       bytes = wasm.style(handle, JSON.stringify(changes.overrides), JSON.stringify(changes.reset))
       descriptionBytes = wasm.recentDescribe()
@@ -318,27 +289,12 @@ async function run(request: Request): Promise<Success> {
     const description = JSON.parse(decoder.decode(descriptionBytes))
     const reply: Result = {
       revision: request.revision,
-      bytes: (bytes === extracted?.bytes ? bytes.slice() : bytes).buffer,
+      bytes: (bytes === keepBytes ? bytes.slice() : bytes).buffer,
       description,
       reference,
       provenance,
     }
-    if (styleKey && styleInput && styleInput.length > 0) {
-      const size =
-        reply.bytes.byteLength + encoder.encode(styleKey).length + descriptionBytes.byteLength + provenanceSize
-      if (styleInput.length + size <= styleLimit) {
-        styled ??= { input: styleInput.slice(), results: new Map(), size: styleInput.length }
-        while (styled.results.size && (styled.results.size >= 4 || styled.size + size > styleLimit)) {
-          const first = styled.results.keys().next().value
-          if (first === undefined) break
-          const evicted = styled.results.get(first)
-          styled.size -= evicted?.size ?? 0
-          styled.results.delete(first)
-        }
-        styled.results.set(styleKey, { result: { ...reply, bytes: reply.bytes.slice(0) }, size })
-        styled.size += size
-      }
-    }
+    remember(reply, descriptionBytes.byteLength)
     return reply
   } catch (error) {
     failed = true
@@ -378,7 +334,6 @@ self.addEventListener("message", async (event: MessageEvent<Request>) => {
       /* Discard trapped or partially initialized modules. */
     }
     module = undefined
-    extracted = undefined
     activeDoc = undefined
     styled = undefined
     reply = {

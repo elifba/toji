@@ -193,6 +193,7 @@
     {#if origin && "page" in page.content}
       <Pdf
         {...origin.preview.appearance(page.content.page)}
+        sourceId={origin.id}
         pageNumber={page.content.page + 1}
         size={origin.input.sizes[page.content.page]}
         thumbnail

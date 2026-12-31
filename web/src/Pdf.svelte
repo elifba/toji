@@ -52,6 +52,7 @@
   import type { Magnification } from "./Lens.svelte"
   let {
     pdf,
+    sourceId,
     page,
     pageNumber,
     name,
@@ -64,6 +65,7 @@
     error,
   }: {
     pdf: PDFDocumentProxy
+    sourceId?: string
     page: number
     pageNumber?: number
     name?: string
@@ -81,21 +83,19 @@
   let failure = $state("")
   let lensScale = $state(1)
   const ptPerMm = 72 / 25.4
-  let previous: { pdf: PDFDocumentProxy; page: number; pageNumber?: number } | undefined
+  let previous: { source: string | PDFDocumentProxy; page: number } | undefined
 
   function render(target: HTMLCanvasElement) {
     const document = pdf,
       number = page,
-      logicalNumber = pageNumber,
+      source = sourceId ?? document,
+      physical = pageNumber ?? number + 1,
       small = thumbnail,
       descriptor = preview,
       presetSize = knownSize ? { width: knownSize.width * ptPerMm, height: knownSize.height * ptPerMm } : undefined,
       previewKey = small && descriptor ? `preview:${descriptor.file}` : undefined
     const parent = target.parentElement!
-    const sameRef = previous?.pdf === document && previous.page === number && target.width > 0
-    const sameLogical =
-      !sameRef && logicalNumber !== undefined && previous?.pageNumber === logicalNumber && target.width > 0
-    const retained = sameRef || sameLogical
+    const retained = previous?.source === source && previous.page === physical && target.width > 0
     painted = retained
     rendering = true
     let disposed = false
@@ -117,10 +117,10 @@
         target.style.inlineSize = remembered?.width ?? "auto"
         target.style.blockSize = remembered?.height ?? "auto"
         paintBatched(() => {
-          if (disposed || drawn) return
+          if (disposed || drawn || !raster.width) return
           target.getContext("2d")!.drawImage(raster, 0, 0)
           drawn = raster
-          previous = { pdf: document, page: number, pageNumber: logicalNumber }
+          previous = { source, page: physical }
         })
       } else {
         target.width = 0
@@ -202,7 +202,7 @@
             )
             drawn = undefined
             completed = { fit, scale }
-            previous = { pdf: document, page: number, pageNumber: logicalNumber }
+            previous = { source, page: physical }
             painted = true
             return
           }
@@ -217,7 +217,7 @@
             drawn = raster
           }
           completed = { fit, scale }
-          previous = { pdf: document, page: number, pageNumber: logicalNumber }
+          previous = { source, page: physical }
           painted = true
           rendering = false
         }

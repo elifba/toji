@@ -273,6 +273,98 @@ test(
   },
 )
 
+test("A thumbnail only retains the same Source page across style refreshes", async () => {
+  const server = await serve()
+  const browser = await launch(chromium)
+  try {
+    const page = await browser.newPage()
+    await page.goto(server.resolvedUrls.local[0])
+    const result = await page.evaluate(async () => {
+      const { mount, unmount, tick, Pdf, fromStore, writable } = await import("/test/fixtures/preview.ts")
+      const { openPDF, releaseRasters } = await import("/src/pdf.ts")
+      const data = await (await fetch("/dolor.pdf")).arrayBuffer()
+      const tasks = await Promise.all([0, 1, 2].map(() => openPDF(new Uint8Array(data.slice(0)))))
+      const pdfs = await Promise.all(tasks.map((task) => task.promise))
+      const target = document.createElement("div")
+      document.body.append(target)
+      const revision = fromStore(writable(0))
+      const component = mount(Pdf, {
+        target,
+        props: {
+          get pdf() {
+            return pdfs[revision.current]
+          },
+          get sourceId() {
+            return revision.current < 2 ? "a" : "b"
+          },
+          page: 0,
+          pageNumber: 1,
+          thumbnail: true,
+          error: (message) => {
+            throw new Error(message)
+          },
+        },
+      })
+      try {
+        await tick()
+        const frame = target.querySelector(".thumbnail")
+        frame.style.cssText = "width:100px;height:150px"
+        while (frame.getAttribute("aria-busy") === "true") await new Promise(requestAnimationFrame)
+        const canvas = frame.querySelector("canvas")
+        const initial = canvas.width
+        revision.current = 1
+        await tick()
+        const retained = canvas.width
+        revision.current = 2
+        await tick()
+        return { initial, retained, replacement: canvas.width }
+      } finally {
+        await unmount(component)
+        pdfs.forEach(releaseRasters)
+        for (const task of tasks) await task.destroy()
+        target.remove()
+      }
+    })
+    assert.ok(result.initial > 0)
+    assert.equal(result.retained, result.initial)
+    assert.equal(result.replacement, 0)
+  } finally {
+    await browser.close()
+  }
+})
+
+test("A cancelled raster can restart immediately and follow its page to a new subset", async () => {
+  const server = await serve()
+  const browser = await launch(chromium)
+  try {
+    const page = await browser.newPage()
+    await page.goto(server.resolvedUrls.local[0])
+    const result = await page.evaluate(async () => {
+      const { acquireRaster, cachedRaster, migrateRasters, openPDF, releaseRasters } = await import("/src/pdf.ts")
+      const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
+      const pdf = await task.promise
+      const next = {}
+      const acquire = () => acquireRaster(pdf, 1, 0.1, 0.2, { width: 595, height: 842 }, document)
+      const cancelled = acquire()
+      cancelled.release()
+      const current = acquire()
+      try {
+        const raster = await current.promise
+        migrateRasters(pdf, next, (index) => (index === 1 ? 0 : undefined))
+        releaseRasters(pdf)
+        return raster.width > 0 && cachedRaster(next, 0, 0.1, 0.2) === raster && !cachedRaster(next, 0, 0.1)
+      } finally {
+        current.release()
+        releaseRasters(next)
+        await task.destroy()
+      }
+    })
+    assert.equal(result, true)
+  } finally {
+    await browser.close()
+  }
+})
+
 test("Overlapping preview generations release their own pages and never paint stale results", async () => {
   const server = await serve()
   let browser

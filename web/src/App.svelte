@@ -167,6 +167,7 @@
     if (!source || !("page" in content)) return { kind: "blank", size, padding: page.padding }
     return {
       kind: "pdf",
+      sourceId: source.id,
       ...source.preview.appearance(content.page),
       comparison: {
         pdf: source.input.pdf,

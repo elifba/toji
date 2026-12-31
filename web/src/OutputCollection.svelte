@@ -388,6 +388,7 @@
           >
             {#if pageOrigin && "page" in page.content}<Pdf
                 {...pageOrigin.preview.appearance(page.content.page)}
+                sourceId={pageOrigin.id}
                 pageNumber={page.content.page + 1}
                 name={editing.pageName(page.content)}
                 size={pageOrigin.input.sizes[page.content.page]}

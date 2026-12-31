@@ -79,6 +79,7 @@ function prepare() {
   } catch (error) {
     throw new Error(
       `Toji WASM package contains an invalid processor.wasm: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     )
   }
   for (const name of [

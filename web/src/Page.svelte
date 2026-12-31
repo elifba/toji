@@ -25,6 +25,7 @@
     | { kind: "blank"; padding: boolean }
     | {
         kind: "pdf"
+        sourceId?: string
         pdf: PDFDocumentProxy
         page: number
         comparison?: { pdf: PDFDocumentProxy; page: number; enabled: boolean }
@@ -189,6 +190,7 @@
     {#if sheet?.kind === "pdf" && document}
       <Pdf
         pdf={document}
+        sourceId={sheet.sourceId}
         page={renderedPage!}
         pageNumber={physicalPage! + 1}
         size={sheet.size}

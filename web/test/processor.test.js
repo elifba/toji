@@ -547,6 +547,45 @@ test("Style updates combine resets with overrides and preserve their immutable I
   }
 })
 
+test("Style and extraction reuse stay with the original Input", async () => {
+  const server = await serve()
+  const browser = await launch(chromium)
+  try {
+    const page = await browser.newPage()
+    await page.route("**/small.pdf", (route) => route.fulfill({ body: fixture({ count: 2 }) }))
+    await page.route("**/large.pdf", (route) =>
+      route.fulfill({ body: fixture({ count: 3, xmp: "<x>" + " ".repeat(16 * 1024 * 1024) + "</x>" }) }),
+    )
+    await page.goto(server.resolvedUrls.local[0])
+    const result = await page.evaluate(async () => {
+      const { Processor } = await import("/src/processor.ts")
+      const processor = new Processor()
+      try {
+        const small = new Uint8Array(await (await fetch("/small.pdf")).arrayBuffer())
+        const large = new Uint8Array(await (await fetch("/large.pdf")).arrayBuffer())
+        const changes = { overrides: { "guides-stroke-width": 0.4 }, reset: [] }
+        await processor.run(small, 1, changes)
+        await processor.open(large, 2)
+        const styled = await processor.run(large, 3, changes)
+        const subset = { overrides: {}, reset: [], buffer: { input: "book", pages: [2] } }
+        await processor.run(large, 4, subset)
+        let failure
+        try {
+          await processor.run(small, 5, subset)
+        } catch (error) {
+          failure = error.failure.record.code
+        }
+        return { count: styled.description.pageCount, failure }
+      } finally {
+        processor.dispose()
+      }
+    })
+    assert.deepEqual(result, { count: 3, failure: "invalid-request" })
+  } finally {
+    await browser.close()
+  }
+})
+
 test("Composition reuse preserves bytes, Provenance, and exact Input bindings", { timeout: 30000 }, async () => {
   const server = await serve()
   let browser
@@ -905,6 +944,9 @@ test(
             matchesFirst: first.description.parameters[sampleKey]?.parameter?.value === prof.overrides[sampleKey],
             matchesSecond: second.description.parameters[sampleKey]?.parameter?.value === alt.overrides[sampleKey],
             unchangedCount: unchanged.description.pageCount,
+            unchangedBytes:
+              unchanged.bytes.byteLength === bytes.length &&
+              new Uint8Array(unchanged.bytes).every((b, i) => b === bytes[i]),
             composedCount: composed.description.pageCount,
             matchesComposed:
               (composed.description.parameters[`s0:${sampleKey}`] ?? composed.description.parameters[sampleKey])
@@ -919,6 +961,7 @@ test(
         matchesFirst: true,
         matchesSecond: true,
         unchangedCount: 4,
+        unchangedBytes: true,
         composedCount: 1,
         matchesComposed: true,
       })

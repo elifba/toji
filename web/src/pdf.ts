@@ -215,26 +215,30 @@ export function cacheRaster(
   return true
 }
 
-export function migrateRasters(from: PDFDocumentProxy, to: PDFDocumentProxy, pageMap: Iterable<[number, number]>) {
+export function migrateRasters(
+  from: PDFDocumentProxy,
+  to: PDFDocumentProxy,
+  position: (page: number) => number | undefined,
+) {
   const source = rasters.get(from)
   if (!source || from === to) return
   let target = rasters.get(to)
-  for (const [oldPage, newPage] of pageMap) {
-    const prefix = `${oldPage}:`
-    for (const [key, entry] of source) {
-      if (!key.startsWith(prefix)) continue
-      const suffix = key.slice(prefix.length)
-      const nextKey = `${newPage}:${suffix}`
-      source.delete(key)
-      if (!target) rasters.set(to, (target = new Map()))
-      if (target.has(nextKey)) {
-        discard(entry)
-        continue
-      }
-      entry.pages = target
-      entry.key = nextKey
-      target.set(nextKey, entry)
+  for (const [key, entry] of source) {
+    // Embedded previews belong to the attachment in the original document.
+    if (key.startsWith("preview:")) continue
+    const end = key.indexOf(":")
+    const page = position(Number(key.slice(0, end)))
+    if (page === undefined) continue
+    const nextKey = page + key.slice(end)
+    if (!target) rasters.set(to, (target = new Map()))
+    if (target.has(nextKey)) {
+      discard(entry)
+      continue
     }
+    source.delete(key)
+    entry.pages = target
+    entry.key = nextKey
+    target.set(nextKey, entry)
   }
   if (!source.size) rasters.delete(from)
 }
@@ -320,6 +324,7 @@ export function acquireRaster(
       consumers,
       cancel() {
         cancelled = true
+        if (map.get(key) === entry) map.delete(key)
         active?.cancel()
         if (finished) cleanupTransient()
       },

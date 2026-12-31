@@ -11,10 +11,7 @@ type Displayed = { pdf: PDFDocumentProxy; description: Description; overrides: R
   | { kind: "full" }
   | { kind: "subset"; pages: readonly number[]; positions: ReadonlyMap<number, number> }
 )
-type Work =
-  | { kind: "idle" }
-  | { kind: "pending"; request: Render; queued: boolean }
-  | { kind: "failure"; error: string }
+type Work = { kind: "idle" } | { kind: "pending"; request: Render } | { kind: "failure"; error: string }
 type Host = {
   documents: Documents
   info: (text: string) => number
@@ -124,7 +121,6 @@ export class Preview {
     this.#counts = counts
     const needed = needsRender(source, counts, this.#render())
     if (needed && this.#work.kind === "pending" && !needsRender(source, counts, this.#work.request)) return
-    const queued = batch
     this.#cancel()
     if (!needed) {
       this.#work = { kind: "idle" }
@@ -132,13 +128,13 @@ export class Preview {
     }
     const request: Render = { overrides: { ...source.overrides }, pages: bufferPages(source, counts) }
     const revision = this.#revision
-    this.#work = { kind: "pending", request, queued }
+    this.#work = { kind: "pending", request }
     const statusRevision = this.#host.info("")
     this.#timer = setTimeout(
       () => {
         this.#timer = undefined
         const run = () => this.#run(revision, request, statusRevision)
-        if (queued) {
+        if (batch) {
           let advance: (() => void) | undefined
           const cancelled = new Promise<void>((resolve) => (advance = this.#advance = resolve))
           processing = processing.then(() =>
@@ -211,22 +207,7 @@ export class Preview {
         throw new Error("The styled PDF could not be inspected with the expected page count.")
       await verifyPDF(pdf)
       if (this.#disposed || revision !== this.#revision) return
-      const previous = this.#displayed
-      if (previous && previous.pdf !== this.#input.pdf && previous.pdf !== pdf) {
-        const nextPositions = pages ? new Map(pages.map((page, index) => [page, index])) : undefined
-        const pairs: [number, number][] = []
-        const count = this.#input.description.pageCount
-        for (let p = 0; p < count; p++) {
-          if (this.#pageChanged(p, previous.overrides, overrides)) continue
-          const oldIndex = previous.kind === "full" ? p : previous.positions.get(p)
-          const newIndex = nextPositions ? nextPositions.get(p) : p
-          if (oldIndex !== undefined && newIndex !== undefined) pairs.push([oldIndex, newIndex])
-        }
-        if (pairs.length) migrateRasters(previous.pdf, pdf, pairs)
-      }
-      this.#host.documents.add(pdf, task, { bytes: new Uint8Array(result.bytes), description: result.description })
-      this.#completed = pages ? undefined : result.bytes
-      this.#displayed = pages
+      const next: Displayed = pages
         ? {
             kind: "subset",
             pdf,
@@ -236,6 +217,17 @@ export class Preview {
             positions: new Map(pages.map((page, index) => [page, index])),
           }
         : { kind: "full", pdf, description: result.description, overrides }
+      const previous = this.displayed
+      if (previous.pdf !== this.#input.pdf) {
+        migrateRasters(previous.pdf, pdf, (index) => {
+          const page = previous.kind === "full" ? index : previous.pages[index]
+          if (page === undefined || this.#pageChanged(page, previous.overrides, overrides)) return
+          return next.kind === "full" ? page : next.positions.get(page)
+        })
+      }
+      this.#host.documents.add(pdf, task, { bytes: new Uint8Array(result.bytes), description: result.description })
+      this.#completed = pages ? undefined : result.bytes
+      this.#displayed = next
       this.#work = { kind: "idle" }
       this.#task = undefined
       this.#host.complete("Updated styles.", statusRevision)
