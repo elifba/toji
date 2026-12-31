@@ -36,6 +36,12 @@
     "xmp:metadatadate": "Metadata date",
     "toji:coverpage": "Cover page",
   }
+  function order(a: string, b: string) {
+    if (a === "Filename" || b === "Filename") return Number(b === "Filename") - Number(a === "Filename")
+    const left = a.toLowerCase(),
+      right = b.toLowerCase()
+    return left < right ? -1 : left > right ? 1 : a < b ? -1 : a > b ? 1 : 0
+  }
   const key = $props.id()
 </script>
 
@@ -85,7 +91,7 @@
     {#if fields}
       <table aria-label={`${title} details`}>
         <tbody>
-          {#each Object.keys(fields).sort() as field (field)}
+          {#each Object.keys(fields).sort(order) as field (field)}
             {@const keyName = field.toLowerCase()}
             <tr>
               <th scope="row">{Object.hasOwn(names, keyName) ? names[keyName] : field}</th>

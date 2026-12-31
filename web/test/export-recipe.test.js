@@ -37,6 +37,7 @@ test("Recipe details retain opaque metadata keys as literal labels", async () =>
       input.xmp = Object.fromEntries([
         ["__proto__", "Opaque prototype"],
         ["constructor", "Opaque constructor"],
+        ["DC:Title", "Example title"],
       ])
     await page.goto(server.resolvedUrls.local[0])
     await page.locator(".landing-recipe input").setInputFiles({
@@ -47,8 +48,12 @@ test("Recipe details retain opaque metadata keys as literal labels", async () =>
     const panel = page.getByRole("region", { name: "Choose your source PDFs", exact: true })
     await panel.locator(".binding-meta .guidance-trigger").first().click()
     const details = page.locator(".guidance:popover-open")
-    assert.deepEqual(await details.getByRole("rowheader").allTextContents(), ["__proto__", "constructor"])
-    assert.deepEqual(await details.getByRole("cell").allTextContents(), ["Opaque prototype", "Opaque constructor"])
+    assert.deepEqual(await details.getByRole("rowheader").allTextContents(), ["__proto__", "constructor", "Title"])
+    assert.deepEqual(await details.getByRole("cell").allTextContents(), [
+      "Opaque prototype",
+      "Opaque constructor",
+      "Example title",
+    ])
   } finally {
     await browser.close()
   }
@@ -1218,7 +1223,7 @@ test(
           const record = JSON.parse(bytes)
           const pages = record.parts.flatMap((part) => part.pages)
           assert.equal(pages.length, repeats + 1)
-          assert.ok(pages.slice(0, -1).every((page) => page.page === selector))
+          assert.ok(pages.slice(0, -1).every((item) => item.page === selector))
           assert.equal(pages.at(-1).page, "End")
 
           await openRecipe(bytes)
