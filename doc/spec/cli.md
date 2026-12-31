@@ -34,7 +34,9 @@ each take one value. Missing, unknown, or duplicate options fail with exit code 
 input. PDF output always requires an explicit destination. `style` and `reset` require prepared PDFs with editable
 paint. `verify` requires a Toji manifest and also accepts page metadata without editable paint. `describe`, `profiles`,
 `extract`, and `compose` also accept ordinary PDFs. An invalid embedded contract remains an error. It does not become an
-ordinary-PDF fallback. Version output uses software `version`, integer `contract`, and dependency version fields.
+ordinary-PDF fallback. Version output includes software `version`, integer `contract`, and dependency versions. The
+`blood` field identifies the pinned toolchain. The `veinSha256` field identifies the Vein sources and dependency lock
+used for the build.
 
 `verify` assesses one PDF's contract and supported contexts without changing it. It does not establish preservation
 against an earlier PDF. Independent input/output comparisons establish preservation. A processor failure produces
