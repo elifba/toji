@@ -1,6 +1,16 @@
 // Checks Page frames, headings, and controls across viewports.
 
-import { setup, selectPane, tab, image, captureLayout, fixture, paneButton, pagePosition } from "./browser.js"
+import {
+  setup,
+  selectPane,
+  tab,
+  image,
+  captureLayout,
+  fixture,
+  paneButton,
+  pagePosition,
+  waitForWorkspaceLayout,
+} from "./browser.js"
 import { engines, launch } from "./browsers.js"
 import assert from "node:assert/strict"
 import test from "node:test"
@@ -488,8 +498,8 @@ test("Page controls retain space and alignment with wide fonts and enlarged mobi
           },
           { font, text },
         )
-        const views = page.locator(".mobile-workspace-tabs")
-        await selectPane(views.getByRole("button", { name: "Output", exact: true }))
+        await waitForWorkspaceLayout(page)
+        await selectPane(paneButton(page, "Output"))
         assert.equal(
           await aligned(output),
           true,
