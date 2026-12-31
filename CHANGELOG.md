@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- Count each Input instance against the shared limits when several instances use the same PDF in a Recipe.
+- Reject a Recipe if the generated Plan or aligned Recipe exceeds the JSON item limit.
 - Apply the shared traversal limit to form fields and expanded Plan pages. Report the Input instance for invalid source
   definitions.
 - Read PNG previews in PDF attachments that use the ASCIIHex filter.

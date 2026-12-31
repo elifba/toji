@@ -8,7 +8,7 @@ priv struct Review {
 }
 
 priv fn check_choices(
-    mut review: Review, root: std.json.DocNode, id: str, index: PageIndex, manifest: std.json.Doc,
+    mut review: Review, root: std.json.DocNode, id: str, index: PageIndex, manifest: std.json.Doc, cost: Budget,
 ) fails { Error } {
     let options = style_options(manifest)?
     let sources = member(root, "sources")?
@@ -17,7 +17,11 @@ priv fn check_choices(
     while it.next(sources) is .Some(field) {
         if text(member(field.value, "input")?)? != id { continue }
         let name = field.key_str()
-        let intent = resolve_styles(field.value, "/sources/${pointer(name)}", options)?
+        let path = "/sources/${pointer(name)}"
+        if !selected.is_empty() {
+            charge_validation(mut review.budget, cost) catch { e => fail at_request(move e, path) }
+        }
+        let intent = resolve_styles(field.value, path, options)?
         let _ = selected.insert(name.clone())
         review.styles.insert(move name, move intent)
     }
@@ -55,8 +59,14 @@ priv fn align_reference(
 }
 
 priv fn assess(
-    mut review: Review, root: std.json.DocNode, id: str, doc: x.pdf.Document, manifest: std.json.Doc,
-) -> str fails { Error } {
+    mut review: Review, root: std.json.DocNode, id: str, doc: x.pdf.Document, mut manifest: std.json.Doc, mut model: Manifest,
+) -> (str, Budget) fails { Error } {
+    let before = review.budget
+    let _ = validate_model(doc, mut manifest, mut model, mut review.budget)?
+    let cost = Budget {
+        bytes: before.bytes - review.budget.bytes, visits: before.visits - review.budget.visits,
+        locators: before.locators - review.budget.locators,
+    }
     let path = "/inputs/${pointer(id)}"
     let original = member(member(root, "inputs")?, id)?
     let index = PageIndex { count: doc.pages().len() }
@@ -70,7 +80,7 @@ priv fn assess(
     out.end_object()
     out.key("diagnostics")
     out.begin_array()
-    let state = match try check_choices(mut review, root, id, index, manifest) {
+    let state = match try check_choices(mut review, root, id, index, manifest, cost) {
         .Ok(_) => compare_reference(mut out, original, current, path, index.unique)?,
         .Err(error) => {
             diagnostic(mut out, error.code, error.message, error.location, ("", ""), error.source)?
@@ -82,7 +92,7 @@ priv fn assess(
     out.end_object()
     align_reference(mut review.aligned, id, current, original, state == "ready")?
     review.pages.insert(id.clone(), move index)
-    out.finish()
+    (out.finish(), cost)
 }
 
 pub fn check_recipe_input(
@@ -94,8 +104,8 @@ pub fn check_recipe_input(
     }
     let review = Review {}
     let manifest = std.json.Doc.new()
-    let _ = read_manifest(doc, mut manifest)?
-    let record = assess(mut review, json.root(), id, doc, manifest)?
+    let model = Manifest { selected: std.BTreeMap.new() }
+    let (record, _) = assess(mut review, json.root(), id, doc, mut manifest, mut model)?
     std.bytes.Bytes.from_vec(std.bytes.of_str(record))
 }
 
@@ -122,13 +132,7 @@ priv fn assess_bytes(
     errdefer doc.close()
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
-    let before = review.budget
-    let _ = validate_model(doc, mut manifest, mut model, mut review.budget)?
-    let cost = Budget {
-        bytes: before.bytes - review.budget.bytes, visits: before.visits - review.budget.visits,
-        locators: before.locators - review.budget.locators,
-    }
-    let result = assess(mut review, root, input.id, doc, manifest)?
+    let (result, cost) = assess(mut review, root, input.id, doc, mut manifest, mut model)?
     let bytes = if manifest.is_empty() { std.bytes.Bytes.new() } else { std.bytes.Bytes.from_vec(manifest.raw().to_vec()) }
     bound.push(Bound { input: index, doc: move doc, manifest: move bytes, model: move model, cost })
     move result
@@ -303,14 +307,17 @@ pub fn resolve_bound(request: [u8], inputs: [Input], force: bool, mut bound: Vec
         }
     }
     plan.end_array()
-    visit(mut review.budget, expanded)?
+    visit(mut review.budget, expanded) catch { e => fail at_request(move e, "/parts") }
     if root.get("metadata") is .Some(meta) {
         let _ = document_metadata(meta, expanded) catch { e => fail at_request(move e, "/metadata") }
         plan.key("metadata")
         emit(mut plan, raw_json(meta)?)?
     }
     plan.end_object()
-    if plan.len() > 1_048_576 || intent.len() > 1_048_576 { fail limit("Plan or intent exceeds 1 MiB.") }
+    // Expansion and explicit Part defaults can push a valid Recipe past the Plan item limit.
+    let checked = std.json.Doc.new()
+    parse(mut checked, plan.view_of(), "request", 1_048_576) catch { e => fail request_error(move e) }
+    if intent.len() > 1_048_576 { fail limit("Intent exceeds 1 MiB.") }
     if required && !force {
         fail Error {
             code: "review-required", message: "Review the changed Recipe Inputs before explicitly accepting them.",
@@ -322,7 +329,7 @@ pub fn resolve_bound(request: [u8], inputs: [Input], force: bool, mut bound: Vec
     review.aligned.end_object()
     section(mut aligned, "inputs", review.aligned)?
     aligned.end_object()
-    if aligned.len() > MANIFEST_LIMIT { fail limit("Aligned Recipe exceeds 16 MiB.") }
+    parse(mut checked, aligned.view_of(), "request", MANIFEST_LIMIT) catch { e => fail request_error(move e) }
     Resolution {
         plan: plan.finish_bytes(), intent: intent.finish_bytes(), aligned: aligned.finish_bytes(),
         checks: std.bytes.Bytes.from_vec(std.bytes.of_str(checks)),

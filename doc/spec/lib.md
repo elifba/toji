@@ -181,7 +181,8 @@ Form/attachment/field/Plan visit budget.
 
 Each expanded Plan page uses one visit, including Blanks and Padding. Field visits include the input field tree, widget
 copies, parent fields, calculation order entries and the field tree in the reopened output. All Input instances share
-the budget. Recipe resolution carries the remaining budget into composition.
+the budget. Recipe resolution and composition count validation once per Input instance, even when instances share a
+validated PDF.
 
 Locator accounting counts each shared-array occurrence, including repeated Input instance and completed-result
 validation. For each occurrence, it counts UTF-8 region, target, and resolved baseline IDs, paint marker, fill
@@ -561,8 +562,8 @@ instance ID to `profiles`, a local profile-set-ID-to-profile-ID map, and `edits`
 local parameter IDs. Equal-valued edits and null baseline resets retain their explicit intent.
 
 Hosts use the checks, intent, and aligned Recipe for further editing and export. Composition uses the Plan. Resolution
-returns only JSON records. Missing or extra bindings fail. Errors keep original Recipe pointers and structured PDF
-diagnostics.
+returns only JSON records. The resolver applies the JSON limits to the generated Plan and aligned Recipe separately.
+Missing or extra bindings fail. Errors keep original Recipe pointers and structured PDF diagnostics.
 
 The resolver uses the description from each validated Document in the bindings. It validates the PDF bytes of other
 bindings during assessment. `toji apply` reads each bound file once and shares its validated Document between resolution

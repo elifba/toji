@@ -27,12 +27,14 @@ module Toji
         "inputs" => {"input" => {"sha256" => Digest::SHA256.file(@source).hexdigest}},
         "sources" => {"a" => {"input" => "input"}, "b" => {"input" => "input"}}
       )
-      failure = command(
-        @cli, "apply", write("fields.json", recipe), "--inputs", file("inputs.json"), "--output", file("fields.pdf"),
-        ok: false
-      )
-      assert_equal("limit-exceeded", JSON.parse(failure.stderr)["code"])
-      refute_path_exists(file("fields.pdf"))
+      recipe_path = write("fields.json", recipe)
+      %w[resolve align apply].each do |operation|
+        output = operation == "resolve" ? [] : ["--output", file("fields.out")]
+        failure = command(@cli, operation, recipe_path, "--inputs", file("inputs.json"), *output, ok: false)
+        assert_equal("limit-exceeded", JSON.parse(failure.stderr)["code"])
+        assert_empty(failure.stdout)
+        refute_path_exists(file("fields.out"))
+      end
     end
 
     def test_shared_input_byte_limit_counts_bindings_once

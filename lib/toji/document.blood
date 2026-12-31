@@ -22,6 +22,14 @@ priv fn visit(mut budget: Budget, count: u64) fails { Error } {
     budget.visits -= count
 }
 
+// A cached validation still counts once for each independent Input instance.
+priv fn charge_validation(mut budget: Budget, cost: Budget) fails { Error } {
+    consume(mut budget, cost.bytes)?
+    visit(mut budget, cost.visits)?
+    if cost.locators > budget.locators { fail limit("Expanded paint locators exceed 128 MiB.") }
+    budget.locators -= cost.locators
+}
+
 @derive(Show)
 pub struct Error {
     pub code: str,

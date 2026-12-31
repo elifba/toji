@@ -610,6 +610,31 @@ module Toji
       end
     end
 
+    def test_resolution_checks_expanded_plan_item_count
+      part = {"pages" => [{"blank" => {"width" => 80, "height" => 100}}]}
+      recipe = {"version" => 1, "inputs" => {}, "sources" => {}, "parts" => Array.new(8_000, part)}
+      failure = command("resolve", write("many-parts.json", recipe), status: 1)
+      assert_equal("limit-exceeded", JSON.parse(failure.stderr)["code"])
+      assert_empty(failure.stdout)
+    end
+
+    def test_alignment_checks_item_limit_after_adding_references
+      recipe = record
+      recipe["inputs"]["book"]["xmp"] = (1..8).to_h { [it.to_s, "x"] }
+      recipe["parts"].first.merge!("copies" => 1, "front" => false)
+      part = {"pages" => [{"blank" => {"width" => 80, "height" => 100}}], "copies" => 1, "front" => false}
+      # The Recipe has exactly 50,000 items before alignment adds the page count.
+      recipe["parts"].concat(Array.new(6_247, part))
+      path = write("full.json", recipe)
+      failure = command("align", path, "--root", @directory, "--output", @output, status: 1)
+      assert_equal("limit-exceeded", JSON.parse(failure.stderr)["code"])
+      refute_path_exists(@output)
+
+      recipe["parts"].pop
+      command("align", write("smaller.json", recipe), "--root", @directory, "--output", @output)
+      command("resolve", @output, "--root", @directory)
+    end
+
     def test_plan_byte_limit_precedes_review_acceptance
       recipe = record
       recipe["inputs"]["book"]["sha256"] = "0" * 64

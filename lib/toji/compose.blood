@@ -158,11 +158,7 @@ priv fn compose_source(
         let item: view Bound = bound[i]
         if item.input != source.input { continue }
         if !std.bytes.eq(item.doc.bytes(), bytes) { fail invalid("Recipe binding changed.") }
-        // A cached validation still counts once for each independent Input instance.
-        consume(mut result.budget, item.cost.bytes)?
-        visit(mut result.budget, item.cost.visits)?
-        if item.cost.locators > result.budget.locators { fail limit("Expanded paint locators exceed 128 MiB.") }
-        result.budget.locators -= item.cost.locators
+        charge_validation(mut result.budget, item.cost)?
         let manifest = std.json.Doc.new()
         if item.manifest.len() > 0 {
             // The session owns validated bytes. JSON views stay local to this operation.
