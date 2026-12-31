@@ -1,0 +1,30 @@
+namespace engine
+
+test "failed operations leave the active document open and retired handles stay invalid" {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let doc = draft.finish()?
+    defer doc.close()
+    let session = create()
+    assert session != 0
+    defer destroy(session)
+    let id = read(session, doc.bytes())
+    assert id != 0
+    assert read(session, doc.bytes()) == 0
+    assert status(session) == 2
+    extract(session, id, "[5]")
+    assert status(session) == 1
+    fingerprint(session, id)
+    assert status(session) == 0
+    let digest = [0u8; 64]
+    assert copy(session, false, mut digest) == 64
+    assert std.bytes.eq(digest, toji.fingerprint(doc))
+    close(session, id)
+    let next = read(session, doc.bytes())
+    assert next > id
+    close(session, id)
+    assert status(session) == 2
+    describe(session, next)
+    assert status(session) == 0
+}

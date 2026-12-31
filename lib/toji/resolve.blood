@@ -102,8 +102,7 @@ pub fn check_recipe_input(
 }
 
 priv fn assess_bytes(mut review: Review, root: std.json.DocNode, input: Input) -> str fails { Error } {
-    let data = std.bytes.Bytes.from_vec(input.bytes.view_of().to_vec())
-    let doc = x.pdf.open(move data) catch { e => fail pdf_error(e) }
+    let doc = open_pdf(input.bytes.view_of())?
     defer doc.close()
     assess(mut review, root, input.id, doc)?
 }

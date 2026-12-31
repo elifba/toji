@@ -88,3 +88,31 @@ pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails 
     }
     true
 }
+
+pub fn open_pdf(bytes: [u8]) -> x.pdf.Document fails { Error } {
+    if bytes.len() > PDF_LIMIT { fail limit("Input PDF exceeds 128 MiB.") }
+    x.pdf.open(std.bytes.Bytes.from_vec(bytes.to_vec())) catch { e => fail pdf_error(e) }
+}
+
+pub fn input_id(bytes: [u8]) -> str fails { Error } {
+    if bytes.len() > 4096 { fail limit("Input ID exceeds 4096 bytes.") }
+    let id = std.bytes.to_str(bytes) catch { _ => fail request_error(invalid("Invalid UTF-8 Input ID.")) }
+    identifier(id) catch { e => fail request_error(move e) }
+    move id
+}
+
+pub fn preview(doc: x.pdf.Document, page: f64) -> std.bytes.Bytes fails { Error } {
+    if !page.is_finite() || page < 0.0 || page >= doc.pages().len().to_f64() || page.floor() != page {
+        fail request_error(invalid("Preview page must be a physical page index."))
+    }
+    let files = doc.attachments() catch { e => fail attachment_error(e) }
+    let .Some(bytes) = manifest_bytes(files)? else { return std.bytes.Bytes.new() }
+    let json = std.json.Doc.new()
+    parse(mut json, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
+    let pages = member(json.root(), "pages")?
+    let .Some(item) = pages.at(page.to_u64()) else { fail invalid("Missing page.") }
+    let .Some(name) = item.get("preview") else { return std.bytes.Bytes.new() }
+    let image = checked_file(files, text(name)?, "image/png", PDF_LIMIT)?
+    let _ = png(image.view_of())?
+    move image
+}

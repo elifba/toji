@@ -153,7 +153,7 @@ priv fn compose_source(
     mut pages: Vec<OutputPage>, single: bool,
 ) -> Option<std.bytes.Bytes> fails { Error } {
     let bytes = inputs[source.input].bytes.view_of()
-    let doc = x.pdf.open(std.bytes.Bytes.from_vec(bytes.to_vec())) catch { e => fail pdf_error(e) }
+    let doc = open_pdf(bytes)?
     defer doc.close()
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
