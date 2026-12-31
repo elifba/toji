@@ -3,5 +3,5 @@ Package {
     src: "."
     caps: []
     ffi: Ffi { symbols: ["toji_package"] }
-    deps: [Dep { name: "x.pdf" }]
+    deps: [Dep { name: "x.pdf" }, Dep { name: "toji" }]
 }

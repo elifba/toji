@@ -1,0 +1,111 @@
+namespace toji
+
+priv fn sheet(name: str, mime: str, json: str) -> x.pdf.Document fails { x.pdf.Error } {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    if name.len() != 0 {
+        let files = draft.attachments()
+        files.add(name, mime, std.bytes.Bytes.from_vec(std.bytes.of_str(json)))?
+    }
+    draft.finish()?
+}
+
+test "read the manifest only from a matching file specification" {
+    let data = "{\"version\":1,\"pages\":[{\"name\":\"One\"}],\"parameters\":{},\"baselines\":{},\"regions\":{},\"targets\":{}}"
+    let doc = sheet("toji.json", "application/json", data)?
+    defer doc.close()
+    let json = std.json.Doc.new()
+    assert read_manifest(doc, mut json)?
+    assert std.bytes.eq(json.raw(), data)
+    let other = sheet("other.json", "application/json", data)?
+    defer other.close()
+    assert !read_manifest(other, mut json)?
+    assert json.is_empty()
+    let wrong = sheet("toji.json", "text/plain", data)?
+    defer wrong.close()
+    assert (try read_manifest(wrong, mut json)) is .Err(_)
+}
+
+test "manifest syntax, escaped duplicates and page counts are strict" {
+    let json = std.json.Doc.new()
+    for bad in [
+        "{\"version\":1,\"pages\":[]}", "{\"version\":1,\"pages\":[{},{}]}",
+        "{\"version\":1,\"\\u0076ersion\":1,\"pages\":[{}]}",
+        "{\"version\":1,\"pages\":[{\"name\":\"\\ud800\"}]}",
+        "{\"version\":1,\"pages\":[{\"name\":\"x\",\"name\":\"y\"}]}",
+        "{\"version\":1,\"pages\":[{}]} []",
+    ] {
+        let doc = sheet("toji.json", "application/json", bad)?
+        defer doc.close()
+        assert (try read_manifest(doc, mut json)) is .Err(_)
+    }
+}
+
+test "repeated preview references, PNG checksums and missing files" {
+    let encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
+    let bytes = std.enc.base64_decode_vec(encoded, .Standard)?
+    assert png(bytes)? == Dimensions { width: 1, height: 1 }
+    let body = "{\"version\":1,\"pages\":[{\"preview\":\"p.png\"},{\"preview\":\"p.png\"}],\"parameters\":{},\"baselines\":{},\"regions\":{},\"targets\":{}}"
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    for _ in 0..2 {
+        let _ = pages.add_blank(x.pdf.Size { width: 200.0, height: 200.0 })?
+    }
+    let files = draft.attachments()
+    files.add("toji.json", "application/json", std.bytes.Bytes.from_vec(std.bytes.of_str(body)))?
+    let source = draft.finish()?
+    defer source.close()
+    let json = std.json.Doc.new()
+    let .Err(error) = try read_manifest(source, mut json) else { fail invalid("Missing preview accepted.") }
+    assert error.location == "/pages/0/preview"
+    let next = source.draft()?
+    let edits = next.attachments()
+    edits.add("p.png", "image/png", std.bytes.Bytes.from_vec(bytes.clone()))?
+    let ready = next.finish()?
+    defer ready.close()
+    assert read_manifest(ready, mut json)?
+    bytes[30] ^= 1
+    assert (try png(bytes)) is .Err(_)
+}
+
+test "metadata-only pages check normalized keys and preserve literal tags" {
+    let doc = std.json.Doc.new()
+    for bad in ["{\"name\":\"\\u00a0\"}", "{\"tags\":[\"g\",\"g\"]}", "{\"name\":\"a\\tb\"}", "{\"notes\":true}"] {
+        parse(mut doc, bad, "manifest", 4096)?
+        assert (try page_metadata(doc.root())) is .Err(_)
+    }
+    parse(mut doc, "{\"tags\":[\"A\",\"a\",\" a \"]}", "manifest", 4096)?
+    page_metadata(doc.root())?
+}
+
+test "schema bounds intersect enums and distinguish adjacent finite values" {
+    let doc = std.json.Doc.new()
+    for bad in [
+        "{\"type\":\"number\",\"minimum\":0.5,\"exclusiveMaximum\":0.5}",
+        "{\"type\":\"number\",\"exclusiveMinimum\":1}",
+        "{\"type\":\"number\",\"enum\":[0,-0]}",
+        "{\"type\":\"number\",\"enum\":[0,0.5],\"minimum\":0.6}",
+        "{\"type\":\"number\",\"enum\":[0,0.5],\"default\":0.2}",
+    ] {
+        parse(mut doc, bad, "manifest", 4096)?
+        assert (try read_schema(doc.root(), .FillOpacity)) is .Err(_)
+    }
+    parse(mut doc, "{\"type\":\"number\",\"enum\":[0,0.5],\"minimum\":0.2,\"default\":0.5}", "manifest", 4096)?
+    let schema = read_schema(doc.root(), .FillOpacity)?
+    parse(mut doc, "0", "request", 4096)?
+    assert (try choice(schema, doc.root())) is .Err(_)
+}
+
+test "baseline paint keeps PDF numbers and rejects unsupported grammar" {
+    assert pdf_number("+.2000000000000000000")? == 0.2
+    for bad in [".", "2e0", " 2", "+-2", "1.2.3", "0 %zero"] {
+        assert (try pdf_number(bad)) is .Err(_)
+    }
+    let body = "{\"width\":\".2\",\"stroke\":{\"operator\":\"G\",\"operands\":[\"1\"]},\"fill\":{\"operator\":\"g\",\"operands\":[\"0\"]},\"paint\":\"B*\",\"fillRule\":\"evenodd\",\"display\":\"inline\",\"strokeOpacity\":\"1\",\"fillOpacity\":\".5\"}"
+    let json = std.json.Doc.new()
+    parse(mut json, body, "manifest", 4096)?
+    assert baseline(json.root())?.fills
+    parse(mut json, std.text.replace(body, "evenodd", "nonzero"), "manifest", 4096)?
+    assert (try baseline(json.root())) is .Err(_)
+}

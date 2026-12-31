@@ -1,0 +1,78 @@
+namespace toji
+
+pub const PDF_LIMIT: u64 = 128 * 1024 * 1024
+pub const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024
+priv const MANIFEST: str = "toji.json"
+
+@derive(Show)
+pub struct Error {
+    pub code: str,
+    pub message: str,
+    pub source: str = "",
+    pub location: str = "",
+}
+
+priv fn invalid(message: str) -> Error { Error { code: "invalid-contract", message: message.clone() } }
+priv fn limit(message: str) -> Error { Error { code: "limit-exceeded", message: message.clone() } }
+
+priv fn pdf_error(e: x.pdf.Error) -> Error {
+    match e {
+        .Limit { reason, .. } => limit(reason),
+        .Unsupported { feature, .. } => Error { code: "unsupported-context", message: feature.clone() },
+        .Malformed { reason, .. } => Error { code: "pdf-syntax", message: reason.clone() },
+        .Invalid { reason } => invalid(reason),
+        .Missing { .. } => invalid("Missing attachment."),
+        .BadIndex { .. } => invalid("Invalid page index."),
+    }
+}
+
+priv fn attachment_error(e: x.pdf.Error) -> Error {
+    let error = pdf_error(e)
+    if error.code == "limit-exceeded" { return move error }
+    invalid(error.message)
+}
+
+priv fn checked_file(
+    files: x.pdf.Attachments, name: str, mime: str, max_bytes: u64,
+) -> std.bytes.Bytes fails { Error } {
+    let names = files.file_names(name) catch { e => fail attachment_error(e) }
+    if names.file != .Some(name.clone()) || names.unicode != .Some(name.clone()) {
+        fail invalid("Attachment names do not match the key.")
+    }
+    let stream = files.info(name) catch { e => fail attachment_error(e) }
+    if !stream.paired { fail invalid("Attachment requires both F and UF streams.") }
+    if stream.media_type != .Some(mime.clone()) { fail invalid("Wrong attachment media type.") }
+    files.get(name, max_bytes) catch { e => fail attachment_error(e) }
+}
+
+priv fn manifest_bytes(files: x.pdf.Attachments) -> Option<std.bytes.Bytes> fails { Error } {
+    let keys = files.names()
+    let found = false
+    for key in keys {
+        let names = files.file_names(key) catch { e => fail attachment_error(e) }
+        let referenced = names.file == .Some(MANIFEST) || names.unicode == .Some(MANIFEST)
+        if (key == MANIFEST) != referenced { fail invalid("Inconsistent Toji attachment declaration.") }
+        if key == MANIFEST { found = true }
+    }
+    if !found { return .None }
+    .Some(checked_file(files, MANIFEST, "application/json", MANIFEST_LIMIT)?)
+}
+
+pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails { Error } {
+    json.reset()
+    if doc.bytes().len() > PDF_LIMIT { fail limit("Input PDF exceeds 128 MiB.") }
+    let count = doc.pages().len()
+    if count == 0 { fail Error { code: "pdf-syntax", message: "PDF has no pages." } }
+    if count > 10_000 { fail limit("Pages exceed 10000.") }
+    let files = doc.attachments() catch { e => fail attachment_error(e) }
+    let .Some(bytes) = manifest_bytes(files)? else { return false }
+    parse(mut json, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
+    let remaining = 512u64 * 1024 * 1024 - bytes.len()
+    check_manifest(json.root(), files, count, mut remaining) catch {
+        e => {
+            if e.source.len() != 0 { fail move e }
+            fail at_manifest(move e, "")
+        }
+    }
+    true
+}

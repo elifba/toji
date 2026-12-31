@@ -1,0 +1,140 @@
+namespace toji
+
+@derive(Copy, Eq)
+priv enum Property { Width, StrokeColor, StrokeOpacity, FillColor, FillOpacity, Display }
+
+priv fn property(s: str) -> Property fails { Error } {
+    match s {
+        "stroke-width" => .Width,
+        "stroke-color" => .StrokeColor,
+        "stroke-opacity" => .StrokeOpacity,
+        "fill-color" => .FillColor,
+        "fill-opacity" => .FillOpacity,
+        "display" => .Display,
+        _ => fail invalid("Unsupported paint property."),
+    }
+}
+
+priv fn numeric(p: Property) -> bool { p is .Width || p is .StrokeOpacity || p is .FillOpacity }
+
+priv fn annotations(item: std.json.DocNode) fails { Error } {
+    let description = if item.get("description") is .Some(d) { text(d)? } else { "" }
+    if item.get("details") is .Some(details) {
+        if blank(description) { fail invalid("Details require a description.") }
+        let _ = text(details)?
+    }
+}
+
+priv fn real(value: std.json.DocNode) -> f64 fails { Error } {
+    let .Some(n) = value.as_f64() else { fail invalid("Expected a finite number.") }
+    if !n.is_finite() { fail invalid("Number exceeds binary64 range.") }
+    n
+}
+
+priv struct Schema {
+    priv property: Property,
+    priv low: f64,
+    priv high: f64,
+    priv numbers: std.BTreeSet<u64>,
+    priv strings: std.BTreeSet<str>,
+}
+
+priv fn number_choice(p: Property, item: std.json.DocNode) -> f64 fails { Error } {
+    let n = real(item)?
+    if p is .Width {
+        if n <= 0.0 { fail invalid("Width must be positive.") }
+    } else if n < 0.0 || n > 1.0 {
+        fail invalid("Opacity outside the unit interval.")
+    }
+    if n == 0.0 { 0.0 } else { n }
+}
+
+priv fn string_choice(p: Property, item: std.json.DocNode) -> str fails { Error } {
+    let s = text(item)?
+    if p is .Display {
+        if s != "none" && s != "inline" { fail invalid("Invalid display value.") }
+    } else {
+        if s.len() != 7 || s.byte(0) != '#' { fail invalid("Expected an RGB color.") }
+        for i in 1..7 {
+            if !std.text.is_ascii_hexdigit(s.byte(i)) { fail invalid("Expected six hexadecimal digits.") }
+        }
+    }
+    move s
+}
+
+priv fn choice(schema: Schema, item: std.json.DocNode) fails { Error } {
+    if numeric(schema.property) {
+        let n = number_choice(schema.property, item)?
+        if n < schema.low || n > schema.high { fail invalid("Value outside schema bounds.") }
+        if !schema.numbers.is_empty() && !schema.numbers.contains(n.to_bits()) { fail invalid("Unknown enum value.") }
+    } else {
+        let s = string_choice(schema.property, item)?
+        if !schema.strings.is_empty() && !schema.strings.contains(s) { fail invalid("Unknown enum value.") }
+    }
+}
+
+// Bounds apply to representable binary64 values. Both numeric domains are nonnegative.
+priv fn bounds(item: std.json.DocNode, mut schema: Schema) fails { Error } {
+    for name in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"] {
+        let .Some(value) = item.get(name) else { continue }
+        if !numeric(schema.property) { fail invalid("String schema has numeric bounds.") }
+        let n = real(value)?
+        match name {
+            "minimum" => { if n > schema.low { schema.low = n } },
+            "maximum" => { if n < schema.high { schema.high = n } },
+            "exclusiveMinimum" => {
+                if n >= schema.low {
+                    schema.low = std.f64.from_bits(if n == 0.0 { 1u64 } else { n.to_bits() + 1 })
+                }
+            },
+            _ => {
+                if n <= 0.0 { fail invalid("Schema has no legal value.") }
+                if n <= schema.high { schema.high = std.f64.from_bits(n.to_bits() - 1) }
+            },
+        }
+    }
+    if schema.low > schema.high { fail invalid("Schema has no legal value.") }
+}
+
+priv fn read_schema(item: std.json.DocNode, p: Property) -> Schema fails { Error } {
+    fields(item, ["type"], ["$$schema", "enum", "title", "description", "details", "default",
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "pattern"])?
+    let kind = if numeric(p) { "number" } else { "string" }
+    if text(member(item, "type")?)? != kind { fail invalid("Wrong schema type.") }
+    if item.get("$$schema") is .Some(dialect) {
+        if text(dialect)? != "https://json-schema.org/draft/2020-12/schema" { fail invalid("Unsupported schema dialect.") }
+    }
+    if item.get("title") is .Some(title) { let _ = text(title)? }
+    annotations(item)?
+    if item.get("pattern") is .Some(pattern) {
+        if !(p is .StrokeColor || p is .FillColor) || text(pattern)? != "^#[0-9a-fA-F]{6}$$" {
+            fail invalid("Unsupported color pattern.")
+        }
+    }
+    let schema = Schema {
+        property: p,
+        low: if p is .Width { std.f64.from_bits(1) } else { 0.0 },
+        high: if p is .Width { std.f64.from_bits(0x7fefffffffffffff) } else { 1.0 },
+        numbers: std.BTreeSet.new(), strings: std.BTreeSet.new(),
+    }
+    bounds(item, mut schema)?
+    if item.get("enum") is .Some(choices) {
+        if !choices.is_array() || choices.len() == 0 { fail invalid("Empty schema enum.") }
+        let admitted = false
+        let it = choices.elems()
+        while it.next(choices) is .Some(value) {
+            if numeric(p) {
+                let n = number_choice(p, value)?
+                if !schema.numbers.insert(n.to_bits()) { fail invalid("Duplicate enum value.") }
+                admitted = admitted || (n >= schema.low && n <= schema.high)
+            } else {
+                if !schema.strings.insert(string_choice(p, value)?) { fail invalid("Duplicate enum value.") }
+                admitted = true
+            }
+        }
+        if !admitted { fail invalid("Schema has no legal value.") }
+    }
+    if p is .Display && schema.strings.len() != 2 { fail invalid("Display requires both choices.") }
+    if item.get("default") is .Some(value) { choice(schema, value)? }
+    move schema
+}

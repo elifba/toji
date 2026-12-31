@@ -38,14 +38,15 @@ test "packaging reports the required capacity without a partial write" {
     let input = draft.finish()?
     defer input.close()
     let small: [u8; 1] = [42]
-    let size = toji_package(input.bytes(), "{}", "", mut small)
+    let data = "{\"version\":1,\"pages\":[{\"name\":\"One\"}],\"parameters\":{},\"baselines\":{},\"regions\":{},\"targets\":{}}"
+    let size = toji_package(input.bytes(), data, "", mut small)
     assert size > 1 && small[0] == 42
     let output: Vec<u8> = Vec.filled(size.to_u64(), 0u8)
-    assert toji_package(input.bytes(), "{}", "", mut output) == size
+    assert toji_package(input.bytes(), data, "", mut output) == size
     let result = x.pdf.open(std.bytes.Bytes.from_vec(move output))?
     defer result.close()
-    let files = result.attachments()?
-    assert files.names()?.len() == 1
-    assert std.bytes.eq(files.get("toji.json")?, "{}")
+    let manifest = std.json.Doc.new()
+    assert toji.read_manifest(result, mut manifest)?
+    assert std.bytes.eq(manifest.raw(), data)
     assert toji_package("broken", "{}", "", mut small) < 0 && small[0] == 42
 }

@@ -1,0 +1,42 @@
+namespace toji
+
+priv fn json_error(source: str, message: str) -> Error {
+    let code = if source == "request" { "invalid-request" } else { "invalid-contract" }
+    Error { code, message: message.clone(), source: source.clone() }
+}
+
+priv fn check_json(
+    node: std.json.DocNode, source: str, depth: u64, mut remaining: u64, covers: bool, cover: bool,
+) fails { Error } {
+    if node.as_str_bytes() is .Some(bytes) {
+        let ceiling = if cover { 262_144u64 } else { 4096u64 }
+        if bytes.len() > ceiling { fail limit("JSON string exceeds the byte limit.") }
+        return
+    }
+    if !node.is_object() && !node.is_array() { return }
+    if depth >= 32 { fail limit("JSON nesting exceeds 32.") }
+    if node.len() > remaining { fail limit("JSON item count exceeds the limit.") }
+    remaining -= node.len()
+    if node.is_array() {
+        let it = node.elems()
+        while it.next(node) is .Some(item) {
+            check_json(item, source, depth + 1, mut remaining, covers, false)?
+        }
+    } else {
+        let it = node.fields()
+        let names: std.BTreeSet<str> = std.BTreeSet.new()
+        while it.next(node) is .Some(field) {
+            if field.key().len() > 4096 { fail limit("JSON key exceeds 4096 bytes.") }
+            if !names.insert(field.key_str()) { fail json_error(source, "Duplicate JSON member.") }
+            check_json(field.value, source, depth + 1, mut remaining, covers, covers && field.key_eq("cover"))?
+        }
+    }
+}
+
+priv fn parse(mut doc: std.json.Doc, bytes: [u8], source: str, ceiling: u64) fails { Error } {
+    if bytes.len() > ceiling { fail limit("JSON exceeds the byte limit.") }
+    let options = std.json.ParseOptions { surrogates: .Reject }
+    doc.parse_bytes_into_with(bytes, options) catch { _ => fail json_error(source, "Invalid JSON.") }
+    let remaining = if source == "manifest" { 2_000_000u64 } else { 50_000u64 }
+    check_json(doc.root(), source, 0, mut remaining, source == "request" && ceiling == 16 * 1024 * 1024, false)?
+}

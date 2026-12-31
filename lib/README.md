@@ -36,3 +36,7 @@ dependency lock. The option has no effect on the browser processor.
 The [Blood adapter](imprint/main.blood) takes the serialized page, manifest and optional PNG. It returns a complete PDF
 or fails the operation. Toji validates the result before publication. Compare both builds with the same Imprinter tests
 and include the intermediate write in performance measurements.
+
+The [Blood processor](toji/) owns the application checks for the embedded manifest. The `test-blood` build target checks
+the shared workspace and runs the native Vein, processor and adapter tests. The production processor still validates PDF
+drawing operations and owns the CLI and browser results.

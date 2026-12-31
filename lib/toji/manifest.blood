@@ -1,0 +1,132 @@
+namespace toji
+
+priv fn member(object: std.json.DocNode, key: str) -> std.json.DocNode from { object } fails { Error } {
+    let .Some(child) = object.get(key) else { fail invalid("Missing $key.") }
+    child
+}
+
+priv fn fields(object: std.json.DocNode, required: [str], optional: [str] = []) fails { Error } {
+    if !object.is_object() { fail invalid("Expected an object.") }
+    for key in required {
+        if object.get(key) is .None { fail invalid("Missing $key.") }
+    }
+    if object.len() == required.len() { return }
+    let it = object.fields()
+    while it.next(object) is .Some(field) {
+        let known = for key in required { if field.key_eq(key) { break true } } else { false }
+        if known { continue }
+        let extra = for key in optional { if field.key_eq(key) { break true } } else { false }
+        if !extra { fail invalid("Unknown field.") }
+    }
+}
+
+priv fn text(value: std.json.DocNode) -> str fails { Error } {
+    let .Some(s) = value.as_str() else { fail invalid("Expected a string.") }
+    move s
+}
+
+priv fn blank(s: str) -> bool {
+    for c: u32 in s.chars() {
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(std.text.Char(c))) { return false }
+    }
+    true
+}
+
+priv fn identifier(s: str) fails { Error } {
+    if s.len() == 0 { fail invalid("An ID must not be empty.") }
+    for c: u32 in s.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { fail invalid("An ID contains a control character.") }
+    }
+}
+
+priv fn label(value: std.json.DocNode) -> str fails { Error } {
+    let s = text(value)?
+    identifier(s)?
+    if blank(s) { fail invalid("Expected nonblank page text.") }
+    move s
+}
+
+priv fn page_metadata(page: std.json.DocNode) fails { Error } {
+    fields(page, [], ["name", "tags", "preview"])?
+    if page.get("name") is .Some(name) { let _ = label(name)? }
+    if page.get("tags") is .Some(tags) {
+        if !tags.is_array() { fail invalid("Expected an array of tags.") }
+        let seen: std.BTreeSet<str> = std.BTreeSet.new()
+        let it = tags.elems()
+        while it.next(tags) is .Some(tag) {
+            if !seen.insert(label(tag)?) { fail invalid("Duplicate page tag.") }
+        }
+    }
+}
+
+priv fn at_manifest(move error: Error, move location: str) -> Error {
+    error.source = "manifest"
+    error.location = move location
+    move error
+}
+
+priv fn read_preview(files: x.pdf.Attachments, name: str, mut remaining: u64) -> Dimensions fails { Error } {
+    if name == MANIFEST { fail invalid("Preview references the manifest.") }
+    let image = checked_file(files, name, "image/png", std.num.min<u64>(remaining, PDF_LIMIT))?
+    remaining -= image.len()
+    png(image.view_of())?
+}
+
+priv fn validate_pages(
+    pages: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64,
+) -> bool fails { Error } {
+    if !pages.is_array() || pages.len() != count { fail invalid("Wrong number of page records.") }
+    let images: std.BTreeMap<str, Dimensions> = std.BTreeMap.new()
+    let annotated = false
+    let i = 0u64
+    let it = pages.elems()
+    while it.next(pages) is .Some(page) {
+        page_metadata(page) catch { e => fail at_manifest(move e, "/pages/$i") }
+        if page.len() != 0 { annotated = true }
+        if page.get("preview") is .Some(value) {
+            let name = label(value) catch { e => fail at_manifest(move e, "/pages/$i") }
+            if images.get_view(name) is .None {
+                let dimensions = read_preview(files, name, mut remaining) catch {
+                    e => fail at_manifest(move e, "/pages/$i/preview")
+                }
+                images.insert(move name, dimensions)
+            }
+        }
+        i += 1
+    }
+    annotated
+}
+
+priv fn check_manifest(
+    root: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64,
+) fails { Error } {
+    fields(root, ["version", "pages", "regions", "baselines", "targets", "parameters"],
+        ["groups", "recordSets", "profileSets", "publication"])?
+    if member(root, "version")?.as_u64() != .Some(1) {
+        fail Error { code: "unsupported-version", message: "Unsupported manifest version." }
+    }
+    if root.get("publication") is .Some(item) {
+        publication(item) catch { e => fail at_manifest(move e, "/publication") }
+    }
+    let annotated = validate_pages(member(root, "pages")?, files, count, mut remaining)?
+    let paints = member(root, "parameters")?.len() > 0
+    for key in ["parameters", "targets", "regions", "baselines"] {
+        let map = member(root, key)?
+        if !map.is_object() || (map.len() > 0) != paints { fail invalid("Inconsistent paint maps.") }
+    }
+    if paints {
+        parameters(root, target_capabilities(root, count)?)?
+    } else {
+        if !annotated { fail invalid("A metadata-only manifest needs page metadata.") }
+        for key in ["groups", "recordSets", "profileSets"] {
+            if root.get(key) is .Some(_) { fail invalid("Unexpected paint definitions.") }
+        }
+    }
+}
+
+priv fn publication(item: std.json.DocNode) fails { Error } {
+    fields(item, ["id", "compat"])?
+    let _ = label(member(item, "id")?)?
+    let compat = member(item, "compat")?.as_u64() ?? 0
+    if compat == 0 || compat > 9_007_199_254_740_991 { fail invalid("Invalid publication compatibility.") }
+}
