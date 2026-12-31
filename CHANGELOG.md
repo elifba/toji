@@ -17,6 +17,7 @@
   definitions.
 - Read PNG previews in PDF attachments that use the ASCIIHex filter.
 - Open PDFs with long lists of sibling bookmarks without counting each bookmark as a nested level.
+- Show PDF details in a consistent order regardless of the order of the fields in the Recipe.
 - Keep Recipe JSON Lines valid when a file name contains invalid UTF-8 bytes.
 - Newly written prepared PDFs declare at least PDF 1.7. Composition retains higher input versions.
 - Toji no longer requests a missing JavaScript file at startup.

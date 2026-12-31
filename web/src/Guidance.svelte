@@ -85,11 +85,11 @@
     {#if fields}
       <table aria-label={`${title} details`}>
         <tbody>
-          {#each Object.entries(fields) as [field, value] (field)}
+          {#each Object.keys(fields).sort() as field (field)}
             {@const keyName = field.toLowerCase()}
             <tr>
               <th scope="row">{Object.hasOwn(names, keyName) ? names[keyName] : field}</th>
-              <td>{value}</td>
+              <td>{fields[field]}</td>
             </tr>
           {/each}
         </tbody>
