@@ -58,12 +58,14 @@ test("CI assigns every browser file once and installs its browser dependencies",
     const groups = matrix(mode).include
     const selected = groups.flatMap(({ suite }) => select(mode, suite).files).toSorted()
     assert.deepEqual(selected, mode === "full" ? files : select(mode).files, mode)
-    for (const { suite, webkit, fullChromium } of groups) {
-      for (const file of select(mode, suite).files) {
-        const content = readFileSync(new URL("../" + file, import.meta.url), "utf8")
-        if (/import\s*\{[^}]*\b(?:engines|webkit)\b[^}]*\}/.test(content)) assert.ok(webkit, suite + " installs WebKit")
-        if (content.includes('channel: "chromium"')) assert.ok(fullChromium, suite + " installs the native PDF viewer")
-      }
+    assert.equal(new Set(groups.map(({ suite }) => suite)).size, groups.length)
+    for (const { suite, webkit, fullChromium, recipeCases } of groups) {
+      const source = select(mode, suite)
+        .files.map((file) => readFileSync(new URL("../" + file, import.meta.url), "utf8"))
+        .join("\n")
+      assert.equal(webkit, /import\s*\{[^}]*\b(?:engines|webkit)\b[^}]*\}/.test(source), suite + " WebKit")
+      assert.equal(fullChromium, source.includes('channel: "chromium"'), suite + " native PDF viewer")
+      assert.equal(recipeCases, /\?demo=recipe-|checks\/review\.json/.test(source), suite + " Recipe cases")
     }
   }
 })

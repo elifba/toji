@@ -82,7 +82,7 @@ The Grid suite checks portrait phone geometry in both engines. The Page suite ch
 engines and uses Chromium's native touch dispatch for swipe, pan, and pinch. WebKit tests do not establish native iPadOS
 Safari behavior.
 
-The startup group includes static screencast routes, native WebM/MP4 playback, format tabs, and reduced-motion previews
+The `install` group checks static screencast routes, native WebM/MP4 playback, format tabs, and reduced-motion previews
 in Chromium and WebKit. Its checks cover scoped static hosting and enlarged text. Screencast capture remains an explicit
 task in the [capture guide](help/README.md).
 
@@ -101,24 +101,21 @@ content, geometry, or interaction requirements.
 `npm run test:browser` defaults to standard mode. Add a mode and group to run focused checks, for example
 `npm run test:browser -- full grid`. Append Node test flags after the group, for example
 `npm run test:browser -- standard grid --test-name-pattern='scroll'`. In minimal mode a name filter narrows the critical
-checks in the selected group. The runner reports an error if none match. The runner table defines the CI groups and
-their browser requirements. Each browser file belongs to one group. Add new files to `test/run.ts`. Tests keep separate
-servers, browser contexts, and storage between files. Grid and List have separate groups. The `sections` group owns
-shared section behavior, `style` owns Style behavior, and `layout` owns broad workspace layout scenarios. The `preview`
-group covers PDF ownership, processor-worker recovery, and lens tests. The `composition` group also runs transfer tests.
-The `startup` group also runs installation and asset publication tests. The `workspace` group runs workspace and checks
-tests. Feedback and export have separate groups.
+checks in the selected group. The runner reports an error if none match. The [runner table](../web/test/run.ts) assigns
+each browser file to one CI group and lists its dependencies. Add new files to that table. Each file has its own server,
+browser contexts and storage. The [runner tests](../web/test/runner.test.ts) check file coverage and the browser and
+Recipe requirements.
 
 `npm test` selects the fast `.test.ts` files. The browser runner selects `.test.js` integration files, including asset
 verification. Minimal mode omits the asset case; standard and full include it. Both runners use Node's test runner. The
 extension split is an existing selection convention. Node can also run TypeScript integration tests. A conversion must
 update file selection and enable type checking for those tests.
 
-The export suite resolves and composes the downloaded Recipe through WASM. Set `TOJI_CLI` to the absolute path of the
-native binary to compare the same Recipe through `toji apply`. The native comparison uses QPDF and Poppler.
+The `export-recipe` group resolves and composes the downloaded Recipe through WASM. Set `TOJI_CLI` to the absolute path
+of the native binary to compare the same Recipe through `toji apply`. The native comparison uses QPDF and Poppler.
 
 ```sh
-TOJI_CLI="$PWD/.local/var/$(uname -s | tr A-Z a-z)-$(uname -m)/cpp/build/native/toji" npm run test:browser -- standard export --test-name-pattern='through WASM replay'
+TOJI_CLI="$PWD/.local/var/$(uname -s | tr A-Z a-z)-$(uname -m)/cpp/build/native/toji" npm run test:browser -- standard export-recipe --test-name-pattern='through WASM replay'
 ```
 
 Measure projection time and retained heap on the overlapping bookmark fixture.
@@ -180,17 +177,18 @@ ordinary PRs and pushes.
 the Grid suite with `npm run test:browser -- full grid`. Run the Page geometry suite with
 `npm run test:browser -- full geometry`. Keep the native measurement evidence required below.
 
-CI runs standard in thirteen browser groups for main pushes and pull requests: Grid, List, sections, Style, layout,
-preview, composition, selection, startup, Page, workspace, feedback, and export. Preview covers PDF rendering, lens, and
-processor tests. Workspace covers workspace and Recipe checks. Workspace and feedback both download the generated Recipe
-cases; feedback uses them for its review demo. A `v*` version tag runs full in sixteen groups, adding alignment,
-geometry, and viewport. Each job runs its browser files sequentially. Export installs full Chromium for native printing.
-Every group that uses WebKit installs it, including full alignment. Failed jobs retain layout screenshots and their JSON
-measurements. Native, sanitizer, and WASM checks run for both modes. Browser jobs wait for the native job that supplies
-WASM. The sanitizer job runs independently. Deployment requires both jobs and all browser groups to pass. In GitHub
-Actions, open **Check and publish Toji → Run workflow** and select `standard` or `full` for a manual check. Manual
-checks never upload a Pages artifact, deploy, or cancel a push run. Only a successful push to `main` deploys the web
-application.
+CI runs standard checks on pull requests and pushes to `main`. Version tags (`v*`) run full checks, including the
+alignment, geometry and viewport groups. Each group runs its files sequentially on a separate runner. Only groups that
+use WebKit install it. The `export` group also installs full Chromium for native printing. Failed jobs retain layout
+screenshots and their JSON measurements.
+
+The [build workflow](../.github/workflows/build.yml) prepares the WASM package and Recipe cases without Ruby. The
+frontend, browser groups and native checks then run in parallel. The native job compares the CLI with the same WASM
+package that the browsers use. The `workspace` and `feedback` groups download the Recipe cases. The sanitizer job runs
+independently. Only a push to `main` can deploy to Pages, after all checks pass.
+
+For a manual check, open **Check and publish Toji → Run workflow** in GitHub Actions and select `standard` or `full`.
+Manual checks never upload a Pages artifact, deploy or cancel a push run.
 
 `PLAYWRIGHT_CHANNEL=chrome` selects installed Chrome; `chrome-beta` selects the Beta channel. Record the actual browser
 version with its results. On macOS, use Playwright's `ControlOrMeta` for native selection and modified pointer actions.
