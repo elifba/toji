@@ -58,14 +58,16 @@ priv fn describe_parameters(mut out: std.json.Writer, items: std.json.DocNode, s
 }
 
 pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
-    let (description, _) = inspect(doc)?
+    let (description, _, _) = inspect(doc, false)?
     move description
 }
 
-/// Return the description and whether validation found a Toji manifest.
-pub fn inspect(doc: x.pdf.Document) -> (std.bytes.Bytes, bool) fails { Error } {
+/// Keep validated preview payloads only for an active document.
+pub fn inspect(
+    doc: x.pdf.Document, retain_previews: bool,
+) -> (std.bytes.Bytes, bool, PreviewIndex) fails { Error } {
     let manifest = std.json.Doc.new()
-    let model = Manifest { selected: std.BTreeMap.new() }
+    let model = Manifest { selected: std.BTreeMap.new(), retain_previews }
     let budget = Budget {}
     let prepared = load_manifest(doc, mut manifest, mut model, mut budget)?
     let draft = doc.draft() catch { e => fail pdf_error(e) }
@@ -95,5 +97,6 @@ pub fn inspect(doc: x.pdf.Document) -> (std.bytes.Bytes, bool) fails { Error } {
     }
     out.end_object()
     if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
-    (out.finish_bytes(), prepared)
+    let Manifest { index, .. } = move model
+    (out.finish_bytes(), prepared, move index)
 }

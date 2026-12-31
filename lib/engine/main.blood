@@ -2,11 +2,16 @@ namespace engine
 
 pub fn main() {}
 
+priv linear struct Active {
+    priv doc: x.pdf.Document,
+    priv previews: toji.PreviewIndex,
+    priv description: std.bytes.Bytes,
+}
+
 priv linear struct Session {
     priv serial: u32 = 0,
-    priv active: Option<x.pdf.Document> = .None,
+    priv active: Option<Active> = .None,
     priv manifest: bool = false,
-    priv description: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv inputs: Vec<toji.Input> = [],
     priv bound: Vec<toji.Bound> = [],
     priv source: Option<toji.Declaration> = .None,
@@ -21,8 +26,11 @@ priv fn dispose(move session: Session) {
     release(move active)
 }
 
-priv fn release(move held: Option<x.pdf.Document>) {
-    match move held { .Some(doc) => doc.close(), .None => {} }
+priv fn release(move held: Option<Active>) {
+    if move held is .Some(active) {
+        let Active { doc, .. } = move active
+        doc.close()
+    }
 }
 
 @export("toji_create")
@@ -132,10 +140,10 @@ priv fn open(mut s: Session, input: [u8]) fails { toji.Error } {
     if s.serial == std.u32.MAX { fail host("Document handle limit reached.") }
     let doc = toji.open_pdf(input)?
     errdefer doc.close()
-    let (description, manifest) = toji.inspect(doc)?
-    s.description = move description
+    let (description, manifest, previews) = toji.inspect(doc, true)?
     s.manifest = manifest
-    release(std.mem.replace(mut s.active, .Some(move doc)))
+    let active = Active { doc: move doc, previews: move previews, description: move description }
+    release(std.mem.replace(mut s.active, .Some(move active)))
     s.serial += 1
 }
 
@@ -154,21 +162,23 @@ pub fn close(handle: u64, id: u32) {
 priv fn query(mut s: Session, op: Query) -> std.bytes.Bytes fails { toji.Error } {
     let held = std.mem.replace(mut s.active, .None)
     match move held {
-        .Some(doc) => {
-            defer release(std.mem.replace(mut s.active, .Some(move doc)))
-            apply(doc, s.description, op)?
+        .Some(active) => {
+            defer release(std.mem.replace(mut s.active, .Some(move active)))
+            apply(active.doc, active.description, active.previews, op)?
         },
         .None => fail host("Invalid document handle."),
     }
 }
 
-priv fn apply(doc: x.pdf.Document, description: std.bytes.Bytes, op: Query) -> std.bytes.Bytes fails { toji.Error } {
+priv fn apply(
+    doc: x.pdf.Document, description: std.bytes.Bytes, previews: toji.PreviewIndex, op: Query,
+) -> std.bytes.Bytes fails { toji.Error } {
     match op {
         .Describe => description.clone(),
         .Fingerprint => std.bytes.Bytes.from_vec(std.bytes.of_str(toji.fingerprint(doc))),
         .Reference => toji.recipe_reference(doc)?,
         .Check(id, recipe) => toji.check_recipe_input(recipe, toji.input_id(id)?, doc)?,
-        .Preview(page) => toji.preview(doc, page)?,
+        .Preview(page) => toji.preview(doc, previews, page)?,
         .Style(changes, reset) => toji.style(doc, changes, .Some(reset))?,
         .Reset(ids, supplied) => {
             if supplied == 1 { toji.style(doc, "{}", .Some(ids))? }
@@ -224,7 +234,6 @@ priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
         .Close(id) => {
             if id != s.serial || s.active.is_none() { fail host("Invalid document handle.") }
             release(std.mem.replace(mut s.active, .None))
-            s.description = std.bytes.Bytes.new()
         },
         .Document(id, action) => {
             if id != s.serial { fail host("Invalid document handle.") }

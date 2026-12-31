@@ -65,19 +65,22 @@ priv fn at_manifest(move error: Error, move location: str) -> Error {
     move error
 }
 
-priv fn read_preview(files: x.pdf.Attachments, name: str, mut remaining: u64) -> Dimensions fails { Error } {
+priv fn read_preview(
+    files: x.pdf.Attachments, name: str, mut remaining: u64,
+) -> (Dimensions, std.bytes.Bytes) fails { Error } {
     if name == MANIFEST { fail invalid("Preview references the manifest.") }
     let image = checked_file(files, name, "image/png", std.num.min<u64>(remaining, PDF_LIMIT))?
     remaining -= image.len()
-    png(image.view_of())?
+    (png(image.view_of())?, move image)
 }
 
 priv fn validate_pages(
     pages: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64,
-    mut images: std.BTreeMap<str, Dimensions>,
+    mut model: Manifest,
 ) -> bool fails { Error } {
     if !pages.is_array() || pages.len() != count { fail invalid("Wrong number of page records.") }
     let annotated = false
+    let retention = if model.retain_previews { 16 * 1024 * 1024u64 } else { 0u64 }
     let i = 0u64
     let it = pages.elems()
     while it.next(pages) is .Some(page) {
@@ -85,11 +88,16 @@ priv fn validate_pages(
         if page.len() != 0 { annotated = true }
         if page.get("preview") is .Some(value) {
             let name = label(value) catch { e => fail at_manifest(move e, "/pages/$i") }
-            if images.get_view(name) is .None {
-                let dimensions = read_preview(files, name, mut remaining) catch {
+            if model.retain_previews { model.index.names.insert(i, name.clone()) }
+            if model.previews.get_view(name) is .None {
+                let (dimensions, image) = read_preview(files, name, mut remaining) catch {
                     e => fail at_manifest(move e, "/pages/$i/preview")
                 }
-                images.insert(move name, dimensions)
+                if image.len() <= retention {
+                    retention -= image.len()
+                    model.index.images.insert(name.clone(), move image)
+                }
+                model.previews.insert(move name, dimensions)
             }
         }
         i += 1
@@ -108,7 +116,7 @@ priv fn check_manifest(
     if root.get("publication") is .Some(item) {
         publication(item) catch { e => fail at_manifest(move e, "/publication") }
     }
-    let annotated = validate_pages(member(root, "pages")?, files, count, mut budget.bytes, mut model.previews)?
+    let annotated = validate_pages(member(root, "pages")?, files, count, mut budget.bytes, mut model)?
     let paints = member(root, "parameters")?.len() > 0
     for key in ["parameters", "targets", "regions", "baselines"] {
         let map = member(root, key)?

@@ -29,7 +29,7 @@ type Module = {
 }
 let module: Module | undefined
 let extracted: { input: string; pages: string; bytes: Uint8Array<ArrayBuffer> } | undefined
-let preview: { input: number; bytes: Uint8Array<ArrayBuffer> } | undefined
+let preview: { input: number; handle: number } | undefined
 let styled:
   | { input: Uint8Array<ArrayBuffer>; results: Map<string, { result: Result; size: number }>; size: number }
   | undefined
@@ -89,7 +89,6 @@ async function run(request: Request): Promise<Success> {
     module = await create({ locateFile: (name: string) => new URL(name, moduleUrl).href })
   }
   const wasm = module!
-  if (!("preview" in request)) preview = undefined
   let bytes =
     "opening" in request
       ? new Uint8Array(request.opening.bytes)
@@ -104,7 +103,7 @@ async function run(request: Request): Promise<Success> {
   const cached = selection && extracted?.input === selection.input && extracted.pages === pages
   if (cached) bytes = extracted!.bytes
   let provenance: Provenance | undefined
-  let handle = 0
+  let handle = preview?.handle ?? 0
   let failed = false
   let styleKey: string | undefined
   let styleInput: Uint8Array<ArrayBuffer> | undefined
@@ -158,13 +157,16 @@ async function run(request: Request): Promise<Success> {
     result(wasm)
     if (!handle) throw new Error("The processor returned no document handle.")
   }
-  function reopen() {
+  function close() {
     wasm["_toji_close"](handle)
     handle = 0
     result(wasm)
-    open()
   }
   try {
+    if (preview) {
+      if (!("preview" in request) || request.preview.input !== preview.input) close()
+      preview = undefined
+    }
     if ("opening" in request) {
       open()
       wasm["_toji_describe"](handle)
@@ -198,14 +200,13 @@ async function run(request: Request): Promise<Success> {
       })
     }
     if ("preview" in request) {
-      if (preview?.input === request.preview.input) bytes = preview.bytes
-      else {
-        if (!bytes.length) throw new Error("The preview Input is unavailable.")
-        preview = { input: request.preview.input, bytes }
-      }
+      if (!handle && !bytes.length) throw new Error("The preview Input is unavailable.")
       open()
       wasm["_toji_preview"](handle, request.preview.page)
-      return { revision: request.revision, image: result(wasm).buffer }
+      const image = result(wasm).buffer
+      preview = { input: request.preview.input, handle }
+      handle = 0
+      return { revision: request.revision, image }
     }
     if ("plan" in request) {
       const inputs = Object.values(request.inputs)
@@ -230,7 +231,7 @@ async function run(request: Request): Promise<Success> {
       open()
       input(wasm, encoder.encode(pages), (p, n) => wasm["_toji_extract"](handle, p, n))
       bytes = result(wasm)
-      reopen()
+      close()
       extracted = { input: selection.input, pages, bytes }
     }
     if (
@@ -250,7 +251,7 @@ async function run(request: Request): Promise<Success> {
         ),
       )
       bytes = result(wasm)
-      reopen()
+      close()
     } else if ("bytes" in request) reuse(bytes)
     open()
     wasm["_toji_describe"](handle)
@@ -290,8 +291,7 @@ async function run(request: Request): Promise<Success> {
   } finally {
     if (handle) {
       try {
-        wasm["_toji_close"](handle)
-        result(wasm)
+        close()
       } catch (error) {
         // oxlint-disable-next-line no-unsafe-finally -- Fail successful work, but preserve an earlier operation error.
         if (!failed) throw error

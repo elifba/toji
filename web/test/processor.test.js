@@ -359,7 +359,9 @@ test("Processor workers pin their module and recover from failed document cleanu
           }
         }
         try {
-          replies.push({ flag, preview, first: await run(flag, 1), retry: await run(0, 2) })
+          // A successful preview keeps the document open until the Input changes.
+          const initial = preview && !flag ? await run(0, 0) : undefined
+          replies.push({ flag, preview, initial, first: await run(flag, 1), retry: await run(0, 2) })
         } finally {
           processor.dispose()
         }
@@ -367,7 +369,8 @@ test("Processor workers pin their module and recover from failed document cleanu
       return replies
     })
     assert.equal(unexpected, false, "Request data cannot select the processor module")
-    for (const { flag, preview, first, retry } of results) {
+    for (const { flag, preview, initial, first, retry } of results) {
+      if (preview && !flag) assert.deepEqual(initial, { image: [7] })
       assert.deepEqual(first, {
         failure: flag
           ? { kind: "processor", record: { code: "pdf-syntax", message: "Processing failed." } }

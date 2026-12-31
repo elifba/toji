@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Load successive PNG previews faster in the browser by keeping the validated PDF open.
 - Build the native CLI and browser processor with Blood and GNU Make. The CLI can omit the SVG Imprinter.
 - Use the Blood processor and Vein for CLI and browser PDF edits and Recipe operations. The reader rejects PDF arrays
   and dictionaries with more than 1,048,576 entries.

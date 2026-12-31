@@ -1108,10 +1108,10 @@ WASM instance and extracted-page cache before the next request. Cleanup errors f
 earlier operation error. The workspace retains at most one idle processing worker. Completing another operation releases
 the previous idle worker. Active operations keep independent cancellation. Ordinary Inputs release their validation
 worker after opening. Repeated Style requests for the same cached Input and page sequence reuse the extracted bytes
-without sending the complete PDF again. Distinct PNG requests for the same immutable Input also reuse its transferred
-bytes. Failure, Input replacement, or worker disposal clears that reuse state. Cancellation, replacement, or Input
-removal stops obsolete processing and preview work. Later operations start usable workers. Input bytes remain available
-for retry.
+without sending the complete PDF again. For consecutive PNG requests on the same immutable Input, the worker keeps the
+validated PDF open. A different Input, a different operation, failure, or worker disposal ends this reuse. Cancellation,
+replacement, or Input removal stops obsolete processing and preview work. Later operations start usable workers. Input
+bytes remain available for retry.
 
 A worker retains at most four completed Style or single-Input composition results for one exact input buffer. The 16 MiB
 budget counts the retained input, result PDFs, request keys, descriptions, and Provenance records. Reuse requires exact

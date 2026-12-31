@@ -111,6 +111,8 @@ priv struct Area {
 }
 
 priv struct Manifest {
+    priv retain_previews: bool = false,
+    priv index: PreviewIndex = PreviewIndex {},
     priv previews: std.BTreeMap<str, Dimensions> = std.BTreeMap.new(),
     priv bindings: std.BTreeMap<str, Vec<(u64, Property)>> = std.BTreeMap.new(),
     priv ids: Vec<str> = [],
