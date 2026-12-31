@@ -1,0 +1,181 @@
+namespace toji
+
+pub struct Input {
+    pub id: str,
+    pub bytes: std.bytes.Bytes,
+}
+
+pub struct Artifact {
+    pub document: std.bytes.Bytes,
+    pub provenance: std.bytes.Bytes,
+}
+
+priv struct Source {
+    priv id: str,
+    priv input: u64,
+    priv title: str,
+    priv positions: Vec<u64> = [],
+}
+
+@derive(Copy)
+priv struct OutputPage {
+    priv part: u64,
+    priv entry: u64 = 0,
+    priv copy: u64 = 0,
+    priv content: Option<(u64, u64)> = .None,
+    priv width: f64 = 0.0,
+    priv height: f64 = 0.0,
+    priv padding: bool = false,
+}
+
+priv struct Plan {
+    priv sources: Vec<Source> = [],
+    priv pages: Vec<OutputPage> = [],
+    priv title: str = "",
+    priv cover: u64 = 0,
+}
+
+priv fn at_request(move e: Error, move location: str) -> Error {
+    let error = request_error(move e)
+    error.location = move location
+    move error
+}
+
+priv fn title(node: std.json.DocNode) -> str fails { Error } {
+    let value = text(node)?
+    if blank(value) { fail invalid("Empty title.") }
+    for c: u32 in value.chars() {
+        if (c < 32 && c != 9 && c != 10 && c != 13) || c == 65534 || c == 65535 { fail invalid("Invalid XML title.") }
+    }
+    move value
+}
+
+priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { Error } {
+    if !node.is_object() { fail invalid("Expected source definitions.") }
+    if node.len() > 32 || inputs.len() > 32 { fail limit("More than 32 inputs or sources.") }
+    let remaining = PDF_LIMIT
+    let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    for i in 0..inputs.len() {
+        let input = inputs[i]
+        identifier(input.id)?
+        if input.id.len() > 4096 { fail limit("Input ID exceeds 4096 bytes.") }
+        if names.contains(input.id) { fail invalid("Duplicate input ID.") }
+        if input.bytes.len() > remaining { fail limit("Inputs exceed 128 MiB.") }
+        remaining -= input.bytes.len()
+        names.insert(input.id.clone(), i)
+    }
+    let result: Vec<Source> = []
+    let used: std.BTreeSet<u64> = std.BTreeSet.new()
+    let it = node.fields()
+    while it.next(node) is .Some(field) {
+        let id = field.key_str()
+        identifier(id)?
+        let definition = field.value
+        fields(definition, ["input", "overrides"], ["title"])?
+        let key = text(member(definition, "input")?)?
+        let .Some(index) = names.get_cloned(key) else { fail invalid("Missing input.") }
+        if !member(definition, "overrides")?.is_object() { fail invalid("Expected source overrides.") }
+        let heading = if definition.get("title") is .Some(value) {
+            title(value) catch {
+                e => {
+                    let key = std.text.replace(std.text.replace(id, "~", "~0"), "/", "~1")
+                    fail at_request(move e, "/sources/$key/title")
+                }
+            }
+        } else { "" }
+        let _ = used.insert(index)
+        result.push(Source { id: move id, input: index, title: move heading })
+    }
+    if used.len() != inputs.len() { fail invalid("Unused input.") }
+    result.sort_unstable_by { a, b => std.text.cmp(a.id, b.id) }
+    move result
+}
+
+priv fn plan_page(node: std.json.DocNode, part: u64, names: std.BTreeMap<str, u64>) -> OutputPage fails { Error } {
+    if node.get("blank") is .Some(box) {
+        fields(node, ["blank"])?
+        fields(box, ["width", "height"])?
+        let width = real(member(box, "width")?)?
+        let height = real(member(box, "height")?)?
+        if width <= 0.0 || width > 1e6 || height <= 0.0 || height > 1e6 { fail invalid("Invalid blank page size.") }
+        return OutputPage { part, width, height }
+    }
+    fields(node, ["source", "page"])?
+    let id = text(member(node, "source")?)?
+    let .Some(source) = names.get_cloned(id) else { fail invalid("Unknown source.") }
+    let .Some(page) = member(node, "page")?.as_u64() else { fail invalid("Invalid page index.") }
+    if page >= 10_000 { fail invalid("Page outside input.") }
+    OutputPage { part, content: .Some((source, page)) }
+}
+
+priv fn append_page(mut plan: Plan, page: OutputPage) fails { Error } {
+    if plan.pages.len() >= 10_000 { fail limit("More than 10000 output pages.") }
+    if page.content is .Some((source, _)) { plan.sources[source].positions.push(plan.pages.len()) }
+    plan.pages.push(page)
+}
+
+priv fn expand_part(
+    mut plan: Plan, node: std.json.DocNode, part: u64, names: std.BTreeMap<str, u64>,
+) fails { Error } {
+    fields(node, ["pages"], ["copies", "front"])?
+    let copies = if node.get("copies") is .Some(value) { value.as_u64() ?? 0 } else { 1u64 }
+    if copies == 0 || copies > 1000 { fail invalid("Expected 1 to 1000 copies.") }
+    let front = if node.get("front") is .Some(value) {
+        let .Some(b) = value.as_bool() else { fail invalid("Expected a front flag.") }
+        b
+    } else { false }
+    let pages = member(node, "pages")?
+    if !pages.is_array() || pages.len() == 0 { fail invalid("Empty part.") }
+    if pages.len() > (10_000 - plan.pages.len()) / copies { fail limit("More than 10000 output pages.") }
+    let sequence: Vec<OutputPage> = []
+    let it = pages.elems()
+    while it.next(pages) is .Some(item) {
+        let i = sequence.len()
+        let page = plan_page(item, part, names) catch { e => fail at_request(move e, "/parts/$part/pages/$i") }
+        page.entry = i
+        sequence.push(page)
+    }
+    for copy in 0..copies {
+        if front && plan.pages.len() % 2 == 1 { append_page(mut plan, OutputPage { part, copy, padding: true })? }
+        for item in sequence {
+            let page = item
+            page.copy = copy
+            append_page(mut plan, page)?
+        }
+        if front && sequence.len() % 2 == 1 { append_page(mut plan, OutputPage { part, copy, padding: true })? }
+    }
+}
+
+priv fn plan_for(root: std.json.DocNode, inputs: [Input]) -> Plan fails { Error } {
+    fields(root, ["version", "sources", "parts"], ["metadata"])?
+    if member(root, "version")?.as_u64() != .Some(1) {
+        fail Error { code: "unsupported-version", message: "Invalid Plan version.", location: "/version" }
+    }
+    let plan = Plan { sources: sources(member(root, "sources")?, inputs)? }
+    let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    for i in 0..plan.sources.len() { names.insert(plan.sources[i].id.clone(), i) }
+    let parts = member(root, "parts")?
+    if !parts.is_array() || parts.len() == 0 { fail invalid("Expected at least one Part.") }
+    let it = parts.elems()
+    for part in 0..parts.len() {
+        let .Some(item) = it.next(parts) else { fail invalid("Missing Part.") }
+        expand_part(mut plan, item, part, names) catch {
+            e => {
+                if e.source.len() > 0 { fail move e }
+                fail at_request(move e, "/parts/$part")
+            }
+        }
+    }
+    for source in plan.sources {
+        if source.positions.len() == 0 { fail invalid("Unused source.") }
+    }
+    if root.get("metadata") is .Some(metadata) {
+        fields(metadata, ["title", "coverPage"]) catch { e => fail at_request(move e, "/metadata") }
+        plan.title = title(member(metadata, "title")?) catch { e => fail at_request(move e, "/metadata") }
+        plan.cover = member(metadata, "coverPage")?.as_u64() ?? 0
+        if plan.cover == 0 || plan.cover > plan.pages.len() {
+            fail at_request(invalid("Invalid cover page."), "/metadata")
+        }
+    }
+    move plan
+}

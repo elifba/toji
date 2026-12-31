@@ -1,0 +1,330 @@
+namespace toji
+
+priv fn object_writer() -> std.json.Writer {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    move out
+}
+
+priv fn array_writer() -> std.json.Writer {
+    let out = std.json.Writer.new()
+    out.begin_array()
+    move out
+}
+
+priv struct Combined {
+    priv pages: Vec<str>,
+    priv regions: std.json.Writer = object_writer(),
+    priv sets: std.json.Writer = object_writer(),
+    priv bases: std.json.Writer = object_writer(),
+    priv targets: std.json.Writer = object_writer(),
+    priv parameters: std.json.Writer = object_writer(),
+    priv groups: std.json.Writer = array_writer(),
+    priv profiles: std.json.Writer = array_writer(),
+    priv identities: std.json.Writer = object_writer(),
+    priv templates: std.BTreeMap<str, str> = std.BTreeMap.new(),
+    priv marked: bool = false,
+    priv remaining: u64 = 500_000,
+    priv budget: u64 = MANIFEST_LIMIT,
+}
+
+priv fn bounded_id(prefix: str, original: str, mut taken: std.BTreeSet<str>) -> str fails { Error } {
+    let name = "$prefix$original"
+    let suffix = taken.len()
+    while name.len() > 4096 || taken.contains(name) {
+        name = "${prefix}id$suffix"
+        suffix += 1
+        if suffix > 2_000_000 { fail limit("ID remapping exceeds limit.") }
+    }
+    let _ = taken.insert(name.clone())
+    move name
+}
+
+priv fn rename_map(items: std.json.DocNode, prefix: str) -> std.BTreeMap<str, str> fails { Error } {
+    let names: std.BTreeMap<str, str> = std.BTreeMap.new()
+    let taken: std.BTreeSet<str> = std.BTreeSet.new()
+    let entries = items.fields()
+    while entries.next(items) is .Some(field) {
+        let id = field.key_str()
+        let mapped = bounded_id(prefix, id, mut taken)?
+        names.insert(move id, move mapped)
+    }
+    move names
+}
+
+priv fn mapped(names: std.BTreeMap<str, str>, id: str) -> str fails { Error } {
+    let .Some(value) = names.get_cloned(id) else { fail invalid("Unmapped ID.") }
+    move value
+}
+
+priv fn mapped_list(mut out: std.json.Writer, list: std.json.DocNode, names: std.BTreeMap<str, str>) fails { Error } {
+    out.begin_array()
+    let it = list.elems()
+    while it.next(list) is .Some(item) { out.str(mapped(names, text(item)?)?) }
+    out.end_array()
+}
+
+priv fn merge_groups(
+    mut combined: Combined, root: std.json.DocNode, prefix: str, names: std.BTreeMap<str, str>,
+) fails { Error } {
+    if root.get("groups") is .Some(groups) {
+        let it = groups.elems()
+        while it.next(groups) is .Some(group) {
+            combined.groups.begin_object()
+            copy_members(mut combined.groups, group, "parameters")?
+            combined.groups.key("parameters")
+            mapped_list(mut combined.groups, member(group, "parameters")?, names)?
+            combined.groups.end_object()
+        }
+    }
+    let .Some(sets) = root.get("profileSets") else { return }
+    let taken: std.BTreeSet<str> = std.BTreeSet.new()
+    let items = sets.elems()
+    while items.next(sets) is .Some(group) {
+        combined.profiles.begin_object()
+        let fields = group.fields()
+        while fields.next(group) is .Some(field) {
+            if field.key_eq("id") || field.key_eq("profiles") || field.key_eq("parameters") { continue }
+            combined.profiles.key(field.key_str())
+            emit(mut combined.profiles, raw_json(field.value)?)?
+        }
+        let id = text(member(group, "id")?)?
+        combined.profiles.field_str("id", bounded_id(prefix, id, mut taken)?)
+        combined.profiles.key("parameters")
+        mapped_list(mut combined.profiles, member(group, "parameters")?, names)?
+        combined.profiles.key("profiles")
+        combined.profiles.begin_array()
+        let profiles = member(group, "profiles")?
+        let it = profiles.elems()
+        while it.next(profiles) is .Some(profile) {
+            combined.profiles.begin_object()
+            copy_members(mut combined.profiles, profile, "overrides")?
+            combined.profiles.key("overrides")
+            combined.profiles.begin_object()
+            let patch = member(profile, "overrides")?
+            let values = patch.fields()
+            while values.next(patch) is .Some(entry) {
+                combined.profiles.key(mapped(names, entry.key_str())?)
+                emit(mut combined.profiles, raw_json(entry.value)?)?
+            }
+            combined.profiles.end_object()
+            combined.profiles.end_object()
+        }
+        combined.profiles.end_array()
+        combined.profiles.end_object()
+    }
+}
+
+priv fn identity(mut out: std.json.Writer, key: str, source: str, original: str) {
+    out.key(key)
+    out.begin_object()
+    out.field_str("source", source)
+    out.field_str("parameter", original)
+    out.end_object()
+}
+
+priv fn merge_parameters(
+    mut combined: Combined, root: std.json.DocNode, prefix: str, source: str, targets: std.BTreeMap<str, str>,
+) fails { Error } {
+    let items = member(root, "parameters")?
+    let names = rename_map(items, prefix)?
+    let it = items.fields()
+    while it.next(items) is .Some(field) {
+        let id = field.key_str()
+        let key = mapped(names, id)?
+        identity(mut combined.identities, key, source, id)
+        combined.parameters.key(key)
+        combined.parameters.begin_object()
+        copy_members(mut combined.parameters, field.value, "binding")?
+        let binding = member(field.value, "binding")?
+        combined.parameters.key("binding")
+        combined.parameters.begin_object()
+        combined.parameters.field_str("property", text(member(binding, "property")?)?)
+        combined.parameters.key("targets")
+        mapped_list(mut combined.parameters, member(binding, "targets")?, targets)?
+        combined.parameters.end_object()
+        combined.parameters.end_object()
+    }
+    merge_groups(mut combined, root, prefix, names)?
+}
+
+priv struct Template {
+    priv id: str,
+    priv marker: str,
+    priv set: str,
+    priv refs: str,
+    priv target: u64,
+    priv count: u64,
+}
+
+priv fn record_template(
+    mut combined: Combined, key: str, item: std.json.DocNode, target: u64,
+    sets: std.BTreeMap<str, std.json.DocNode>, bases: std.BTreeMap<str, str>,
+) -> Template fails { Error } {
+    let list = if item.get("recordSet") is .Some(id) {
+        let .Some(records) = sets.get_cloned(text(id)?) else { fail invalid("Missing record set.") }
+        records
+    } else { member(item, "records")? }
+    let old: std.BTreeMap<str, str> = std.BTreeMap.new()
+    if item.get("baselineRefs") is .Some(refs) {
+        let it = refs.fields()
+        while it.next(refs) is .Some(entry) { old.insert(entry.key_str(), text(entry.value)?) }
+    }
+    let slots: std.BTreeMap<str, str> = std.BTreeMap.new()
+    let refs = object_writer()
+    let array = array_writer()
+    let it = list.elems()
+    while it.next(list) is .Some(record) {
+        let raw = text(member(record, "baseline")?)?
+        let base = if old.is_empty() { move raw } else { mapped(old, raw)? }
+        let slot = if slots.get_cloned(base) is .Some(existing) { move existing } else {
+            let code = "b${slots.len()}"
+            refs.field_str(code, mapped(bases, base)?)
+            slots.insert(move base, code.clone())
+            move code
+        }
+        array.begin_object()
+        array.key("path")
+        let steps = member(record, "path")?
+        array.begin_array()
+        let path = steps.elems()
+        while path.next(steps) is .Some(step) {
+            array.begin_object()
+            array.field_str("resource", text(member(step, "resource")?)?)
+            array.field_u64("occurrence", member(step, "occurrence")?.as_u64() ?? 0)
+            array.end_object()
+        }
+        array.end_array()
+        array.field_str("baseline", slot)
+        array.field_str("marker", text(member(record, "marker")?)?)
+        array.field_str("fill", text(member(record, "fill")?)?)
+        array.end_object()
+        if array.len() > MANIFEST_LIMIT || refs.len() > MANIFEST_LIMIT { fail limit("Record set exceeds 16 MiB.") }
+    }
+    array.end_array()
+    refs.end_object()
+    let body = array.finish()
+    let id = if combined.templates.get_cloned(body) is .Some(existing) { move existing } else {
+        let name = "r${combined.templates.len()}"
+        combined.sets.key(name)
+        emit(mut combined.sets, body)?
+        if combined.sets.len() > MANIFEST_LIMIT { fail limit("Record sets exceed 16 MiB.") }
+        combined.templates.insert(move body, name.clone())
+        move name
+    }
+    Template {
+        id: key.clone(), marker: text(member(item, "marker")?)?, set: move id, refs: refs.finish(),
+        target, count: list.len(),
+    }
+}
+
+priv fn merge_manifest(
+    mut combined: Combined, root: std.json.DocNode, source: Source, number: u64, retained: [u64],
+    previews: std.BTreeMap<str, str>,
+) fails { Error } {
+    let prefix = "s$number:"
+    let definitions = member(root, "baselines")?
+    let bases = rename_map(definitions, prefix)?
+    let entries = definitions.fields()
+    while entries.next(definitions) is .Some(field) {
+        combined.bases.key(mapped(bases, field.key_str())?)
+        emit(mut combined.bases, raw_json(field.value)?)?
+    }
+    let targets = member(root, "targets")?
+    let names = rename_map(targets, prefix)?
+    merge_parameters(mut combined, root, prefix, source.id, names)?
+    let owners: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    let keys: Vec<str> = []
+    let ids_by_target: Vec<Vec<str>> = []
+    let it = targets.fields()
+    while it.next(targets) is .Some(field) {
+        for id in ids(field.value)? { owners.insert(id.clone(), keys.len()) }
+        keys.push(mapped(names, field.key_str())?)
+        ids_by_target.push([])
+    }
+    let sets: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
+    if root.get("recordSets") is .Some(all) {
+        let it = all.fields()
+        while it.next(all) is .Some(entry) { sets.insert(entry.key_str(), entry.value) }
+    }
+    let pages = member(root, "pages")?
+    let areas: Vec<Vec<Template>> = []
+    for _ in 0..pages.len() { areas.push([]) }
+    let regions = member(root, "regions")?
+    let parts = regions.fields()
+    while parts.next(regions) is .Some(field) {
+        let key = field.key_str()
+        let .Some(target) = owners.get_cloned(key) else { fail invalid("Unbound region.") }
+        let page = member(field.value, "page")?.as_u64() ?? std.u64.MAX
+        if page >= areas.len() { fail invalid("Missing region page.") }
+        areas[page].push(record_template(mut combined, key, field.value, target, sets, bases)?)
+    }
+    for i in 0..source.positions.len() {
+        let pos = source.positions[i]
+        let index = retained[i]
+        let .Some(page) = pages.at(index) else { fail invalid("Lost page annotation.") }
+        if page.len() != 0 {
+            let item = object_writer()
+            copy_members(mut item, page, "preview")?
+            if page.get("preview") is .Some(key) {
+                item.field_str("preview", mapped(previews, text(key)?)?)
+            }
+            item.end_object()
+            if item.len() > combined.budget { fail limit("Page metadata exceeds 16 MiB.") }
+            combined.budget -= item.len()
+            combined.pages[pos] = item.finish()
+            combined.marked = true
+        }
+        let taken: std.BTreeSet<str> = std.BTreeSet.new()
+        for area in areas[index] {
+            if area.count > combined.remaining { fail limit("Paint occurrences exceed 500000.") }
+            combined.remaining -= area.count
+            let id = bounded_id("p$pos:", area.id, mut taken)?
+            combined.regions.key(id)
+            combined.regions.begin_object()
+            combined.regions.field_u64("page", pos)
+            combined.regions.field_str("marker", area.marker)
+            combined.regions.field_str("recordSet", area.set)
+            combined.regions.key("baselineRefs")
+            emit(mut combined.regions, area.refs)?
+            combined.regions.end_object()
+            if combined.regions.len() > MANIFEST_LIMIT { fail limit("Regions exceed 16 MiB.") }
+            ids_by_target[area.target].push(move id)
+            combined.marked = true
+        }
+    }
+    for i in 0..keys.len() { combined.targets.field(keys[i], ids_by_target[i]) }
+}
+
+priv fn section(mut out: std.json.Writer, name: str, part: std.json.Writer) fails { Error } {
+    let text = std.bytes.to_str(part.view_of()) catch { _ => fail invalid("Invalid section text.") }
+    if text.len() + out.len() > MANIFEST_LIMIT { fail limit("Combined JSON exceeds 16 MiB.") }
+    out.key(name)
+    emit(mut out, text)?
+}
+
+priv fn combined_manifest(mut combined: Combined) -> std.bytes.Bytes fails { Error } {
+    let out = object_writer()
+    out.field_u64("version", 1)
+    out.key("pages")
+    out.begin_array()
+    for page in combined.pages { emit(mut out, page)? }
+    out.end_array()
+    combined.regions.end_object()
+    combined.targets.end_object()
+    combined.bases.end_object()
+    combined.parameters.end_object()
+    combined.sets.end_object()
+    combined.groups.end_array()
+    combined.profiles.end_array()
+    section(mut out, "regions", combined.regions)?
+    section(mut out, "targets", combined.targets)?
+    section(mut out, "baselines", combined.bases)?
+    section(mut out, "parameters", combined.parameters)?
+    if combined.sets.len() > 2 { section(mut out, "recordSets", combined.sets)? }
+    if combined.groups.len() > 2 { section(mut out, "groups", combined.groups)? }
+    if combined.profiles.len() > 2 { section(mut out, "profileSets", combined.profiles)? }
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Combined manifest exceeds 16 MiB.") }
+    out.finish_bytes()
+}

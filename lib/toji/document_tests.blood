@@ -229,3 +229,34 @@ test "page extraction remaps records and drops a manifest with no retained data"
         assert error.code == "invalid-request"
     }
 }
+
+test "composition keeps whole inputs and scopes repeated pages by instance" {
+    let source = prepared_sheet()?
+    let inputs = [Input { id: "in", bytes: source.into_bytes() }]
+    let whole = r#"{"version":1,"sources":{"a":{"input":"in","overrides":{}}},"parts":[{"pages":[{"source":"a","page":0},{"source":"a","page":1}]}]}"#
+    let same = compose(whole, inputs)?
+    assert std.bytes.eq(same.document.view_of(), inputs[0].bytes.view_of())
+    let json = std.json.Doc.new()
+    parse(mut json, same.provenance.view_of(), "manifest", 4096)?
+    assert member(json.root(), "parameters")?.get("width") is .Some(_)
+    let request = r#"{"version":1,"sources":{"b":{"input":"in","overrides":{"alpha":0.8}},"a":{"input":"in","overrides":{}}},"parts":[{"pages":[{"source":"b","page":0},{"source":"a","page":0},{"blank":{"width":210,"height":297}}],"copies":2,"front":true}],"metadata":{"title":"A & B","coverPage":5}}"#
+    let artifact = compose(request, inputs)?
+    parse(mut json, artifact.provenance.view_of(), "manifest", 4096)?
+    let pages = member(json.root(), "pages")?
+    assert pages.len() == 8
+    let .Some(end) = pages.at(7) else { assert false; return }
+    assert member(end, "padding")?.as_bool() == .Some(true)
+    assert real(member(member(end, "blank")?, "height")?)? == 297.0
+    let output = x.pdf.open(artifact.document.clone())?
+    defer output.close()
+    assert output.pages().len() == 8
+    assert read_manifest(output, mut json)?
+    assert member(json.root(), "regions")?.len() == 4
+    let parameters = member(json.root(), "parameters")?
+    assert member(parameters, "s0:alpha")?.get("value") is .None
+    assert real(member(member(parameters, "s1:alpha")?, "value")?)? == 0.8
+    let restored = x.pdf.open(style(output, "{}", .None)?)?
+    defer restored.close()
+    assert read_manifest(restored, mut json)?
+    assert member(member(json.root(), "parameters")?, "s1:alpha")?.get("value") is .None
+}

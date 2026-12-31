@@ -10,7 +10,6 @@ priv struct PageEdits {
     priv areas: Vec<BoundArea> = [],
     priv paints: Vec<x.pdf.Paint> = [],
     priv latent: std.BTreeSet<u64> = std.BTreeSet.new(),
-    priv changed: bool = false,
 }
 
 priv fn check_scope(
@@ -90,7 +89,6 @@ priv fn check_area(
     }
     let found = 0u64
     let update = changes.targets.get_cloned(area.target)
-    if update is .Some(_) { edits.changed = true }
     let marks: Vec<u64> = []
     for i in (index + 1)..outer.next {
         let mark = content.marks[i]
@@ -155,7 +153,6 @@ priv fn traverse(
         }
         if found.len() != areas.len() { fail invalid("Missing region.") }
         check_fills(page, content.paths, edits.latent)?
-        if edits.changed { let _ = changes.pages.insert(p) }
         if edits.paints.len() != 0 {
             page.apply(edits.paints) catch { e => fail pdf_error(e) }
             let after = page.content() catch { e => fail pdf_error(e) }
@@ -173,5 +170,14 @@ priv fn traverse(
         }
     }
     summarize(definitions, mut summaries)?
+    if !model.previews.is_empty() && !changes.values.is_empty() {
+        let fields = definitions.fields()
+        for i in 0..summaries.len() {
+            let .Some(field) = fields.next(definitions) else { fail invalid("Missing parameter.") }
+            if changes.values.contains(field.key_str()) {
+                for page in summaries[i].pages { let _ = changes.pages.insert(page) }
+            }
+        }
+    }
     move summaries
 }

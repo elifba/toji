@@ -99,8 +99,9 @@ priv fn write_regions(mut out: std.json.Writer, root: std.json.DocNode, changes:
     out.end_object()
 }
 
-priv fn update_manifest(mut draft: x.pdf.Draft, root: std.json.DocNode, changes: Changes) fails { Error } {
-    let unused: std.BTreeSet<str> = std.BTreeSet.new()
+priv fn encode_manifest(
+    root: std.json.DocNode, changes: Changes, mut unused: std.BTreeSet<str>,
+) -> std.bytes.Bytes fails { Error } {
     let out = std.json.Writer.new()
     out.begin_object()
     let fields = root.fields()
@@ -116,9 +117,15 @@ priv fn update_manifest(mut draft: x.pdf.Draft, root: std.json.DocNode, changes:
     write_regions(mut out, root, changes)?
     out.end_object()
     if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+    out.finish_bytes()
+}
+
+priv fn update_manifest(mut draft: x.pdf.Draft, root: std.json.DocNode, changes: Changes) fails { Error } {
+    let unused: std.BTreeSet<str> = std.BTreeSet.new()
+    let encoded = encode_manifest(root, changes, mut unused)?
     let files = draft.attachments()
     files.prune(unused, 4_194_304) catch { e => fail pdf_error(e) }
-    files.replace(MANIFEST, out.finish_bytes()) catch { e => fail pdf_error(e) }
+    files.replace(MANIFEST, move encoded) catch { e => fail pdf_error(e) }
 }
 
 priv fn request_error(move error: Error) -> Error {
@@ -151,6 +158,7 @@ pub fn style(
 }
 
 priv fn finish(move draft: x.pdf.Draft, prepared: bool) -> std.bytes.Bytes fails { Error } {
+    if prepared { draft.require_version(x.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
     let result = draft.finish() catch { e => fail pdf_error(e) }
     errdefer result.close()
     if result.bytes().len() > PDF_LIMIT { fail limit("Output PDF exceeds 128 MiB.") }

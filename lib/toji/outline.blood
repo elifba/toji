@@ -1,0 +1,150 @@
+namespace toji
+
+priv struct Section {
+    priv title: str,
+    priv depth: u64,
+    priv first: u64,
+    priv end: u64,
+    priv parent: Option<u64>,
+}
+
+priv struct Bookmark {
+    priv title: str,
+    priv position: u64,
+    priv children: Vec<u64> = [],
+}
+
+priv struct Outline {
+    priv grouped: bool,
+    priv nodes: Vec<Bookmark> = [Bookmark { title: "", position: 0 }],
+    priv text: u64 = 16_777_216,
+}
+
+priv fn sections(
+    entries: [x.pdf.Heading], count: u64, grouped: bool, mut visits: u64,
+) -> Vec<Section> fails { Error } {
+    if entries.len() > visits { fail limit("Outline traversal exceeds limit.") }
+    visits -= entries.len()
+    let open: Vec<u64> = []
+    let result: Vec<Section> = []
+    for entry in entries {
+        if entry.depth >= 64 || (grouped && entry.depth >= 63) { fail limit("Outline exceeds 64 levels.") }
+        let .Some(index) = entry.page else { continue }
+        if entry.title.len() > 4096 || blank(entry.title) { continue }
+        let first = index.to_u64()
+        while open.len() > 0 {
+            let previous = open[open.len() - 1]
+            if result[previous].depth < entry.depth { break }
+            result[previous].end = std.num.max<u64>(result[previous].first + 1, first)
+            let _ = open.try_pop()
+        }
+        let parent: Option<u64> = if open.len() > 0 { .Some(open[open.len() - 1]) } else { .None }
+        open.push(result.len())
+        result.push(Section { title: entry.title.clone(), depth: entry.depth, first, end: count, parent })
+    }
+    move result
+}
+
+// Index half-open section ranges. A page lookup follows one path from its leaf to the root.
+priv fn index_sections(items: [Section], count: u64) -> Vec<Vec<u64>> {
+    let tree: Vec<Vec<u64>> = []
+    if items.len() == 0 { return [] }
+    for _ in 0..2 * count { tree.push([]) }
+    for i in 0..items.len() {
+        let left = count + items[i].first
+        let right = count + items[i].end
+        while left < right {
+            if left % 2 == 1 { tree[left].push(i); left += 1 }
+            if right % 2 == 1 { right -= 1; tree[right].push(i) }
+            left /= 2
+            right /= 2
+        }
+    }
+    move tree
+}
+
+priv fn bookmark(
+    mut outline: Outline, parent: u64, title: str, position: u64, mut visits: u64,
+) -> u64 fails { Error } {
+    if visits == 0 || title.len() > outline.text { fail limit("Output outline exceeds limit.") }
+    visits -= 1
+    outline.text -= title.len()
+    let id = outline.nodes.len()
+    outline.nodes[parent].children.push(id)
+    outline.nodes.push(Bookmark { title: title.clone(), position })
+    id
+}
+
+priv fn outline_blocks(
+    mut outline: Outline, draft: x.pdf.Draft, source: Source, pages: [OutputPage], count: u64, mut visits: u64,
+) fails { Error } {
+    let entries = draft.source_outline() catch { e => fail pdf_error(e) }
+    let items = sections(entries, count, outline.grouped, mut visits)?
+    if items.len() == 0 && !outline.grouped { return }
+    let tree = index_sections(items, count)
+    let visited: Vec<u64> = Vec.filled(count, 0)
+    let positions: Vec<u64> = Vec.filled(items.len(), std.u64.MAX)
+    let parents: Vec<u64> = Vec.filled(items.len(), 0)
+    let start = 0u64
+    while start < source.positions.len() {
+        let first = source.positions[start]
+        let group = if outline.grouped { bookmark(mut outline, 0, source.title, first, mut visits)? } else { 0u64 }
+        let touched: Vec<u64> = []
+        let next = start
+        while next < source.positions.len() {
+            let pos = source.positions[next]
+            if outline.grouped && next > start {
+                let split = false
+                for gap in (source.positions[next - 1] + 1)..pos {
+                    if pages[gap].content is .Some(_) { split = true; break }
+                }
+                if split { break }
+            }
+            next += 1
+            if tree.len() == 0 { continue }
+            let .Some((_, page)) = pages[pos].content else { fail invalid("Missing outline source page.") }
+            if visited[page] == first + 1 { continue }
+            visited[page] = first + 1
+            let node = count + page
+            while node > 0 {
+                for index in tree[node] {
+                    let ancestor: Option<u64> = .Some(index)
+                    while ancestor is .Some(i) {
+                        if positions[i] != std.u64.MAX { break }
+                        positions[i] = pos
+                        touched.push(i)
+                        ancestor = items[i].parent
+                    }
+                }
+                node /= 2
+            }
+        }
+        // Preorder guarantees that a retained parent already has an output node.
+        touched.sort_unstable_by { a, b => a.cmp(b) }
+        for i in touched {
+            let parent = if items[i].parent is .Some(id) { parents[id] } else { group }
+            parents[i] = bookmark(mut outline, parent, items[i].title, positions[i], mut visits)?
+            positions[i] = std.u64.MAX
+        }
+        start = next
+    }
+}
+
+priv fn flatten(mut outline: Outline) -> Vec<x.pdf.Heading> {
+    let headings: Vec<x.pdf.Heading> = []
+    let pending: Vec<(u64, u64)> = [(0, 0)]
+    while pending.try_pop() is .Some((index, depth)) {
+        if index != 0 {
+            let node = outline.nodes[index]
+            headings.push(x.pdf.Heading { title: node.title.clone(), page: .Some(node.position.to_i64()), depth: depth - 1 })
+        }
+        let children = std.mem.take(mut outline.nodes[index].children)
+        children.sort_unstable_by { a, b =>
+            let left = outline.nodes[a].position
+            let right = outline.nodes[b].position
+            if left == right { b.cmp(a) } else { right.cmp(left) }
+        }
+        for child in children { pending.push((child, depth + 1)) }
+    }
+    move headings
+}

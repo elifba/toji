@@ -180,15 +180,14 @@ priv fn retain_groups(
     out.end_array()
 }
 
-priv fn retain_manifest(
-    mut draft: x.pdf.Draft, root: std.json.DocNode, model: Manifest, selected: Selection,
-) -> bool fails { Error } {
+priv fn project(
+    root: std.json.DocNode, model: Manifest, selected: Selection, mut unused: std.BTreeSet<str>,
+) -> Option<std.bytes.Bytes> fails { Error } {
     let keep = Retained {}
     let out = std.json.Writer.new()
     out.begin_object()
     out.field_u64("version", 1)
     let pages = member(root, "pages")?
-    let unused: std.BTreeSet<str> = std.BTreeSet.new()
     model.previews.for_each { name, _ => let _ = unused.insert(name.clone()) }
     let annotated = false
     out.key("pages")
@@ -201,12 +200,7 @@ priv fn retain_manifest(
     }
     out.end_array()
     retain_parameters(mut out, member(root, "parameters")?, model, selected, mut keep)?
-    let files = draft.attachments()
-    files.prune(unused, 4_194_304) catch { e => fail pdf_error(e) }
-    if keep.parameters.is_empty() && !annotated {
-        files.remove(MANIFEST, true) catch { e => fail pdf_error(e) }
-        return false
-    }
+    if keep.parameters.is_empty() && !annotated { return .None }
     retain_regions(mut out, root, model, selected, mut keep)?
     if !keep.parameters.is_empty() {
         retain_groups(mut out, root, "groups", keep.parameters)?
@@ -214,8 +208,22 @@ priv fn retain_manifest(
     }
     out.end_object()
     if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
-    files.replace(MANIFEST, out.finish_bytes()) catch { e => fail pdf_error(e) }
-    true
+    .Some(out.finish_bytes())
+}
+
+priv fn retain_manifest(
+    mut draft: x.pdf.Draft, root: std.json.DocNode, model: Manifest, selected: Selection,
+) -> bool fails { Error } {
+    let unused: std.BTreeSet<str> = std.BTreeSet.new()
+    let result = project(root, model, selected, mut unused)?
+    let files = draft.attachments()
+    files.prune(unused, 4_194_304) catch { e => fail pdf_error(e) }
+    if result is .Some(bytes) {
+        files.replace(MANIFEST, bytes.clone()) catch { e => fail pdf_error(e) }
+        return true
+    }
+    files.remove(MANIFEST, true) catch { e => fail pdf_error(e) }
+    false
 }
 
 pub fn extract(doc: x.pdf.Document, request: [u8]) -> std.bytes.Bytes fails { Error } {
