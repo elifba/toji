@@ -123,3 +123,51 @@ test "imprint rejects overflowing placement coordinates as imprinter-error" {
     let .Err(error) = try produce(move source, rendered("1 50 m 11 50 l S"), layout) else { assert false; return }
     assert error.code == "imprinter-error"
 }
+
+test "repeated rows in one target share a recordSet while distinct targets keep separate Forms" {
+    let declaration = r##"{"targets":{"g":{"selectors":["#g"]},"h":{"selectors":["#h"]}},"parameters":{"w":{"schema":{"type":"number","maximum":1},"binding":{"targets":["g"],"property":"stroke-width"}},"v":{"schema":{"type":"number","maximum":1},"binding":{"targets":["h"],"property":"stroke-width"}}}}"##
+    let (source, _) = read_declaration(declaration, .None)?
+    let layout = r#"{"width":100,"height":100,"runs":[{"target":"g","placements":[{"page":1,"x":0,"y":0,"clips":[]},{"page":1,"x":20,"y":0,"clips":[]},{"page":1,"x":0,"y":20,"clips":[]},{"page":1,"x":20,"y":20,"clips":[]}]},{"target":"h","placements":[{"page":1,"x":0,"y":40,"clips":[]},{"page":1,"x":20,"y":40,"clips":[]}]}]}"#
+    let bytes = produce(move source, rendered("30 30 m 40 30 l S"), layout)?
+    let doc = toji.open_pdf(bytes.view_of())?
+    defer doc.close()
+    let json = std.json.Doc.new()
+    assert toji.read_manifest(doc, mut json)?
+    let root = json.root()
+    let .Some(sets) = root.get("recordSets") else { assert false; return }
+    assert sets.len() == 1
+    let .Some(g_targets) = root.get("targets") else { assert false; return }
+    let .Some(g_list) = g_targets.get("g") else { assert false; return }
+    let .Some(h_list) = g_targets.get("h") else { assert false; return }
+    assert g_list.len() == 2 && h_list.len() == 1
+    let .Some(regions) = root.get("regions") else { assert false; return }
+    let g_it = g_list.elems()
+    let .Some(g0_node) = g_it.next(g_list) else { assert false; return }
+    let .Some(g1_node) = g_it.next(g_list) else { assert false; return }
+    let h_it = h_list.elems()
+    let .Some(h0_node) = h_it.next(h_list) else { assert false; return }
+    let .Some(g0) = regions.get(g0_node.as_str() ?? "") else { assert false; return }
+    let .Some(g1) = regions.get(g1_node.as_str() ?? "") else { assert false; return }
+    let .Some(h0) = regions.get(h0_node.as_str() ?? "") else { assert false; return }
+    let .Some(g0_set) = g0.get("recordSet") else { assert false; return }
+    let .Some(g1_set) = g1.get("recordSet") else { assert false; return }
+    assert (g0_set.as_str() ?? "") == (g1_set.as_str() ?? "x")
+    let .Some(set_records) = sets.get(g0_set.as_str() ?? "") else { assert false; return }
+    assert set_records.len() == 2
+    let rec_it = set_records.elems()
+    let .Some(first_rec) = rec_it.next(set_records) else { assert false; return }
+    let .Some(g_path) = first_rec.get("path") else { assert false; return }
+    assert g_path.len() == 2
+    let g_path_it = g_path.elems()
+    let .Some(g_step) = g_path_it.next(g_path) else { assert false; return }
+    let .Some(h_recs) = h0.get("records") else { assert false; return }
+    let h_recs_it = h_recs.elems()
+    let .Some(h_first) = h_recs_it.next(h_recs) else { assert false; return }
+    let .Some(h_path) = h_first.get("path") else { assert false; return }
+    assert h_path.len() == 2
+    let h_path_it = h_path.elems()
+    let .Some(h_step) = h_path_it.next(h_path) else { assert false; return }
+    let g_res = g_step.get("resource").and_then { move v => v.as_str() } ?? ""
+    let h_res = h_step.get("resource").and_then { move v => v.as_str() } ?? ""
+    assert g_res != "" && h_res != "" && g_res != h_res
+}

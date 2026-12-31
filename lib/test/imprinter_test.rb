@@ -683,15 +683,29 @@ module Toji
       summary = JSON.parse(command(@cli, "describe", native).stdout)
       assert_equal(%w[marks partial pattern], summary["parameters"].keys.map { |k| k.split(".").first }.uniq.sort)
 
-      # Verify shared Row Forms were emitted for repeated rows of partial (3 identical rows of 5 tiles).
+      # Verify shared Row Forms were emitted as page-level layers sharing one recordSet (3 identical rows of 5 tiles).
       manifest = JSON.parse(command("qpdf", "--show-attachment=toji.json", native).stdout)
-      partial_region = manifest.fetch("targets").fetch("partial").first
-      paths = manifest.dig("regions", partial_region, "records").map { |r| r.fetch("path") }
-      assert_equal([2] * 15, paths.map(&:length))
-      partial_steps = paths.map(&:last)
-      assert_equal([0] * 5 + [1] * 5 + [2] * 5, partial_steps.map { |step| step.fetch("occurrence") })
+      partial_regions = manifest.fetch("targets").fetch("partial")
+      assert_equal(3, partial_regions.size)
+      assert_equal(2, manifest.fetch("recordSets").size)
+      marks_regions = manifest.fetch("targets").fetch("marks")
+      marks_sets = marks_regions.map { |id| manifest.dig("regions", id, "recordSet") }
+      assert_equal(1, marks_sets.compact.uniq.size)
+      refute_equal(marks_sets.first, manifest.dig("regions", partial_regions.first, "recordSet"))
+      partial_sets = partial_regions.map { |id| manifest.dig("regions", id, "recordSet") }
+      assert_equal(1, partial_sets.compact.uniq.size)
+      partial_set = partial_sets.first
+      partial_records = manifest.fetch("recordSets").fetch(partial_set)
+      assert_equal(5, partial_records.size)
+      paths = partial_records.map { |r| r.fetch("path") }
+      assert_equal([1] * 5, paths.map(&:length))
+      partial_steps = paths.map(&:first)
+      assert_equal([0] * 5, partial_steps.map { |step| step.fetch("occurrence") })
       assert(partial_steps.all? { |step| step["resource"].start_with?("T") })
       assert_equal(1, partial_steps.map { |step| step["resource"] }.uniq.size)
+      pattern_region = manifest.fetch("targets").fetch("pattern").first
+      pattern_res = manifest.dig("regions", pattern_region, "records").first.fetch("path").first.fetch("resource")
+      refute_equal(pattern_res, partial_steps.first.fetch("resource"))
 
       # Verify proper clipping and sub-pixel fidelity against rsvg-convert (only 1/256 pt quantization diff).
       reference = @directory.join("clipped-grid-ref.pdf")
@@ -726,16 +740,19 @@ module Toji
         write("partial-edit.json", {"partial.stroke-opacity" => 0.35, "partial.fill-opacity" => 0.5, "partial.fill-color" => "#336699"})
       )
       edited_manifest = JSON.parse(command("qpdf", "--show-attachment=toji.json", edited).stdout)
+      assert_equal(partial_regions, edited_manifest.fetch("targets").fetch("partial"))
+      edited_sets = partial_regions.map { |id| edited_manifest.dig("regions", id, "recordSet") }
+      assert_equal(1, edited_sets.compact.uniq.size)
+      edited_partial = edited_manifest.fetch("recordSets").fetch(edited_sets.first).map { |r| r["path"].first }
+      assert_equal(partial_steps, edited_partial)
+      edited_pattern_region = edited_manifest.fetch("targets").fetch("pattern").first
       records_for = -> (m, reg_id) {
         reg = m.dig("regions", reg_id)
         reg["records"] || m.dig("recordSets", reg.fetch("recordSet"))
       }
-      edited_partial = records_for.call(edited_manifest, partial_region).map { |r| r["path"][1] }.compact
-      assert_equal(partial_steps, edited_partial)
-      pattern_region = edited_manifest.fetch("targets").fetch("pattern").first
       assert_equal(
         manifest.dig("regions", pattern_region, "records").map { |r| r["path"] },
-        records_for.call(edited_manifest, pattern_region).map { |r| r["path"] }
+        records_for.call(edited_manifest, edited_pattern_region).map { |r| r["path"] }
       )
       restored = pdf("reset", "clipped-grid-reset.pdf", edited)
       assert_equal(appearance(native), appearance(restored), "clipped-grid-reset")

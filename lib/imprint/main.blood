@@ -79,8 +79,8 @@ priv fn row_bounds(runs: std.json.DocNode, bounds: x.pdf.Rect) -> x.pdf.Rect fai
 // A row owns the template stream and its resources. Each placement of the row
 // has its own clip and translation, so the template page cannot crop a tile.
 priv fn rows(
-    mut draft: x.pdf.Draft, forms: [x.pdf.Form], list: std.json.DocNode, bounds: x.pdf.Rect, mut cache: Rows,
-) -> x.pdf.Layer fails { toji.Error } {
+    mut draft: x.pdf.Draft, forms: [x.pdf.Form], target: str, list: std.json.DocNode, mut cache: Rows,
+) -> Vec<x.pdf.Layer> fails { toji.Error } {
     let parts: Vec<x.pdf.Layer> = Vec.with_capacity(list.len())
     let pages: Vec<u64> = Vec.with_capacity(list.len())
     let uses = list.elems()
@@ -96,7 +96,7 @@ priv fn rows(
         let start = i
         let origin = parts[start].transform
         let tiles: Vec<x.pdf.Matrix> = []
-        let key = "${pages[start]}"
+        let key = "${target.len()}:$target:${pages[start]}"
         while i < parts.len() && pages[i] == pages[start] && parts[i].transform.f == origin.f && parts[i].clips == parts[start].clips {
             let dx = parts[i].transform.e - origin.e
             if !dx.is_finite() { fail invalid("Placement offset overflow.") }
@@ -112,13 +112,7 @@ priv fn rows(
         }
         layers.push(x.pdf.Layer { form, transform: origin, clips: std.mem.take(mut parts[start].clips) })
     }
-    if layers.len() == 1 && layers.try_pop() is .Some(row) { return move row }
-    if layers.len() > 65_536 || layers.len() * 64 > cache.remaining {
-        fail toji.Error { code: "limit-exceeded", message: "Too many layer groups." }
-    }
-    cache.remaining -= layers.len() * 64
-    let form = draft.group(bounds, layers) catch { e => fail toji.pdf_error(e) }
-    x.pdf.Layer { form }
+    move layers
 }
 
 priv fn assemble(
@@ -138,13 +132,32 @@ priv fn assemble(
     while it.next(runs) is .Some(run) {
         let .Some(name) = run.get("target") else { fail invalid("Missing layer target.") }
         let .Some(id) = name.as_str() else { fail invalid("Invalid layer target.") }
-        let layer = if run.get("placements") is .Some(list) {
+        if run.get("placements") is .Some(list) {
             if id == "" { fail invalid("Missing template target.") }
-            rows(mut draft, forms, list, bounds, mut cache)?
-        } else { x.pdf.Layer { form: forms[artwork(forms, run)?] } }
-        if id != "" { layer.marker = "R${ids.len()}" }
-        layers.push(move layer)
-        ids.push(move id)
+            let expanded = rows(mut draft, forms, id, list, mut cache)?
+            if expanded.len() > 65_536 - layers.len() || expanded.len() * 64 > cache.remaining {
+                fail toji.Error { code: "limit-exceeded", message: "Too many layers." }
+            }
+            cache.remaining -= expanded.len() * 64
+            for i in 0..expanded.len() {
+                let marker = "R${ids.len()}"
+                layers.push(x.pdf.Layer {
+                    form: expanded[i].form,
+                    transform: expanded[i].transform,
+                    clips: std.mem.take(mut expanded[i].clips),
+                    marker: move marker,
+                })
+                ids.push(id.clone())
+            }
+        } else {
+            if layers.len() >= 65_536 {
+                fail toji.Error { code: "limit-exceeded", message: "Too many layers." }
+            }
+            let layer = x.pdf.Layer { form: forms[artwork(forms, run)?] }
+            if id != "" { layer.marker = "R${ids.len()}" }
+            layers.push(move layer)
+            ids.push(move id)
+        }
     }
     let pages = draft.pages()
     let _ = pages.add_layers(x.pdf.Size { width, height }, layers) catch { e => fail toji.pdf_error(e) }
