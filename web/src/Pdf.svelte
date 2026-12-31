@@ -80,17 +80,22 @@
   let painted = $state(false)
   let failure = $state("")
   let lensScale = $state(1)
-  let previous: { pdf: PDFDocumentProxy; page: number } | undefined
+  const ptPerMm = 72 / 25.4
+  let previous: { pdf: PDFDocumentProxy; page: number; pageNumber?: number } | undefined
 
   function render(target: HTMLCanvasElement) {
     const document = pdf,
       number = page,
+      logicalNumber = pageNumber,
       small = thumbnail,
       descriptor = preview,
-      presetSize = knownSize,
+      presetSize = knownSize ? { width: knownSize.width * ptPerMm, height: knownSize.height * ptPerMm } : undefined,
       previewKey = small && descriptor ? `preview:${descriptor.file}` : undefined
     const parent = target.parentElement!
-    const retained = previous?.pdf === document && previous.page === number && target.width > 0
+    const sameRef = previous?.pdf === document && previous.page === number && target.width > 0
+    const sameLogical =
+      !sameRef && logicalNumber !== undefined && previous?.pageNumber === logicalNumber && target.width > 0
+    const retained = sameRef || sameLogical
     painted = retained
     rendering = true
     let disposed = false
@@ -115,7 +120,7 @@
           if (disposed || drawn) return
           target.getContext("2d")!.drawImage(raster, 0, 0)
           drawn = raster
-          previous = { pdf: document, page: number }
+          previous = { pdf: document, page: number, pageNumber: logicalNumber }
         })
       } else {
         target.width = 0
@@ -197,7 +202,7 @@
             )
             drawn = undefined
             completed = { fit, scale }
-            previous = { pdf: document, page: number }
+            previous = { pdf: document, page: number, pageNumber: logicalNumber }
             painted = true
             return
           }
@@ -212,7 +217,7 @@
             drawn = raster
           }
           completed = { fit, scale }
-          previous = { pdf: document, page: number }
+          previous = { pdf: document, page: number, pageNumber: logicalNumber }
           painted = true
           rendering = false
         }

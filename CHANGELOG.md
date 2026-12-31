@@ -11,6 +11,10 @@
 - Prepare SVGs with initial style values and an optional PNG preview in a single PDF write.
 - Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce output PDF sizes with in-place Form
   replacement, repeated `<use>` template instancing, shared row Forms, raw PNG preview storage, and sub-Form caching.
+- Speed up browser and CLI style editing with cross-page Form deduplication, reusable document sessions, compiled paint
+  transforms, and direct single-pass PDF updates.
+- Keep the active PDF session open across browser style edits, apply discrete style actions immediately without
+  debounce, and preserve unchanged page thumbnails across updates.
 
 ### Fixed
 
@@ -25,6 +29,8 @@
 - Keep Recipe JSON Lines valid when a file name contains invalid UTF-8 bytes.
 - Newly written prepared PDFs declare at least PDF 1.7. Composition retains higher input versions.
 - Toji no longer requests a missing JavaScript file at startup.
+- Convert known millimeter page dimensions to points before sizing preview canvases so Grid thumbnails render at the
+  intended pixel resolution, and double-buffer same-page redraws to prevent flicker.
 
 ## 1.0.0 - 2026-12-11
 

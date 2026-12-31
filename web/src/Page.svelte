@@ -162,14 +162,16 @@
   {@attach attachInteract}
 >
   <div class="page-reference" aria-hidden="true"><span {@attach attachThumbnail}></span></div>
-  {#if heading}<div
+  {#if heading}
+    <div
       class="page-label inspection-heading"
       bind:clientHeight={null, measureHeading}
       {@attach attachHeading}
       title={index % 2 === 0 ? "Front side" : "Back side"}
     >
       {@render heading(fitWidth)}
-    </div>{/if}
+    </div>
+  {/if}
   <!-- Keyboard users need a focusable viewport for scrolling and page shortcuts. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
@@ -184,26 +186,31 @@
     {@attach attachScroll}
     {@attach attachPan}
   >
-    {#if sheet?.kind === "pdf" && document}<Pdf
+    {#if sheet?.kind === "pdf" && document}
+      <Pdf
         pdf={document}
         page={renderedPage!}
         pageNumber={physicalPage! + 1}
+        size={sheet.size}
         {name}
         {zoom}
         {thumbnailWidth}
         {magnification}
         {error}
       />
-    {:else if sheet?.kind === "blank"}<div class="pdf-viewport" style:--ratio={sheet.size.width / sheet.size.height}>
+    {:else if sheet?.kind === "blank"}
+      <div class="pdf-viewport" style:--ratio={sheet.size.width / sheet.size.height}>
         <div class="blank-sheet" style:--ratio={sheet.size.width / sheet.size.height}>
           <Icon name="blank" /><span>{sheet.padding ? "Padding" : "Blank"}</span>
         </div>
       </div>
-    {:else}<div class="empty">
+    {:else}
+      <div class="empty">
         <Icon name="output" />
         <h3>Your Output starts here.</h3>
         <p>Add selected pages to Output.</p>
-      </div>{/if}
+      </div>
+    {/if}
   </div>
   {#if sheet}
     <nav class="page-navigation" aria-label={`${pane} page navigation`}>
@@ -215,8 +222,10 @@
         disabled={index === 0}
         onclick={() => navigate(-1)}
         ondragover={(event) => navigationOver?.(event, -1)}
-        ondragleave={navigationLeave}><Icon name="previous" /></button
+        ondragleave={navigationLeave}
       >
+        <Icon name="previous" />
+      </button>
       <div class="page-actions">
         {#if actions}{@render actions()}{/if}
       </div>
@@ -228,8 +237,10 @@
         disabled={index === count - 1}
         onclick={() => navigate(1)}
         ondragover={(event) => navigationOver?.(event, 1)}
-        ondragleave={navigationLeave}><Icon name="next" /></button
+        ondragleave={navigationLeave}
       >
+        <Icon name="next" />
+      </button>
     </nav>
   {/if}
 </section>
