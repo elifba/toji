@@ -2,7 +2,6 @@ namespace toji
 
 priv struct Section {
     priv title: str,
-    priv depth: u64,
     priv first: u64,
     priv end: u64,
     priv parent: Option<u64>,
@@ -26,21 +25,26 @@ priv fn sections(
     if entries.len() > visits { fail limit("Outline traversal exceeds limit.") }
     visits -= entries.len()
     let open: Vec<u64> = []
+    let levels: Vec<u64> = [0]
     let result: Vec<Section> = []
     for entry in entries {
-        if entry.depth >= 64 || (grouped && entry.depth >= 63) { fail limit("Outline exceeds 64 levels.") }
-        let .Some(index) = entry.page else { continue }
-        if entry.title.len() > 4096 || blank(entry.title) { continue }
-        let first = index.to_u64()
-        while open.len() > 0 {
+        if entry.depth >= 64 || entry.depth >= levels.len() { fail limit("Invalid outline depth.") }
+        while levels.len() > entry.depth + 1 { let _ = levels.try_pop() }
+        // Children of a skipped heading inherit its nearest navigable parent.
+        let depth = levels[entry.depth]
+        let usable = entry.page.is_some() && entry.title.len() <= 4096 && !blank(entry.title)
+        levels.push(if usable { depth + 1 } else { depth })
+        if !usable { continue }
+        if grouped && depth >= 63 { fail limit("Outline exceeds 64 levels.") }
+        let first = (entry.page ?? 0).to_u64()
+        while open.len() > depth {
             let previous = open[open.len() - 1]
-            if result[previous].depth < entry.depth { break }
             result[previous].end = std.num.max<u64>(result[previous].first + 1, first)
             let _ = open.try_pop()
         }
         let parent: Option<u64> = if open.len() > 0 { .Some(open[open.len() - 1]) } else { .None }
         open.push(result.len())
-        result.push(Section { title: entry.title.clone(), depth: entry.depth, first, end: count, parent })
+        result.push(Section { title: entry.title.clone(), first, end: count, parent })
     }
     move result
 }

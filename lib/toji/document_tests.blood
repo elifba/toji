@@ -311,3 +311,22 @@ test "Recipe alignment preserves selector intent and rechecks every binding" {
     let .Err(failed) = try resolve_recipe(bad, inputs, true) else { assert false; return }
     assert failed.code == "invalid-request" && failed.location == "/parts/0/pages/0"
 }
+
+test "composition promotes a navigable child past a grouping sibling" {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    for _ in 0..3 { let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })? }
+    draft.set_outline([
+        x.pdf.Heading { title: "A", depth: 0, page: .Some(0) },
+        x.pdf.Heading { title: "Group", depth: 0, page: .None },
+        x.pdf.Heading { title: "B", depth: 1, page: .Some(2) },
+    ])?
+    let source = draft.finish()?
+    let inputs = [Input { id: "in", bytes: source.into_bytes() }]
+    let request = r#"{"version":1,"sources":{"a":{"input":"in","overrides":{}}},"parts":[{"pages":[{"source":"a","page":2}]}]}"#
+    let artifact = compose(request, inputs)?
+    let result = x.pdf.open(artifact.document.clone())?
+    defer result.close()
+    let outline = result.outline()?
+    assert outline.len() == 1 && outline[0].title == "B" && outline[0].depth == 0 && outline[0].page == .Some(0)
+}
