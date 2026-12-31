@@ -160,7 +160,7 @@ pub fn style(
 
 priv fn finish(move draft: x.pdf.Draft, prepared: bool, mut budget: Budget) -> std.bytes.Bytes fails { Error } {
     if prepared { draft.require_version(x.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
-    let result = draft.finish() catch { e => fail pdf_error(e) }
+    let result = draft.finish(budget.visits) catch { e => fail pdf_error(e) }
     errdefer result.close()
     if result.bytes().len() > PDF_LIMIT { fail limit("Output PDF exceeds 128 MiB.") }
     let manifest = std.json.Doc.new()

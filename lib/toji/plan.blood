@@ -49,8 +49,17 @@ priv fn title(node: std.json.DocNode) -> str fails { Error } {
     move value
 }
 
+priv fn source_input(id: str, definition: std.json.DocNode, names: std.BTreeMap<str, u64>) -> u64 fails { Error } {
+    identifier(id)?
+    fields(definition, ["input", "overrides"], ["title"])?
+    let key = text(member(definition, "input")?)?
+    let .Some(index) = names.get_cloned(key) else { fail invalid("Missing input.") }
+    if !member(definition, "overrides")?.is_object() { fail invalid("Expected source overrides.") }
+    index
+}
+
 priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { Error } {
-    if !node.is_object() { fail invalid("Expected source definitions.") }
+    if !node.is_object() { fail at_request(invalid("Expected source definitions."), "/sources") }
     if node.len() > 32 || inputs.len() > 32 { fail limit("More than 32 inputs or sources.") }
     let remaining = PDF_LIMIT
     let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
@@ -68,12 +77,10 @@ priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { 
     let it = node.fields()
     while it.next(node) is .Some(field) {
         let id = field.key_str()
-        identifier(id)?
         let definition = field.value
-        fields(definition, ["input", "overrides"], ["title"])?
-        let key = text(member(definition, "input")?)?
-        let .Some(index) = names.get_cloned(key) else { fail invalid("Missing input.") }
-        if !member(definition, "overrides")?.is_object() { fail invalid("Expected source overrides.") }
+        let index = source_input(id, definition, names) catch {
+            e => fail at_request(move e, "/sources/${pointer(id)}")
+        }
         let heading = if definition.get("title") is .Some(value) {
             title(value) catch {
                 e => {
@@ -85,7 +92,7 @@ priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { 
         let _ = used.insert(index)
         result.push(Source { id: move id, input: index, title: move heading })
     }
-    if used.len() != inputs.len() { fail invalid("Unused input.") }
+    if used.len() != inputs.len() { fail at_request(invalid("Unused input."), "/sources") }
     result.sort_unstable_by { a, b => std.text.cmp(a.id, b.id) }
     move result
 }
@@ -156,7 +163,7 @@ priv fn document_metadata(metadata: std.json.DocNode, count: u64) -> (str, u64) 
     fields(metadata, ["title", "coverPage"])?
     let heading = title(member(metadata, "title")?)?
     let cover = member(metadata, "coverPage")?.as_u64() ?? 0
-    if cover == 0 || cover > count { fail invalid("Invalid cover page.") }
+    if cover == 0 || cover > count { fail invalid("Cover page must identify a physical Output page.") }
     (move heading, cover)
 }
 
@@ -169,7 +176,7 @@ priv fn plan_for(root: std.json.DocNode, inputs: [Input]) -> Plan fails { Error 
     let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for i in 0..plan.sources.len() { names.insert(plan.sources[i].id.clone(), i) }
     let parts = member(root, "parts")?
-    if !parts.is_array() || parts.len() == 0 { fail invalid("Expected at least one Part.") }
+    if !parts.is_array() || parts.len() == 0 { fail at_request(invalid("Expected at least one Part."), "/parts") }
     let it = parts.elems()
     for part in 0..parts.len() {
         let .Some(item) = it.next(parts) else { fail invalid("Missing Part.") }
@@ -181,7 +188,7 @@ priv fn plan_for(root: std.json.DocNode, inputs: [Input]) -> Plan fails { Error 
         }
     }
     for source in plan.sources {
-        if source.positions.len() == 0 { fail invalid("Unused source.") }
+        if source.positions.len() == 0 { fail at_request(invalid("Unused source."), "/sources") }
     }
     if root.get("metadata") is .Some(metadata) {
         let (heading, cover) = document_metadata(metadata, plan.pages.len()) catch {

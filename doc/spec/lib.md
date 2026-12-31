@@ -179,6 +179,10 @@ references across the graph. It counts each inspected reference, including scala
 references. It expands shared indirect objects once. Its separate traversal budget does not consume the shared
 Form/attachment/field/Plan visit budget.
 
+Each expanded Plan page uses one visit, including Blanks and Padding. Field visits include the input field tree, widget
+copies, parent fields, calculation order entries and the field tree in the reopened output. All Input instances share
+the budget. Recipe resolution carries the remaining budget into composition.
+
 Locator accounting counts each shared-array occurrence, including repeated Input instance and completed-result
 validation. For each occurrence, it counts UTF-8 region, target, and resolved baseline IDs, paint marker, fill
 capability, and Form-step resource names. Shared arrays and slots do not reduce the total. Limits apply before copied
@@ -286,6 +290,12 @@ Repeated pages use that first occurrence. Each Input instance keeps its own outl
 add no heading but retain navigable children. Only an explicit Input instance title creates a document root. No page
 name or host-only group creates a PDF outline entry. Outline traversal shares the 65536-visit budget and permits at most
 64 levels.
+
+Each copied widget refers to its own page. When a parent field has repeated children, the corresponding copies share a
+new parent. The calculation order includes only retained fields. A single form can keep its document defaults. If two
+Input instances contain fields and either form specifies `DR`, `DA`, `Q` or `NeedAppearances`, composition returns
+`unsupported-context`. Toji cannot combine these defaults without changing field appearances. Toji also rejects XFA form
+reordering and tagged page imports.
 
 Input instances retain independent parameter, target, and baseline identities. Definitions, overrides, and presentation
 survive, with bindings covering every eligible retained occurrence. Unused targets, parameters, baselines, and empty

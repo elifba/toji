@@ -158,6 +158,11 @@ priv fn compose_source(
         let item: view Bound = bound[i]
         if item.input != source.input { continue }
         if !std.bytes.eq(item.doc.bytes(), bytes) { fail invalid("Recipe binding changed.") }
+        // A cached validation still counts once for each independent Input instance.
+        consume(mut result.budget, item.cost.bytes)?
+        visit(mut result.budget, item.cost.visits)?
+        if item.cost.locators > result.budget.locators { fail limit("Expanded paint locators exceed 128 MiB.") }
+        result.budget.locators -= item.cost.locators
         let manifest = std.json.Doc.new()
         if item.manifest.len() > 0 {
             // The session owns validated bytes. JSON views stay local to this operation.
@@ -168,7 +173,7 @@ priv fn compose_source(
         return compose_document(mut result, source, number, item.doc, manifest, item.model,
             definitions, mut pages, single, inputs.len() > 1, true)?
     }
-    let doc = open_pdf(bytes)?
+    let doc = open_pdf(bytes, result.budget.visits)?
     defer doc.close()
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
@@ -241,15 +246,7 @@ pub fn compose_bound(request: [u8], inputs: [Input], bound: [Bound]) -> Artifact
         combined: Combined { pages: Vec.filled(plan.pages.len(), "{}") },
         outline: Outline { grouped },
     }
-    for i in 0..bound.len() {
-        let input: view Bound = bound[i]
-        consume(mut result.budget, PIPELINE_LIMIT - input.remaining.bytes)?
-        let visits = 65_536 - input.remaining.visits
-        let locators = PDF_LIMIT - input.remaining.locators
-        if visits > result.budget.visits || locators > result.budget.locators { fail limit("Recipe inputs exceed limits.") }
-        result.budget.visits -= visits
-        result.budget.locators -= locators
-    }
+    visit(mut result.budget, plan.pages.len())?
     for i in 0..plan.sources.len() {
         let whole = compose_source(mut result, plan.sources[i], i, inputs, definitions, mut plan.pages, single, bound)?
         if whole is .Some(bytes) {

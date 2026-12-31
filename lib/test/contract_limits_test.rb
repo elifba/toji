@@ -6,6 +6,35 @@ module Toji
   class ContractLimitsTest < Minitest::Test
     include ContractHelper
 
+    def test_plan_and_field_visits_share_one_limit
+      fixture(
+        @source,
+        pdf_objects: -> (objects, _) {
+          fields = "<< /FT /Tx >> " * 32_760
+          objects[0] = objects[0].sub("/Names", "/AcroForm << /Fields [#{fields}] >> /Names")
+        }
+      )
+      assert_equal(2, describe(@source)["pageCount"])
+      request = {
+        "version" => 1,
+        "sources" => {"a" => {"input" => "input", "overrides" => {}}, "b" => {"input" => "input", "overrides" => {}}},
+        "parts" => [{"pages" => [{"source" => "a", "page" => 0}, {"source" => "b", "page" => 1}], "copies" => 10}]
+      }
+      _, failure = compose(request, ok: false)
+      assert_equal("limit-exceeded", JSON.parse(failure.stderr)["code"])
+
+      recipe = request.merge(
+        "inputs" => {"input" => {"sha256" => Digest::SHA256.file(@source).hexdigest}},
+        "sources" => {"a" => {"input" => "input"}, "b" => {"input" => "input"}}
+      )
+      failure = command(
+        @cli, "apply", write("fields.json", recipe), "--inputs", file("inputs.json"), "--output", file("fields.pdf"),
+        ok: false
+      )
+      assert_equal("limit-exceeded", JSON.parse(failure.stderr)["code"])
+      refute_path_exists(file("fields.pdf"))
+    end
+
     def test_shared_input_byte_limit_counts_bindings_once
       source = large_input_fixture
       request = {

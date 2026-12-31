@@ -4,7 +4,7 @@ priv struct Review {
     priv pages: std.BTreeMap<str, PageIndex> = std.BTreeMap.new(),
     priv styles: std.BTreeMap<str, Intent> = std.BTreeMap.new(),
     priv aligned: std.json.Writer = object_writer(),
-    priv remaining: u64 = 536_870_912,
+    priv budget: Budget = Budget {},
 }
 
 priv fn check_choices(
@@ -59,9 +59,6 @@ priv fn assess(
 ) -> str fails { Error } {
     let path = "/inputs/${pointer(id)}"
     let original = member(member(root, "inputs")?, id)?
-    let size = if manifest.is_empty() { 0u64 } else { manifest.raw().len() }
-    if size > review.remaining { fail limit("Recipe metadata exceeds 512 MiB.") }
-    review.remaining -= size
     let index = PageIndex { count: doc.pages().len() }
     let current = reference(doc, manifest, mut index)?
     if !manifest.is_empty() { current.publication = manifest.root().get("publication") }
@@ -108,7 +105,7 @@ pub linear struct Bound {
     priv doc: x.pdf.Document,
     priv manifest: std.bytes.Bytes,
     priv model: Manifest,
-    priv remaining: Budget,
+    priv cost: Budget,
 }
 
 pub fn release_inputs(move bound: Vec<Bound>) {
@@ -121,15 +118,19 @@ pub fn release_inputs(move bound: Vec<Bound>) {
 priv fn assess_bytes(
     mut review: Review, root: std.json.DocNode, input: Input, index: u64, mut bound: Vec<Bound>,
 ) -> str fails { Error } {
-    let doc = open_pdf(input.bytes.view_of())?
+    let doc = open_pdf(input.bytes.view_of(), review.budget.visits)?
     errdefer doc.close()
     let manifest = std.json.Doc.new()
     let model = Manifest { selected: std.BTreeMap.new() }
-    let remaining = Budget {}
-    let _ = validate_model(doc, mut manifest, mut model, mut remaining)?
+    let before = review.budget
+    let _ = validate_model(doc, mut manifest, mut model, mut review.budget)?
+    let cost = Budget {
+        bytes: before.bytes - review.budget.bytes, visits: before.visits - review.budget.visits,
+        locators: before.locators - review.budget.locators,
+    }
     let result = assess(mut review, root, input.id, doc, manifest)?
     let bytes = if manifest.is_empty() { std.bytes.Bytes.new() } else { std.bytes.Bytes.from_vec(manifest.raw().to_vec()) }
-    bound.push(Bound { input: index, doc: move doc, manifest: move bytes, model: move model, remaining })
+    bound.push(Bound { input: index, doc: move doc, manifest: move bytes, model: move model, cost })
     move result
 }
 
@@ -302,6 +303,7 @@ pub fn resolve_bound(request: [u8], inputs: [Input], force: bool, mut bound: Vec
         }
     }
     plan.end_array()
+    visit(mut review.budget, expanded)?
     if root.get("metadata") is .Some(meta) {
         let _ = document_metadata(meta, expanded) catch { e => fail at_request(move e, "/metadata") }
         plan.key("metadata")

@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- Apply the shared traversal limit to form fields and expanded Plan pages. Report the Input instance for invalid source
+  definitions.
+- Read PNG previews in PDF attachments that use the ASCIIHex filter.
 - Keep Recipe JSON Lines valid when a file name contains invalid UTF-8 bytes.
 - Newly written prepared PDFs declare at least PDF 1.7. Composition retains higher input versions.
 - Toji no longer requests a missing JavaScript file at startup.

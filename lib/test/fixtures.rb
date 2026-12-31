@@ -69,12 +69,20 @@ module Toji
       cases << {"name" => "deep", "source" => "navigation-deep.pdf", "error" => "limit-exceeded",
                 "plan" => {"version" => 1, "sources" => {"a" => {"input" => "book", "overrides" => {}}},
                            "parts" => [{"pages" => [{"source" => "a", "page" => 1}]}]}}
-      write("navigation-cases.json", cases)
+      cases << {"name" => "out-of-range", "source" => source.basename.to_s, "error" => "invalid-request",
+                "plan" => {"version" => 1, "sources" => {"a" => {"input" => "book", "overrides" => {}}},
+                           "parts" => [{"pages" => [{"source" => "a", "page" => 99}]}]}}
       cases.each do |entry|
         write("inputs.json", {"book" => file(entry["source"]).to_s})
         _, result = compose(entry["plan"], "navigation-#{entry["name"]}-native.pdf", ok: !entry["error"])
-        raise result.stderr if entry["error"] && JSON.parse(result.stderr)["code"] != entry["error"]
+        next unless entry["error"]
+
+        record = JSON.parse(result.stderr)
+        raise result.stderr unless record["code"] == entry["error"]
+        entry["error"] = record
       end
+
+      write("navigation-cases.json", cases)
     end
 
     def large_input_fixture

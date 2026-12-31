@@ -17,6 +17,11 @@ priv fn consume(mut budget: Budget, count: u64) fails { Error } {
     budget.bytes -= count
 }
 
+priv fn visit(mut budget: Budget, count: u64) fails { Error } {
+    if count > budget.visits { fail limit("Processor traversal exceeds 65536 visits.") }
+    budget.visits -= count
+}
+
 @derive(Show)
 pub struct Error {
     pub code: str,
@@ -80,6 +85,7 @@ priv fn load_manifest(
     let count = doc.pages().len()
     if count == 0 { fail Error { code: "pdf-syntax", message: "PDF has no pages." } }
     if count > 10_000 { fail limit("Pages exceed 10000.") }
+    visit(mut budget, doc.field_visits)?
     let files = doc.attachments(budget.visits) catch { e => fail attachment_error(e) }
     budget.visits -= files.visits
     let .Some(bytes) = manifest_bytes(files, budget.bytes)? else { return false }
@@ -116,9 +122,9 @@ priv fn validate_model(
     true
 }
 
-pub fn open_pdf(bytes: [u8]) -> x.pdf.Document fails { Error } {
+pub fn open_pdf(bytes: [u8], visits: u64 = 65_536) -> x.pdf.Document fails { Error } {
     if bytes.len() > PDF_LIMIT { fail limit("Input PDF exceeds 128 MiB.") }
-    x.pdf.open(std.bytes.Bytes.from_vec(bytes.to_vec())) catch { e => fail pdf_error(e) }
+    x.pdf.open(std.bytes.Bytes.from_vec(bytes.to_vec()), visits) catch { e => fail pdf_error(e) }
 }
 
 pub fn input_id(bytes: [u8]) -> str fails { Error } {

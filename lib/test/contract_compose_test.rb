@@ -148,6 +148,39 @@ module Toji
       end
     end
 
+    def test_composition_isolates_widgets_and_rejects_form_defaults
+      fixture(@source, pdf_objects: method(:nested_fields))
+      output, = compose(plan)
+      pdf = pdf_json(output)
+      objects = pdf["qpdf"][1]
+      form = resolve(objects["trailer"]["value"]["/Root"], objects)["/AcroForm"]
+      widgets = pdf["pages"].filter_map do |page|
+        widget = resolve(page["object"], objects)["/Annots"]&.first
+        next unless widget
+
+        assert_equal(page["object"], resolve(widget, objects)["/P"])
+        widget
+      end
+
+      assert_equal(5, widgets.uniq.length)
+      assert_equal(widgets.sort, form["/CO"].sort)
+      assert_equal(widgets.sort, form["/Fields"].flat_map { resolve(it, objects)["/Kids"] }.sort)
+      command("qpdf", "--check", output)
+
+      fixture(
+        @source,
+        pdf_objects: -> (objects, stream) {
+          nested_fields(objects, stream)
+          objects[0] = objects[0].sub("/Fields", "/DA (/Helv 10 Tf) /Fields")
+        }
+      )
+      single = extract(@source, "selected.pdf", [0])
+      objects = pdf_json(single)["qpdf"][1]
+      assert_equal("u:/Helv 10 Tf", resolve(objects["trailer"]["value"]["/Root"], objects)["/AcroForm"]["/DA"])
+      _, failure = compose(plan, ok: false)
+      assert_equal("unsupported-context", JSON.parse(failure.stderr)["code"])
+    end
+
     def test_extraction_prunes_bindings_and_keeps_page_labels
       source, manifest = labeled_fixture
       command(@cli, "verify", source)
@@ -328,6 +361,11 @@ module Toji
         assert_includes(%w[invalid-request unsupported-version], error["code"])
         assert_equal("request", error["source"])
       end
+
+      invalid = plan
+      invalid["sources"]["ink/~"] = {"input" => "missing", "overrides" => {}}
+      _, failure = compose(invalid, ok: false)
+      assert_equal("/sources/ink~1~0", JSON.parse(failure.stderr)["location"])
 
       ["", "bad\nID", "bad\u007FID", "bad\u0085ID", "bad\u009FID"].each do |id|
         invalid = {
