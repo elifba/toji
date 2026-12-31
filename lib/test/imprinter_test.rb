@@ -628,6 +628,25 @@ module Toji
       assert_equal("unsupported-context", JSON.parse(result.stderr)["code"])
     end
 
+    def test_off_page_template_does_not_crop_a_visible_copy
+      source = @directory.join("edge.svg")
+      source.write(svg(<<~XML))
+        <defs>
+          <clipPath id="Crop"><rect x="20" y="20" width="100" height="80"/></clipPath>
+          <g id="Cell" fill="none" stroke="black"><rect width="16" height="16"/></g>
+        </defs>
+        <g id="Tile" clip-path="url(#Crop)">
+          <use id="First" class="cell" href="#Cell" x="-32" y="-32"/>
+          <use id="Second" class="cell" href="#Cell" x="48" y="48"/>
+        </g>
+      XML
+      data = declaration({"pattern" => "#Tile > use.cell"}, fill: false)
+      native = pdf("imprint", "edge.pdf", source, "--declaration", write("edge.json", data))
+      reference = @directory.join("edge-ref.pdf")
+      command("rsvg-convert", "--format=pdf", "--output", reference, source)
+      assert_equal(appearance(reference), appearance(native))
+    end
+
     def test_clipped_repeated_uses_share_row_forms_and_preserve_isolation
       tiles = []
       ys = [0.0, 14.37, 28.74, 43.11]
@@ -667,8 +686,10 @@ module Toji
       # Verify shared Row Forms were emitted for repeated rows of partial (3 identical rows of 5 tiles).
       manifest = JSON.parse(command("qpdf", "--show-attachment=toji.json", native).stdout)
       partial_region = manifest.fetch("targets").fetch("partial").first
-      partial_steps = manifest.dig("regions", partial_region, "records").map { |r| r["path"][1] }.compact
-      refute_empty(partial_steps)
+      paths = manifest.dig("regions", partial_region, "records").map { |r| r.fetch("path") }
+      assert_equal([2] * 15, paths.map(&:length))
+      partial_steps = paths.map(&:last)
+      assert_equal([0] * 5 + [1] * 5 + [2] * 5, partial_steps.map { |step| step.fetch("occurrence") })
       assert(partial_steps.all? { |step| step["resource"].start_with?("T") })
       assert_equal(1, partial_steps.map { |step| step["resource"] }.uniq.size)
 

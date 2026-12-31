@@ -1,18 +1,29 @@
 #ifndef TOJI_PROCESSOR_HH
 #define TOJI_PROCESSOR_HH
 
+#include <array>
 #include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace toji {
 namespace detail {
     class Engine;
     struct Index;
     struct Previews;
+    using Matrix = std::array<double, 6>;
+    inline constexpr Matrix identity {1, 0, 0, 1, 0, 0};
+    Matrix multiply(const Matrix&, const Matrix&);
+    [[noreturn]] void fail(std::string_view, std::string_view code = "invalid-contract");
+    inline void require(bool ok, std::string_view message, std::string_view code = "invalid-contract")
+    {
+        if (!ok) [[unlikely]]
+            fail(message, code);
+    }
 }
 inline constexpr std::size_t pdf_limit = std::size_t {128} * 1024 * 1024;
 inline constexpr std::size_t pipeline_limit = std::size_t {512} * 1024 * 1024;

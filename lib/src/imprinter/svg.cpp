@@ -1,6 +1,5 @@
-#include "contract.hh"
 #include "internal.hh"
-#include "pipeline.hh"
+#include "processor.hh"
 #include <algorithm>
 #include <cairo-pdf.h>
 #include <charconv>
@@ -14,6 +13,7 @@
 #include <mutex>
 #include <set>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace toji::imprinter {
@@ -183,12 +183,19 @@ namespace {
             scale = dimension(fit * (72 / dpi));
         }
     };
+    struct Output {
+        std::string bytes;
+        std::exception_ptr failure;
+    };
     cairo_status_t write(void* closure, const unsigned char* bytes, unsigned int size) noexcept
     {
+        auto& output = *static_cast<Output*>(closure);
         try {
-            static_cast<detail::Buffer*>(closure)->write(bytes, size);
+            require(size <= pdf_limit - output.bytes.size(), "Rendered PDF exceeds 128 MiB.", "limit-exceeded");
+            output.bytes.append(reinterpret_cast<const char*>(bytes), size);
             return CAIRO_STATUS_SUCCESS;
         } catch (...) {
+            output.failure = std::current_exception();
             return CAIRO_STATUS_WRITE_ERROR;
         }
     }
@@ -789,6 +796,7 @@ namespace {
         std::string rep_id;
         double rep_ux {0};
         double rep_uy {0};
+        double left {}, top {}, right {}, bottom {};
         std::vector<xmlNode*> clip_ancestors;
         std::vector<std::string> clip_ids;
         std::size_t count {0};
@@ -814,13 +822,11 @@ namespace {
             require(root && named(root, "svg"), "Expected an SVG root.", "imprinter-error");
             visit(root, 0);
         }
-        void prepare(JSON targets, const std::string& bytes)
+        void prepare(const Targets& targets, const std::string& bytes)
         {
-            for (const auto& [target, definition] : object(targets)) {
-                auto display = definition.getDictItem("display");
-                const bool declared_visible = display.isNull() || text(display) != "none";
-                for (const auto& choice : array(definition.getDictItem("selectors"))) {
-                    auto expression = text(choice);
+            for (const auto& [target, definition] : targets) {
+                const bool declared_visible = definition.visible;
+                for (const auto& expression : definition.selectors) {
                     std::string_view sel_id, sel_cls;
                     require(
                         parse_selector(expression, sel_id, sel_cls), "Unsupported SVG selector.", "imprinter-error");
@@ -921,20 +927,8 @@ namespace {
                         auto p1 = tx_pt(rect[0] + rect[2], rect[1]);
                         auto p2 = tx_pt(rect[0] + rect[2], rect[1] + rect[3]);
                         auto p3 = tx_pt(rect[0], rect[1] + rect[3]);
-                        ClipBox box;
-                        if (m_out[1] == 0.0 && m_out[2] == 0.0) {
-                            const double min_x = std::min({p0.first, p1.first, p2.first, p3.first});
-                            const double max_x = std::max({p0.first, p1.first, p2.first, p3.first});
-                            const double min_y = std::min({p0.second, p1.second, p2.second, p3.second});
-                            const double max_y = std::max({p0.second, p1.second, p2.second, p3.second});
-                            box.is_rect = true;
-                            box.p = {min_x, min_y, max_x - min_x, max_y - min_y, 0, 0, 0, 0};
-                        } else {
-                            box.is_rect = false;
-                            box.p
-                                = {p0.first, p0.second, p1.first, p1.second, p2.first, p2.second, p3.first, p3.second};
-                        }
-                        clips_out.push_back(box);
+                        clips_out.push_back(
+                            {p0.first, p0.second, p1.first, p1.second, p2.first, p2.second, p3.first, p3.second});
                     }
                 }
                 return true;
@@ -971,19 +965,37 @@ namespace {
                         disable_instancing();
                         return;
                     }
-                    placements.push_back({pu.template_idx, px - g.rep_px, py - g.rep_py, g.clips});
+                    const auto dx = px - g.rep_px;
+                    const auto dy = py - g.rep_py;
+                    auto& tpl = active_templates[pu.template_idx];
+                    // Cairo can discard geometry outside its surface before the PDF is assembled.
+                    tpl.left = std::max(tpl.left, std::ceil(dx));
+                    tpl.right = std::max(tpl.right, std::ceil(-dx));
+                    tpl.top = std::max(tpl.top, std::ceil(dy));
+                    tpl.bottom = std::max(tpl.bottom, std::ceil(-dy));
+                    if (viewport.width + tpl.left + tpl.right > 14400
+                        || viewport.height + tpl.top + tpl.bottom > 14400) {
+                        disable_instancing();
+                        return;
+                    }
+                    placements.push_back({pu.template_idx, dx, dy, g.clips});
                 }
                 resolved_runs.push_back({run.target, 0, std::move(placements)});
             }
         }
+        RsvgRectangle ink_bounds(const std::string& id, const Viewport& viewport) const
+        {
+            RsvgRectangle ink {}, logical {};
+            GError* error = nullptr;
+            auto ok = rsvg_handle_get_geometry_for_layer(
+                svg.get(), id.c_str(), &viewport.rectangle, &ink, &logical, &error);
+            success(ok, error);
+            return ink;
+        }
         void verify(const Viewport& viewport) const
         {
             for (const auto& [id, declared_visible] : visibility_checks) {
-                RsvgRectangle ink {}, logical {};
-                GError* error = nullptr;
-                auto ok = rsvg_handle_get_geometry_for_layer(
-                    svg.get(), id.c_str(), &viewport.rectangle, &ink, &logical, &error);
-                success(ok, error);
+                const auto ink = ink_bounds(id, viewport);
                 auto visible = ink.width > 0 && ink.height > 0;
                 require(visible == declared_visible, "Authored display must agree with source visibility.",
                     "imprinter-error");
@@ -996,20 +1008,31 @@ namespace {
                 success(ok, error);
             }
         }
-        std::string paint_all(const Viewport& viewport, std::size_t& remaining, std::vector<RenderedRun>& out_runs,
-            std::vector<std::size_t>& out_template_pages) const
+        std::string paint_all(
+            const Viewport& viewport, std::vector<RenderedRun>& out_runs, std::vector<std::size_t>& out_template_pages)
         {
             out_runs.clear();
             out_template_pages.clear();
             if (runs.empty())
                 return {};
-            detail::Buffer output(pdf_limit, remaining);
+            Output output;
             Surface surface(cairo_pdf_surface_create_for_stream(write, &output, viewport.width, viewport.height),
                 cairo_surface_destroy);
             Context context(cairo_create(surface.get()), cairo_destroy);
             std::size_t page_cursor = 0;
-            auto render_ids = [&](const std::vector<std::string>& layer_ids) {
+            auto render_ids = [&](const std::vector<std::string>& layer_ids, TemplateEntry* tpl = nullptr) {
                 cairo_save(context.get());
+                if (tpl) {
+                    // Keep the original Cairo coordinates when the unclipped ink already fits.
+                    const auto ink = ink_bounds("#" + tpl->rep_id, viewport);
+                    if (ink.width > 0 && ink.height > 0 && ink.x > 0 && ink.y > 0
+                        && ink.x + ink.width < viewport.rectangle.width
+                        && ink.y + ink.height < viewport.rectangle.height)
+                        tpl->left = tpl->right = tpl->top = tpl->bottom = 0;
+                    cairo_pdf_surface_set_size(surface.get(), viewport.width + tpl->left + tpl->right,
+                        viewport.height + tpl->top + tpl->bottom);
+                    cairo_translate(context.get(), tpl->left, tpl->top);
+                }
                 cairo_scale(context.get(), viewport.scale, viewport.scale);
                 for (const auto& id : layer_ids) {
                     GError* raw_error = nullptr;
@@ -1040,7 +1063,7 @@ namespace {
                 std::vector<std::size_t> clipped;
                 for (std::size_t i = 0; i < active_templates.size(); ++i) {
                     if (active_templates[i].clip_ids.empty())
-                        out_template_pages[i] = render_ids({active_templates[i].rep_id});
+                        out_template_pages[i] = render_ids({active_templates[i].rep_id}, &active_templates[i]);
                     else
                         clipped.push_back(i);
                 }
@@ -1072,7 +1095,14 @@ namespace {
                         svg.get(), reinterpret_cast<const guint8*>(css.data()), css.size(), &error);
                     success(ok, error);
                     for (std::size_t i : clipped)
-                        out_template_pages[i] = render_ids({active_templates[i].rep_id});
+                        out_template_pages[i] = render_ids({active_templates[i].rep_id}, &active_templates[i]);
+                }
+            }
+            for (auto& run : out_runs) {
+                for (auto& use : run.instanced) {
+                    const auto& tpl = active_templates[use.template_idx];
+                    use.dx -= tpl.left;
+                    use.dy += tpl.bottom;
                 }
             }
             cairo_surface_finish(surface.get());
@@ -1129,15 +1159,10 @@ namespace {
             mutated = true;
             return id;
         }
-        void plan_instancing(JSON targets_def)
+        void plan_instancing(const Targets& targets)
         {
             if (css_blocks_use_instancing)
                 return;
-            std::unordered_map<std::string, bool> target_visible;
-            for (const auto& [target, definition] : object(targets_def)) {
-                auto display = definition.getDictItem("display");
-                target_visible.emplace(target, display.isNull() || text(display) != "none");
-            }
             auto check_ancestors = [&](xmlNode* start_parent, std::vector<xmlNode*>& clip_ancs) {
                 clip_ancs.clear();
                 for (auto* anc = start_parent; anc && anc != root; anc = anc->parent) {
@@ -1225,7 +1250,7 @@ namespace {
                 const auto& run = runs[i];
                 if (run.target.empty())
                     continue;
-                const bool vis = target_visible.at(run.target);
+                const bool vis = targets.at(run.target).visible;
                 std::vector<Run::PlannedUse> list;
                 bool ok = true;
                 for (auto* node : run.nodes) {
@@ -1367,7 +1392,7 @@ namespace {
         }
     };
 }
-RenderedLayers render(const std::string& bytes, JSON targets, const ImprintOptions& options)
+RenderedLayers render(const std::string& bytes, const Targets& targets, const ImprintOptions& options)
 {
     Source source(bytes);
     source.prepare(targets, bytes);
@@ -1375,11 +1400,10 @@ RenderedLayers render(const std::string& bytes, JSON targets, const ImprintOptio
     source.verify(viewport);
     source.resolve_placements(viewport, options);
     require(source.runs.size() <= 65536, "Rendered source exceeds its limit.", "limit-exceeded");
-    std::size_t remaining = pdf_limit;
     RenderedLayers result;
     result.width = viewport.width;
     result.height = viewport.height;
-    result.pdf = source.paint_all(viewport, remaining, result.runs, result.template_pages);
+    result.pdf = source.paint_all(viewport, result.runs, result.template_pages);
     return result;
 }
 }

@@ -29,7 +29,7 @@ pub struct Error {
 priv fn invalid(message: str) -> Error { Error { code: "invalid-contract", message: message.clone() } }
 priv fn limit(message: str) -> Error { Error { code: "limit-exceeded", message: message.clone() } }
 
-priv fn pdf_error(e: x.pdf.Error) -> Error {
+pub fn pdf_error(e: x.pdf.Error) -> Error {
     match e {
         .Limit { reason, .. } => limit(reason),
         .Unsupported { feature, .. } => Error { code: "unsupported-context", message: feature.clone() },

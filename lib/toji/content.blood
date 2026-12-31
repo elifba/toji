@@ -118,9 +118,12 @@ priv fn check_area(
     if marks.len() > 0 { edits.areas.push(BoundArea { index: area_index, outer: index, marks: move marks }) }
 }
 
-priv fn inspect_page(mut page: x.pdf.EditPage, mut budget: Budget) -> x.pdf.Content fails { Error } {
-    let limits = x.pdf.ContentLimits { bytes: budget.bytes, stream: 32 * 1024 * 1024, frames: budget.visits }
-    let content = page.content(limits) catch { e => fail pdf_error(e) }
+priv fn inspect_page(mut page: x.pdf.EditPage, mut budget: Budget, capture: bool = false) -> x.pdf.Content fails { Error } {
+    let bytes = if capture { std.num.min<u64>(budget.bytes, PDF_LIMIT) } else { budget.bytes }
+    let limits = x.pdf.ContentLimits { bytes, stream: 32 * 1024 * 1024, frames: budget.visits }
+    let content = if capture {
+        page.capture(limits) catch { e => fail pdf_error(e) }
+    } else { page.content(limits) catch { e => fail pdf_error(e) } }
     consume(mut budget, content.bytes)?
     budget.visits -= content.frames.len()
     move content

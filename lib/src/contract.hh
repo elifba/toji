@@ -2,7 +2,6 @@
 #define TOJI_CONTRACT_HH
 
 #include "processor.hh"
-#include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
@@ -27,14 +26,6 @@ using Bindings = std::map<std::string, BoundInput>;
 Bindings bind_inputs(const std::map<std::string, std::string>&);
 Artifact compose_bound(const std::string& plan, const Bindings& inputs);
 Resolution resolve_recipe_bound(const std::string& recipe, const Bindings& inputs, bool force);
-using Matrix = std::array<double, 6>;
-inline constexpr Matrix identity {1, 0, 0, 1, 0, 0};
-[[noreturn]] void fail(std::string_view, std::string_view code = "invalid-contract");
-inline void require(bool ok, std::string_view message, std::string_view code = "invalid-contract")
-{
-    if (!ok) [[unlikely]]
-        fail(message, code);
-}
 std::string pointer(const std::string&);
 JSON parse(const std::string&, const std::string& source, std::size_t limit = json_limit);
 JSON parse_validated(std::string_view bytes);
@@ -95,7 +86,6 @@ std::string pdf_title(JSON);
 void document_metadata(JSON, std::size_t pages);
 bool annotated(JSON pages);
 void manifest(JSON, std::size_t pages);
-Matrix multiply(const Matrix&, const Matrix&);
 double uniform_scale(const Matrix&);
 }
 #endif

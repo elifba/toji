@@ -161,6 +161,16 @@ priv struct Template {
     priv count: u64,
 }
 
+priv fn store_records(mut table: RecordSets, move body: str) -> str fails { Error } {
+    if table.ids.get_cloned(body) is .Some(existing) { return move existing }
+    let name = "r${table.ids.len()}"
+    table.data.key(name)
+    emit(mut table.data, body)?
+    if table.data.len() > MANIFEST_LIMIT { fail limit("Record sets exceed 16 MiB.") }
+    table.ids.insert(move body, name.clone())
+    move name
+}
+
 priv fn record_template(
     mut table: RecordSets, key: str, item: std.json.DocNode, target: u64,
     sets: std.BTreeMap<str, std.json.DocNode>, bases: std.BTreeMap<str, str>,
@@ -208,15 +218,7 @@ priv fn record_template(
     }
     array.end_array()
     refs.end_object()
-    let body = array.finish()
-    let id = if table.ids.get_cloned(body) is .Some(existing) { move existing } else {
-        let name = "r${table.ids.len()}"
-        table.data.key(name)
-        emit(mut table.data, body)?
-        if table.data.len() > MANIFEST_LIMIT { fail limit("Record sets exceed 16 MiB.") }
-        table.ids.insert(move body, name.clone())
-        move name
-    }
+    let id = store_records(mut table, array.finish())?
     Template {
         id: key.clone(), marker: text(member(item, "marker")?)?, set: move id, refs: refs.finish(),
         target, count: list.len(),

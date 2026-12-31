@@ -1,0 +1,84 @@
+namespace imprint
+
+// Two rendered pages. Only the second is selected, and its nested Form has a nonportable name.
+priv fn rendered(commands: str) -> str {
+    let source = "%PDF-1.7\n"
+    let xref = "xref\n0 8\n0000000000 65535 f \n"
+    let background = "/Artifact BMC 1 1 2 2 re f EMC"
+    let call = "/1_bad Do"
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] /MediaBox [0 0 100 100] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        "<< /Length ${background.len()} >>\nstream\n$background\nendstream",
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Resources << /XObject << /1_bad 7 0 R >> >> >>",
+        "<< /Length ${call.len()} >>\nstream\n$call\nendstream",
+        "<< /Type /XObject /Subtype /Form /BBox [-50 -50 150 150] /Resources <<>> /Length ${commands.len()} >>\nstream\n$commands\nendstream",
+    ]
+    for i in 0..objects.len() {
+        xref.push_u64_pad_start(source.len(), 10, std.text.Char(48))
+        xref.push(" 00000 n \n")
+        source.push("${i + 1} 0 obj\n${objects[i]}\nendobj\n")
+    }
+    let start = source.len()
+    source.push("${xref}trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n$start\n%%EOF\n")
+    move source
+}
+
+priv const FILL: str = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"a":{"schema":{"type":"number"},"binding":{"targets":["g"],"property":"fill-opacity"},"value":-0.0}}}"##
+priv const LAYOUT: str = r#"{"width":100,"height":100,"runs":[{"target":"","page":0},{"target":"g","page":1}]}"#
+
+test "capture skips background marks, normalizes F, aliases nested Forms and canonicalizes zero" {
+    let (source, _) = toji.read_declaration(FILL, .None)?
+    let bytes = produce(move source, rendered("10 10 5 5 re F"), LAYOUT)?
+    let doc = toji.open_pdf(bytes.view_of())?
+    defer doc.close()
+    let json = std.json.Doc.new()
+    assert toji.read_manifest(doc, mut json)?
+    assert std.bytes.find(json.raw(), 0, json.raw().len(), "\"value\":0") < json.raw().len()
+    assert std.bytes.find(json.raw(), 0, json.raw().len(), "\"paint\":\"f\"") < json.raw().len()
+}
+
+test "translated artwork keeps its stroke and shares identical row records" {
+    let declaration = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"w":{"schema":{"type":"number","maximum":1},"binding":{"targets":["g"],"property":"stroke-width"}}}}"##
+    let (source, _) = toji.read_declaration(declaration, .None)?
+    let run = r#"{"target":"g","placements":[{"page":1,"x":1e-19,"y":0,"clips":[[20,20,80,20,80,80,20,80]]},{"page":1,"x":40,"y":0,"clips":[[20,20,80,20,80,80,20,80]]}]}"#
+    let layout = "{\"width\":100,\"height\":100,\"runs\":[$run,$run]}"
+    let bytes = produce(move source, rendered("1 50 m 11 50 l S"), layout)?
+    let doc = toji.open_pdf(bytes.view_of())?
+    defer doc.close()
+    let json = std.json.Doc.new()
+    assert toji.read_manifest(doc, mut json)?
+    let .Some(sets) = json.root().get("recordSets") else { assert false; return }
+    assert sets.len() == 1
+}
+
+test "imprint reports declaration and layout failures at the producer boundary" {
+    let (source, _) = toji.read_declaration(FILL, .None)?
+    let .Err(error) = try produce(move source, rendered("10 10 5 5 re S"), LAYOUT) else { assert false; return }
+    assert error.source == "declaration" && error.location == "/parameters/a"
+    let mismatch = std.text.replace(FILL, r#""type":"number""#, r#""type":"number","default":0.5"#)
+    let (definition, _) = toji.read_declaration(mismatch, .None)?
+    let .Err(schema) = try produce(move definition, rendered("10 10 5 5 re f"), LAYOUT) else { assert false; return }
+    assert schema.source == "declaration" && schema.location == "/parameters/a/schema/default"
+    let bad = r#"{"targets":{},"parameters":{},"page":{}}"#
+    let .Err(page) = try toji.read_declaration(bad, .None) else { assert false; return }
+    assert page.source == "declaration" && page.location == "/page"
+    let (other, _) = toji.read_declaration(FILL, .None)?
+    let .Err(size) = try produce(move other, "", r#"{"width":0,"height":10,"runs":[]}"#) else { assert false; return }
+    assert size.code == "imprinter-error"
+}
+
+test "excessive layer and placement counts use the resource limit diagnostic" {
+    let items = std.text.Builder.new()
+    items.push_str("[0")
+    for _ in 0..65_536 { items.push_str(",0") }
+    items.push_str("]")
+    let list = items.finish()
+    for runs in [list.clone(), "[{\"target\":\"g\",\"placements\":$list}]"] {
+        let (source, _) = toji.read_declaration(FILL, .None)?
+        let layout = "{\"width\":10,\"height\":10,\"runs\":$runs}"
+        let .Err(error) = try produce(move source, "", layout) else { assert false; return }
+        assert error.code == "limit-exceeded"
+    }
+}

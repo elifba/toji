@@ -91,13 +91,7 @@ priv fn baseline(item: std.json.DocNode) -> Baseline fails { Error } {
 
 priv fn resource(node: std.json.DocNode) -> str fails { Error } {
     let name = text(node)?
-    if name.len() == 0 || !std.text.is_ascii_alpha(name.byte(0)) { fail invalid("Invalid resource name.") }
-    for i in 1..name.len() {
-        let c = name.byte(i)
-        if !(std.text.is_ascii_alpha(c) || c >= '0' && c <= '9' || c == '.' || c == '-') {
-            fail invalid("Invalid resource name.")
-        }
-    }
+    if !x.pdf.portable_name(name) { fail invalid("Invalid resource name.") }
     move name
 }
 

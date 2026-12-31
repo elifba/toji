@@ -15,7 +15,8 @@ of editable paint.
 | ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | [toji/](toji/)                                                    | PDF operations, validation, composition, and Recipe resolution.              |
 | [engine/](engine/)                                                | Native and WASM sessions, registered Inputs, and result buffers.             |
-| [imprinter.hh](src/imprinter.hh) and [imprinter/](src/imprinter/) | SVG selection, rendering, and baseline capture.                              |
+| [imprinter.hh](src/imprinter.hh) and [imprinter/](src/imprinter/) | SVG selection and rendering with librsvg and Cairo.                          |
+| [imprint/](imprint/) and [prepare.blood](toji/prepare.blood)      | Form assembly, baseline capture, and manifest generation.                    |
 | [test/](test/)                                                    | Contract, Imprinter, native/WASM parity, and independent preservation tests. |
 
 Applications supply immutable Inputs separately from their Plans. The [PDF contract](../doc/spec/pdf.md) defines the
@@ -33,4 +34,4 @@ build directory and uses Vein's dependency lock.
 
 The native `toji` target links the processor as a static library. The `engine-wasm` target produces `processor.wasm` and
 [processor.mjs](engine/processor.mjs) in the same build directory. The `test-blood` target checks and tests the
-workspace. The native SVG Imprinter still requires QPDF.
+workspace. The native host uses QPDF for JSON processing. Vein reads and writes the PDF artwork.

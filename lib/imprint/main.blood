@@ -1,54 +1,150 @@
 namespace imprint
 
-/// Prepare the checked declaration for the native SVG renderer.
-pub fn declaration(bytes: [u8], preview: Option<[u8]>) -> std.bytes.Bytes fails { toji.Error } {
-    if preview is .Some(image) {
-        if image.len() > toji.PDF_LIMIT { fail toji.Error { code: "limit-exceeded", message: "Preview exceeds 128 MiB." } }
-        let _ = toji.png(image)?
+priv fn invalid(message: str) -> toji.Error {
+    toji.Error { code: "imprinter-error", message: message.clone() }
+}
+
+priv fn number(value: std.json.DocNode, key: str) -> f64 fails { toji.Error } {
+    let .Some(item) = value.get(key) else { fail invalid("Missing coordinate.") }
+    let .Some(n) = item.as_f64() else { fail invalid("Invalid coordinate.") }
+    if !n.is_finite() { fail invalid("Nonfinite coordinate.") }
+    n
+}
+
+priv fn artwork(forms: [x.pdf.Form], item: std.json.DocNode) -> u64 fails { toji.Error } {
+    let .Some(index) = item.get("page") else { fail invalid("Missing rendered page.") }
+    let page = index.as_u64() ?? std.u64.MAX
+    if page >= forms.len() { fail invalid("Invalid rendered page.") }
+    page
+}
+
+priv fn place(form: x.pdf.Form, item: std.json.DocNode) -> x.pdf.Layer fails { toji.Error } {
+    let m = x.pdf.Matrix { e: number(item, "x")?, f: number(item, "y")? }
+    let .Some(clips) = item.get("clips") else { fail invalid("Missing clip list.") }
+    if !clips.is_array() || clips.len() > 64 { fail invalid("Invalid clip list.") }
+    let boxes: Vec<[f64; 8]> = []
+    let it = clips.elems()
+    while it.next(clips) is .Some(quad) {
+        if !quad.is_array() || quad.len() != 8 { fail invalid("Invalid clip.") }
+        let points: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for j in 0..8 {
+            let .Some(value) = quad.at(j) else { fail invalid("Missing clip point.") }
+            let .Some(n) = value.as_f64() else { fail invalid("Invalid clip point.") }
+            if !n.is_finite() { fail invalid("Nonfinite clip point.") }
+            points[j] = n
+        }
+        boxes.push(points)
     }
+    x.pdf.Layer { form, transform: m, clips: move boxes }
+}
+
+priv struct Rows {
+    priv area: x.pdf.Rect,
+    priv shared: std.BTreeMap<str, x.pdf.Form> = std.BTreeMap.new(),
+    priv remaining: u64 = toji.PDF_LIMIT,
+}
+
+// Cover the inverse image of the whole output page at every possible row origin.
+priv fn row_bounds(runs: std.json.DocNode, bounds: x.pdf.Rect) -> x.pdf.Rect fails { toji.Error } {
+    let area = bounds
+    let it = runs.elems()
+    while it.next(runs) is .Some(run) {
+        let .Some(list) = run.get("placements") else { continue }
+        if !list.is_array() || list.len() == 0 { fail invalid("Invalid template placements.") }
+        if list.len() > 65_536 { fail toji.Error { code: "limit-exceeded", message: "Too many placements." } }
+        let uses = list.elems()
+        while uses.next(list) is .Some(item) {
+            let x = number(item, "x")?
+            let y = number(item, "y")?
+            area.x0 = area.x0.min(-x)
+            area.y0 = area.y0.min(-y)
+            area.x1 = area.x1.max(bounds.x1 - x)
+            area.y1 = area.y1.max(bounds.y1 - y)
+        }
+    }
+    area
+}
+
+// A row owns the template stream and its resources. Each placement of the row
+// has its own clip and translation, so the template page cannot crop a tile.
+priv fn rows(
+    mut draft: x.pdf.Draft, forms: [x.pdf.Form], list: std.json.DocNode, bounds: x.pdf.Rect, mut cache: Rows,
+) -> x.pdf.Layer fails { toji.Error } {
+    let parts: Vec<x.pdf.Layer> = []
+    let pages: Vec<u64> = []
+    let uses = list.elems()
+    while uses.next(list) is .Some(item) {
+        let page = artwork(forms, item)?
+        let part = place(forms[page], item)?
+        parts.push(move part)
+        pages.push(page)
+    }
+    let layers: Vec<x.pdf.Layer> = []
+    let i = 0u64
+    while i < parts.len() {
+        let start = i
+        let origin = parts[start].transform
+        let tiles: Vec<x.pdf.Matrix> = []
+        let key = "${pages[start]}"
+        while i < parts.len() && pages[i] == pages[start] && parts[i].transform.f == origin.f && parts[i].clips == parts[start].clips {
+            let dx = parts[i].transform.e - origin.e
+            key.push(" ")
+            std.text.push_f64_shortest_compact(mut key, dx)
+            tiles.push(x.pdf.Matrix { e: dx })
+            i += 1
+        }
+        let form = if cache.shared.get_cloned(key) is .Some(row) { row } else {
+            let row = draft.repeat(cache.area, parts[start].form, tiles, mut cache.remaining) catch { e => fail toji.pdf_error(e) }
+            cache.shared.insert(move key, row)
+            row
+        }
+        layers.push(x.pdf.Layer { form, transform: origin, clips: std.mem.take(mut parts[start].clips) })
+    }
+    if layers.len() == 1 && layers.try_pop() is .Some(row) { return move row }
+    let form = draft.group(bounds, layers) catch { e => fail toji.pdf_error(e) }
+    x.pdf.Layer { form }
+}
+
+priv fn assemble(
+    mut draft: x.pdf.Draft, forms: [x.pdf.Form], layout: std.json.DocNode,
+) -> Vec<str> fails { toji.Error } {
+    let width = number(layout, "width")?
+    let height = number(layout, "height")?
+    if width <= 0.0 || height <= 0.0 { fail invalid("Invalid page size.") }
+    let bounds = x.pdf.Rect { x0: 0.0, y0: 0.0, x1: width, y1: height }
+    let .Some(runs) = layout.get("runs") else { fail invalid("Missing layer layout.") }
+    if !runs.is_array() { fail invalid("Invalid layer list.") }
+    if runs.len() > 65_536 { fail toji.Error { code: "limit-exceeded", message: "Too many layers." } }
+    let ids: Vec<str> = []
+    let cache = Rows { area: row_bounds(runs, bounds)? }
+    let layers: Vec<x.pdf.Layer> = []
+    let it = runs.elems()
+    while it.next(runs) is .Some(run) {
+        let .Some(name) = run.get("target") else { fail invalid("Missing layer target.") }
+        let .Some(id) = name.as_str() else { fail invalid("Invalid layer target.") }
+        let layer = if run.get("placements") is .Some(list) {
+            if id == "" { fail invalid("Missing template target.") }
+            rows(mut draft, forms, list, bounds, mut cache)?
+        } else { x.pdf.Layer { form: forms[artwork(forms, run)?] } }
+        if id != "" { layer.marker = "R${ids.len()}" }
+        layers.push(move layer)
+        ids.push(move id)
+    }
+    let pages = draft.pages()
+    let _ = pages.add_layers(x.pdf.Size { width, height }, layers) catch { e => fail toji.pdf_error(e) }
+    move ids
+}
+
+pub fn produce(move source: toji.Declaration, pdf: [u8], layout: [u8]) -> std.bytes.Bytes fails { toji.Error } {
+    if layout.len() > toji.PDF_LIMIT { fail toji.Error { code: "limit-exceeded", message: "Layer layout exceeds 128 MiB." } }
     let json = std.json.Doc.new()
-    let remaining = toji.read_declaration(bytes, preview.is_some(), mut json)?
-    if remaining.len() == 0 { return std.bytes.Bytes.from_vec(bytes.to_vec()) }
-    let out = std.json.Writer.new()
-    out.begin_object()
-    let root = json.root()
-    let fields = root.fields()
-    while fields.next(root) is .Some(field) {
-        if field.key_eq("groups") { continue }
-        out.key(field.key_str())
-        append(mut out, field.value)?
+    json.parse_bytes_into_with(layout, std.json.ParseOptions { surrogates: .Reject }) catch { _ => fail invalid("Invalid layer layout.") }
+    let draft = x.pdf.new()
+    let forms: Vec<x.pdf.Form> = if pdf.len() == 0 { [] } else {
+        let layers = toji.open_pdf(pdf)?
+        defer layers.close()
+        draft.import_forms(layers, true) catch { e => fail toji.pdf_error(e) }
     }
-    out.key("groups")
-    out.begin_array()
-    if root.get("groups") is .Some(groups) {
-        let it = groups.elems()
-        while it.next(groups) is .Some(group) { append(mut out, group)? }
-    }
-    out.begin_object()
-    out.field_str("title", "Other controls")
-    out.field("parameters", remaining)
-    out.end_object()
-    out.end_array()
-    out.end_object()
-    out.finish_bytes()
-}
-
-priv fn append(mut out: std.json.Writer, item: std.json.DocNode) fails { toji.Error } {
-    let raw = std.bytes.to_str(item.raw_bytes()) catch {
-        _ => fail toji.Error { code: "invalid-contract", message: "Invalid declaration text." }
-    }
-    out.raw(raw) catch { _ => fail toji.Error { code: "invalid-contract", message: "Invalid declaration item." } }
-}
-
-test "metadata needs a page annotation or a separate valid preview" {
-    let data = r#"{"targets":{},"parameters":{},"page":{"name":"One"}}"#
-    assert std.bytes.eq(declaration(data, .None)?, data)
-    assert (try declaration(r#"{"targets":{},"parameters":{}}"#, .None)) is .Err(_)
-    assert (try declaration(data, .Some(""))) is .Err(_)
-}
-
-test "report declaration errors at the parameter that owns the binding" {
-    let data = r##"{"targets":{"t":{"selectors":["#Ink"]}},"parameters":{"a/b":{"schema":{"type":"number"},"binding":{"targets":["other"],"property":"stroke-width"}}}}"##
-    let .Err(error) = try declaration(data, .None) else { assert false; return }
-    assert error.source == "declaration" && error.location == "/parameters/a~1b"
+    let ids = assemble(mut draft, forms, json.root())?
+    toji.prepare(move draft, move source, ids)?
 }

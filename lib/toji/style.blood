@@ -1,6 +1,5 @@
 namespace toji
 
-@derive(Copy)
 priv struct Choices {
     priv width_bound: bool = false,
     priv width: Option<f64> = .None,
@@ -46,7 +45,7 @@ priv fn uniform_scale(m: x.pdf.Matrix) -> f64 fails { Error } {
 priv fn effective(
     base: Baseline, latent: bool, selected: Choices, unit: f64, matrix: x.pdf.Matrix,
 ) -> (str, x.pdf.PathStyle) fails { Error } {
-    let style = base.style
+    let style = base.style.clone()
     if base.strokes {
         if selected.width_bound {
             let scale = uniform_scale(matrix)?
@@ -74,5 +73,5 @@ priv fn effective(
         style.stroke_alpha = 0.0
         style.fill_alpha = 0.0
     }
-    (move op, style)
+    (move op, move style)
 }

@@ -330,3 +330,16 @@ test "composition promotes a navigable child past a grouping sibling" {
     let outline = result.outline()?
     assert outline.len() == 1 && outline[0].title == "B" && outline[0].depth == 0 && outline[0].page == .Some(0)
 }
+
+test "capture and inspection share the Form visit budget" {
+    let source = prepared_sheet()?
+    defer source.close()
+    let draft = source.draft()?
+    let pages = draft.pages()
+    let page = pages.first()?
+    let budget = Budget { visits: 1 }
+    let content = inspect_page(mut page, mut budget, true)?
+    assert content.frames.len() == 1 && budget.visits == 0
+    let .Err(error) = try inspect_page(mut page, mut budget) else { assert false; return }
+    assert error.code == "limit-exceeded"
+}

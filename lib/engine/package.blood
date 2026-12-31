@@ -10,6 +10,7 @@ Package {
             "toji_read",
             "toji_has_manifest",
             "toji_declaration",
+            "toji_imprint",
             "toji_close",
             "toji_style",
             "toji_reset",

@@ -15,6 +15,7 @@ public:
 
     void open(const std::string& pdf);
     std::string declaration(const std::string& bytes, const std::optional<std::string>& preview);
+    std::string imprint(const std::string& pdf, const std::string& layout);
     bool has_manifest() const;
     std::string describe();
     std::string style(const std::string& changes, const std::string& reset = "[]");

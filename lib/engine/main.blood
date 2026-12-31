@@ -9,6 +9,7 @@ priv linear struct Session {
     priv description: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv inputs: Vec<toji.Input> = [],
     priv bound: Vec<toji.Bound> = [],
+    priv source: Option<toji.Declaration> = .None,
     priv result: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv provenance: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv status: u32 = 0,
@@ -66,6 +67,7 @@ priv fn error_bytes(error: toji.Error) -> std.bytes.Bytes {
 priv enum Operation {
     Read([u8]),
     Declaration([u8], Option<[u8]>),
+    Imprint([u8], [u8]),
     Close(u32),
     Document(u32, Query),
     Input([u8], [u8]),
@@ -209,7 +211,15 @@ priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
         .Read(input) => open(mut s, input)?,
         .Declaration(bytes, preview) => {
             if std.os.target() is .Wasm { fail host("SVG production requires a native host.") }
-            s.result = imprint.declaration(bytes, preview)?
+            s.source = .None
+            let (source, targets) = toji.read_declaration(bytes, preview)?
+            s.result = move targets
+            s.source = .Some(move source)
+        },
+        .Imprint(pdf, layout) => {
+            if std.os.target() is .Wasm { fail host("SVG production requires a native host.") }
+            let .Some(source) = std.mem.replace(mut s.source, .None) else { fail host("Missing SVG declaration.") }
+            s.result = imprint.produce(move source, pdf, layout)?
         },
         .Close(id) => {
             if id != s.serial || s.active.is_none() { fail host("Invalid document handle.") }
@@ -251,6 +261,12 @@ priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
 @export("toji_declaration")
 pub fn declaration(handle: u64, bytes: [u8], preview: [u8], supplied: bool) {
     let _ = call(handle, .Declaration(bytes, if supplied { .Some(preview) } else { .None }))
+}
+
+@target(os: "linux", os: "macos")
+@export("toji_imprint")
+pub fn produce(handle: u64, pdf: [u8], layout: [u8]) {
+    let _ = call(handle, .Imprint(pdf, layout))
 }
 
 @export("toji_describe")

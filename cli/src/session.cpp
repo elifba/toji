@@ -75,6 +75,12 @@ std::string Session::declaration(const std::string& bytes, const std::optional<s
     return result();
 }
 
+std::string Session::imprint(const std::string& pdf, const std::string& layout)
+{
+    toji_imprint(handle, data(pdf), pdf.size(), data(layout), layout.size());
+    return result();
+}
+
 bool Session::has_manifest() const
 {
     auto found = toji_has_manifest(handle, document);

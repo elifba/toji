@@ -97,28 +97,9 @@ priv fn requested(
     move changes
 }
 
-// PDF has no exponent notation. Move the decimal point without rounding the significand.
 priv fn decimal(n: f64) -> str fails { Error } {
-    if !n.is_finite() || n < 0.0 { fail unsupported("Invalid paint operand.") }
-    if n == 0.0 { return "0" }
-    let s = ""
-    std.text.push_f64_shortest_compact(mut s, n)
-    let e = std.bytes.find_byte(s, 0, s.len(), 'e')
-    if e == s.len() { return move s }
-    let pos = e + 1
-    let power = std.bytes.parse_i64(s, 10, mut pos) catch { _ => fail unsupported("Invalid decimal exponent.") }
-    let bytes = std.bytes.Bytes.new()
-    if power < 0 {
-        bytes.push_str("0.")
-        for _ in 1..(-power).to_u64() { bytes.push_byte('0') }
-    }
-    for i in 0..e {
-        if s.byte(i) != '.' { bytes.push_byte(s.byte(i)) }
-    }
-    if power > 0 {
-        while bytes.len() <= power.to_u64() { bytes.push_byte('0') }
-    }
-    let text = std.bytes.to_str(bytes.view_of()) catch { _ => fail unsupported("Invalid decimal.") }
+    if n < 0.0 { fail unsupported("Invalid paint operand.") }
+    let text = x.pdf.decimal(n) catch { e => fail pdf_error(e) }
     if pdf_number(text)? != n { fail unsupported("Unrepresentable decimal.") }
     move text
 }
