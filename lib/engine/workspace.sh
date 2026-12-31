@@ -34,10 +34,11 @@ hash_list() {
 	out=$3
 	(
 		cd "$base"
-		: > "$out"
+		set --
 		while IFS= read -r path; do
-			shasum -a 256 -- "$path"
-		done < "$list" > "$out"
+			set -- "$@" "$path"
+		done < "$list"
+		shasum -a 256 -- "$@" > "$out"
 	)
 }
 
@@ -71,7 +72,8 @@ update_lock() {
 	fi
 }
 
-if [ -f "$root/workspace/inputs" ] && cmp -s "$stage/inputs" "$root/workspace/inputs"; then
+if cmp -s "$stage/inputs" "$root/workspace/inputs" &&
+	cmp -s "$vein/package.lock" "$root/workspace/package.lock"; then
 	update_lock "$root/workspace/package.lock"
 	exit 0
 fi
