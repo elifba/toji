@@ -37,11 +37,11 @@ test(
       assert.ok(await page.getByRole("region", { name: "Italic Strokes", exact: true }).isVisible())
       assert.deepEqual(await page.locator(".guidance:popover-open th").allTextContents(), [
         "Filename",
-        "Title",
         "Author",
-        "Copyright",
-        "Language",
         "Description",
+        "Language",
+        "Copyright",
+        "Title",
       ])
       await page.getByRole("button", { name: "Close details", exact: true }).click()
       await page.locator(".input-picker > summary").click()
