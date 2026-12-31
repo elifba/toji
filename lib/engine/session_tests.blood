@@ -72,6 +72,11 @@ test "copy streams across offsets and failure preserves session recovery" {
     assert copy(session, false, 0, mut scratch[0..0]) > 0
     clear_inputs(session)
     assert status(session) == 0
+    recent_describe(session)
+    assert status(session) == 0
+    let description = [0u8; 256]
+    let length = copy(session, false, 0, mut description)
+    assert std.bytes.eq(description[0..length.to_u64()], toji.describe(doc)?.view_of())
 }
 
 test "recent_describe reads derived descriptions without closing active and survives clear_inputs" {

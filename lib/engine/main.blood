@@ -283,13 +283,13 @@ priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
         .Compose(plan) => {
             let bound = std.mem.replace(mut s.bound, [])
             defer toji.release_inputs(move bound)
-            let (artifact, cached) = toji.compose_validated(plan, s.inputs, bound, true)?
+            let (artifact, cached, description) = toji.compose_validated(plan, s.inputs, bound, true)?
             let toji.Artifact { document, provenance } = move artifact
             if move cached is .Some(recent) {
                 s.described = .Some(recent.description.clone())
                 toji.release_validated(std.mem.replace(mut s.recent, .Some(move recent)))
             } else {
-                s.described = .None
+                s.described = move description
             }
             s.result = move document
             s.provenance = move provenance

@@ -110,22 +110,11 @@ pub fn validated_reference(mut active: Validated) -> std.bytes.Bytes fails { Err
     move bytes
 }
 
-priv fn describe_body(
-    doc: x.pdf.Document, retain_previews: bool, expected_prepared: Option<bool>, mut budget: Budget,
-    compute_ref: bool,
-) -> (std.bytes.Bytes, Option<std.bytes.Bytes>, bool, PreviewIndex, std.bytes.Bytes, Manifest, Budget, Budget, Vec<(u64, u64)>) fails { Error } {
-    let start = budget
-    let manifest = std.json.Doc.new()
-    let model = Manifest {}
-    let preview_out: Option<PreviewIndex> = if retain_previews { .Some(PreviewIndex {}) } else { .None }
-    let prepared = load_manifest(doc, mut manifest, mut model, mut budget, mut preview_out)?
-    if expected_prepared is .Some(expected) && prepared != expected {
-        fail invalid("Unexpected output manifest state.")
-    }
-    let load_cost = diff_budget(start, budget)
-    let before_traverse = budget
+priv fn describe_loaded(
+    doc: x.pdf.Document, manifest: std.json.Doc, model: Manifest, mut budget: Budget, mut page_costs: Vec<(u64, u64)>,
+) -> std.bytes.Bytes fails { Error } {
+    let prepared = !manifest.is_empty()
     let count = doc.pages().len()
-    let page_costs: Vec<(u64, u64)> = []
     let out = std.json.Writer.new()
     out.begin_object()
     out.field_u64("version", 1)
@@ -158,9 +147,28 @@ priv fn describe_body(
     }
     out.end_object()
     if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
+    out.finish_bytes()
+}
+
+priv fn describe_body(
+    doc: x.pdf.Document, retain_previews: bool, expected_prepared: Option<bool>, mut budget: Budget,
+    compute_ref: bool,
+) -> (std.bytes.Bytes, Option<std.bytes.Bytes>, bool, PreviewIndex, std.bytes.Bytes, Manifest, Budget, Budget, Vec<(u64, u64)>) fails { Error } {
+    let start = budget
+    let manifest = std.json.Doc.new()
+    let model = Manifest {}
+    let preview_out: Option<PreviewIndex> = if retain_previews { .Some(PreviewIndex {}) } else { .None }
+    let prepared = load_manifest(doc, mut manifest, mut model, mut budget, mut preview_out)?
+    if expected_prepared is .Some(expected) && prepared != expected {
+        fail invalid("Unexpected output manifest state.")
+    }
+    let load_cost = diff_budget(start, budget)
+    let before_traverse = budget
+    let page_costs: Vec<(u64, u64)> = []
+    let description = describe_loaded(doc, manifest, model, mut budget, mut page_costs)?
     let traverse_cost = diff_budget(before_traverse, budget)
     let ref_bytes: Option<std.bytes.Bytes> = if compute_ref {
-        let page_index = PageIndex { count }
+        let page_index = PageIndex { count: doc.pages().len() }
         let ref_out = object_writer()
         let current = reference(doc, manifest, mut page_index)?
         write_reference(mut ref_out, current)?
@@ -176,7 +184,7 @@ priv fn describe_body(
         .Some(collected) => move collected,
         .None => PreviewIndex {},
     }
-    (out.finish_bytes(), move ref_bytes, prepared, move index, move manifest_bytes, move model, load_cost, traverse_cost, move page_costs)
+    (move description, move ref_bytes, prepared, move index, move manifest_bytes, move model, load_cost, traverse_cost, move page_costs)
 }
 
 priv fn build_validated(

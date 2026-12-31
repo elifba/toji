@@ -50,6 +50,7 @@ priv struct Assembly {
     priv previews: std.BTreeMap<u64, std.BTreeMap<str, str>> = std.BTreeMap.new(),
     priv unused: std.BTreeSet<str> = std.BTreeSet.new(),
     priv budget: Budget = Budget {},
+    priv description: Option<std.bytes.Bytes> = .None,
 }
 
 // File specifications belong to the Input. A preview stays live if any instance uses it.
@@ -234,6 +235,12 @@ priv fn compose_document(
                 fail at_request(move e, move path)
             }
         }
+    } else if overrides.len() != 0 { fail at_request(invalid("Ordinary PDF has no parameters."), location) }
+    let whole = single && refs.selected.identity && refs.indices.len() == pages.len()
+    if whole && retain && changes.values.is_empty() {
+        let costs: Vec<(u64, u64)> = []
+        result.description = .Some(describe_loaded(doc, manifest, model, mut result.budget, mut costs)?)
+    } else if prepared {
         if traverse_cost is .Some(cost) && changes.values.is_empty() {
             charge_validation(mut result.budget, cost)?
         } else {
@@ -244,8 +251,8 @@ priv fn compose_document(
                 false, already_valid, already_valid, .Some(refs.selected.index.view_of()), page_costs, false, mut no_costs,
             )?
         }
-    } else if overrides.len() != 0 { fail at_request(invalid("Ordinary PDF has no parameters."), location) }
-    if single && refs.selected.identity && refs.indices.len() == pages.len() {
+    }
+    if whole {
         return .Some(compose_whole(mut result, source, doc, move draft, manifest, prepared, changes, retain, mut cached)?)
     }
     compose_merged(mut result, source, number, doc, move draft, manifest, model, prepared, move changes, refs, pages, multiple)?
@@ -259,14 +266,14 @@ pub fn compose(request: [u8], inputs: [Input]) -> Artifact fails { Error } {
 }
 
 pub fn compose_bound(request: [u8], inputs: [Input], bound: [Bound]) -> Artifact fails { Error } {
-    let (artifact, cached) = compose_validated(request, inputs, bound, false)?
+    let (artifact, cached, _) = compose_validated(request, inputs, bound, false)?
     release_validated(move cached)
     move artifact
 }
 
 pub fn compose_validated(
     request: [u8], inputs: [Input], bound: [Bound], retain: bool,
-) -> (Artifact, Option<Validated>) fails { Error } {
+) -> (Artifact, Option<Validated>, Option<std.bytes.Bytes>) fails { Error } {
     let json = std.json.Doc.new()
     parse(mut json, request, "request", 1_048_576)?
     let plan = plan_for(json.root(), inputs) catch { e => fail request_error(move e) }
@@ -286,7 +293,7 @@ pub fn compose_validated(
         let whole = compose_source(mut result, plan.sources[i], i, inputs, definitions, mut plan.pages, single, bound, retain, mut cached)?
         if whole is .Some(bytes) {
             let mapping = provenance(plan, mut result.combined.identities)?
-            return (Artifact { document: move bytes, provenance: move mapping }, move cached)
+            return (Artifact { document: move bytes, provenance: move mapping }, move cached, move result.description)
         }
     }
     add_blanks(mut result.output, mut result.order, mut plan.pages)?
@@ -306,7 +313,7 @@ pub fn compose_validated(
         let active = finish_validated(move output, prepared, mut budget)?
         let document = std.bytes.Bytes.from_vec(active.doc.bytes().to_vec())
         release_validated(std.mem.replace(mut cached, .Some(move active)))
-        return (Artifact { document: move document, provenance: move mapping }, move cached)
+        return (Artifact { document: move document, provenance: move mapping }, move cached, .None)
     }
-    (Artifact { document: finish(move output, prepared, mut budget)?, provenance: move mapping }, move cached)
+    (Artifact { document: finish(move output, prepared, mut budget)?, provenance: move mapping }, move cached, .None)
 }
