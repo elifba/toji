@@ -10,6 +10,7 @@ pub struct Error {
     pub message: str,
     pub source: str = "",
     pub location: str = "",
+    pub checks: str = "",
 }
 
 priv fn invalid(message: str) -> Error { Error { code: "invalid-contract", message: message.clone() } }

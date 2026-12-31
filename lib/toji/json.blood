@@ -1,5 +1,9 @@
 namespace toji
 
+priv fn pointer(key: str) -> str {
+    std.text.replace(std.text.replace(key, "~", "~0"), "/", "~1")
+}
+
 priv fn json_error(source: str, message: str) -> Error {
     let code = if source == "request" { "invalid-request" } else { "invalid-contract" }
     Error { code, message: message.clone(), source: source.clone() }

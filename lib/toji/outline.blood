@@ -94,10 +94,9 @@ priv fn outline_blocks(
         while next < source.positions.len() {
             let pos = source.positions[next]
             if outline.grouped && next > start {
-                let split = false
-                for gap in (source.positions[next - 1] + 1)..pos {
-                    if pages[gap].content is .Some(_) { split = true; break }
-                }
+                let split = for gap in (source.positions[next - 1] + 1)..pos {
+                    if pages[gap].content is .Some(_) { break true }
+                } else { false }
                 if split { break }
             }
             next += 1

@@ -1,0 +1,132 @@
+namespace toji
+
+priv enum Setting {
+    Parameter(Schema),
+    Profile(str, Vec<(str, str)>),
+}
+
+priv struct Options {
+    priv keys: std.BTreeMap<(u64, str, str), u64> = std.BTreeMap.new(),
+    priv matches: Vec<Vec<u64>> = [],
+    priv entries: Vec<(str, Setting)> = [],
+}
+
+priv fn register(mut options: Options, kind: u64, move a: str, move b: str) {
+    let key = (kind, move a, move b)
+    let group = if options.keys.get_cloned(key) is .Some(i) { i } else {
+        let i = options.matches.len()
+        options.keys.insert(move key, i)
+        options.matches.push([])
+        i
+    }
+    options.matches[group].push(options.entries.len())
+}
+
+priv fn style_options(description: std.json.DocNode) -> Options fails { Error } {
+    let options = Options {}
+    let params = member(description, "parameters")?
+    let it = params.fields()
+    while it.next(params) is .Some(field) {
+        let item = member(field.value, "parameter")?
+        let id = field.key_str()
+        register(mut options, 0, "", id.clone())
+        if item.get("family") is .Some(family) {
+            register(mut options, 1, text(family)?, text(member(item, "key")?)?)
+        }
+        let prop = property(text(member(member(item, "binding")?, "property")?)?)?
+        let schema = read_schema(member(item, "schema")?, prop)?
+        options.entries.push((move id, Setting.Parameter(move schema)))
+    }
+    if description.get("profileSets") is .Some(sets) {
+        let groups = sets.elems()
+        while groups.next(sets) is .Some(group) {
+            let id = text(member(group, "id")?)?
+            let list = member(group, "profiles")?
+            let items = list.elems()
+            while items.next(list) is .Some(profile) {
+                let key = text(member(profile, "id")?)?
+                register(mut options, 2, id.clone(), key.clone())
+                if group.get("family") is .Some(family) {
+                    register(mut options, 3, text(family)?, text(member(profile, "name")?)?)
+                }
+                let patch = member(profile, "overrides")?
+                let values: Vec<(str, str)> = []
+                let it = patch.fields()
+                while it.next(patch) is .Some(field) { values.push((field.key_str(), scalar(field.value)?)) }
+                options.entries.push((id.clone(), Setting.Profile(move key, move values)))
+            }
+        }
+    }
+    move options
+}
+
+priv struct Intent {
+    priv values: std.BTreeMap<str, str> = std.BTreeMap.new(),
+    priv profiles: std.BTreeMap<str, str> = std.BTreeMap.new(),
+    priv edits: std.BTreeSet<str> = std.BTreeSet.new(),
+}
+
+priv fn scalar(node: std.json.DocNode) -> str fails { Error } {
+    if node.is_number() && real(node)? == 0.0 { return "0" }
+    raw_json(node)?
+}
+
+priv fn resolve_selector(
+    mut intent: Intent, query: std.json.DocNode, profile: bool, options: Options,
+) fails { Error } {
+    let key = if query.get("id") is .Some(id) {
+        if profile { (2u64, text(member(query, "set")?)?, text(id)?) } else { (0u64, "", text(id)?) }
+    } else {
+        let value = member(query, if profile { "name" } else { "key" })?
+        (if profile { 3u64 } else { 1u64 }, text(member(query, "family")?)?, text(value)?)
+    }
+    let .Some(index) = options.keys.get_cloned(key) else { fail invalid("Unknown style selector.") }
+    let matches = options.matches[index]
+    let all = if query.get("all") is .Some(v) { v.as_bool() ?? false } else { false }
+    if matches.len() != 1 && !all { fail invalid("Ambiguous semantic selector.") }
+    for i in matches {
+        let (id, item) = options.entries[i]
+        if item is .Profile(key, values) {
+            if intent.profiles.contains(id) { fail invalid("Overlapping profile choices.") }
+            intent.profiles.insert(id.clone(), key.clone())
+            for pair in values {
+                let (name, value) = pair
+                intent.values.insert(name.clone(), value.clone())
+            }
+        } else if item is .Parameter(schema) {
+            if !intent.edits.insert(id.clone()) { fail invalid("Duplicate parameter assignment.") }
+            let value = member(query, "value")?
+            if value.is_null() { let _ = intent.values.remove(id); continue }
+            choice(schema, value)?
+            intent.values.insert(id.clone(), scalar(value)?)
+        }
+    }
+}
+
+priv fn resolve_styles(source: std.json.DocNode, path: str, options: Options) -> Intent fails { Error } {
+    let intent = Intent {}
+    for key in ["profiles", "overrides"] {
+        let .Some(list) = source.get(key) else { continue }
+        let it = list.elems()
+        for i in 0..list.len() {
+            let .Some(item) = it.next(list) else { fail invalid("Missing selector.") }
+            resolve_selector(mut intent, item, key == "profiles", options) catch {
+                e => fail at_request(move e, "$path/$key/$i")
+            }
+        }
+    }
+    move intent
+}
+
+priv fn write_intent(mut out: std.json.Writer, intent: Intent) {
+    out.begin_object()
+    out.key("profiles")
+    out.begin_object()
+    intent.profiles.for_each { id, profile => out.field_str(id, profile) }
+    out.end_object()
+    out.key("edits")
+    out.begin_array()
+    intent.edits.for_each { id => out.str(id) }
+    out.end_array()
+    out.end_object()
+}

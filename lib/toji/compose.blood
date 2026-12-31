@@ -160,7 +160,7 @@ priv fn compose_source(
     let prepared = load_manifest(doc, mut manifest, mut model)?
     let refs = occurrences(source, doc, mut pages)?
     let overrides = member(member(definitions, source.id)?, "overrides")?
-    let key = std.text.replace(std.text.replace(source.id, "~", "~0"), "/", "~1")
+    let key = pointer(source.id)
     let location = "/sources/$key/overrides"
     let changes = changeset()
     let draft = doc.draft() catch { e => fail pdf_error(e) }

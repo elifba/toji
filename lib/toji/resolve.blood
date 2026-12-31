@@ -1,0 +1,296 @@
+namespace toji
+
+priv struct Review {
+    priv pages: std.BTreeMap<str, PageIndex> = std.BTreeMap.new(),
+    priv styles: std.BTreeMap<str, Intent> = std.BTreeMap.new(),
+    priv aligned: std.json.Writer = object_writer(),
+    priv remaining: u64 = 536_870_912,
+}
+
+priv fn check_choices(
+    mut review: Review, root: std.json.DocNode, id: str, index: PageIndex, description: std.json.DocNode,
+) fails { Error } {
+    let options = style_options(description)?
+    let sources = member(root, "sources")?
+    let it = sources.fields()
+    let selected: std.BTreeSet<str> = std.BTreeSet.new()
+    while it.next(sources) is .Some(field) {
+        if text(member(field.value, "input")?)? != id { continue }
+        let name = field.key_str()
+        let intent = resolve_styles(field.value, "/sources/${pointer(name)}", options)?
+        let _ = selected.insert(name.clone())
+        review.styles.insert(move name, move intent)
+    }
+    let parts = member(root, "parts")?
+    let items = parts.elems()
+    for i in 0..parts.len() {
+        let .Some(part) = items.next(parts) else { fail invalid("Missing Part.") }
+        let pages = member(part, "pages")?
+        let list = pages.elems()
+        for j in 0..pages.len() {
+            let .Some(page) = list.next(pages) else { fail invalid("Missing page.") }
+            let .Some(value) = page.get("page") else { continue }
+            if !selected.contains(text(member(page, "source")?)?) { continue }
+            let _ = page_index(value, index) catch { e => fail at_request(move e, "/parts/$i/pages/$j") }
+        }
+    }
+}
+
+priv fn align_reference(
+    mut out: std.json.Writer, id: str, current: std.json.DocNode, original: std.json.DocNode, ready: bool,
+) fails { Error } {
+    out.key(id)
+    out.begin_object()
+    copy_members(mut out, current, "")?
+    if ready {
+        for key in ["title", "cover", "xmp"] {
+            if original.get(key) is .Some(value) {
+                out.key(key)
+                emit(mut out, raw_json(value)?)?
+            }
+        }
+    }
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Aligned Recipe exceeds 16 MiB.") }
+}
+
+priv fn assess(
+    mut review: Review, root: std.json.DocNode, id: str, doc: x.pdf.Document,
+) -> str fails { Error } {
+    let path = "/inputs/${pointer(id)}"
+    let original = member(member(root, "inputs")?, id)?
+    let bytes = describe(doc)?
+    if bytes.len() > review.remaining { fail limit("Recipe metadata exceeds 512 MiB.") }
+    review.remaining -= bytes.len()
+    let description = std.json.Doc.new()
+    parse(mut description, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
+    let index = PageIndex { count: doc.pages().len() }
+    let facts = reference(doc, description.root(), mut index)?
+    let current = std.json.Doc.new()
+    parse(mut current, facts.view_of(), "manifest", MANIFEST_LIMIT)?
+    let out = object_writer()
+    out.field_str("input", id)
+    out.key("reference")
+    emit(mut out, raw_json(current.root())?)?
+    out.key("diagnostics")
+    out.begin_array()
+    let state = match try check_choices(mut review, root, id, index, description.root()) {
+        .Ok(_) => compare_reference(mut out, original, current.root(), path, index.unique)?,
+        .Err(error) => {
+            diagnostic(mut out, error.code, error.message, error.location, "", "", error.source)?
+            "error"
+        },
+    }
+    out.end_array()
+    out.field_str("state", state)
+    out.end_object()
+    align_reference(mut review.aligned, id, current.root(), original, state == "ready")?
+    review.pages.insert(id.clone(), move index)
+    out.finish()
+}
+
+pub fn check_recipe_input(
+    request: [u8], id: str, doc: x.pdf.Document,
+) -> std.bytes.Bytes fails { Error } {
+    let json = read_recipe(request)?
+    if member(json.root(), "inputs")?.get(id) is .None {
+        fail at_request(invalid("Unknown Recipe Input."), "/inputs/${pointer(id)}")
+    }
+    let review = Review {}
+    let record = assess(mut review, json.root(), id, doc)?
+    std.bytes.Bytes.from_vec(std.bytes.of_str(record))
+}
+
+priv fn assess_bytes(mut review: Review, root: std.json.DocNode, input: Input) -> str fails { Error } {
+    let data = std.bytes.Bytes.from_vec(input.bytes.view_of().to_vec())
+    let doc = x.pdf.open(move data) catch { e => fail pdf_error(e) }
+    defer doc.close()
+    assess(mut review, root, input.id, doc)?
+}
+
+priv fn assess_error(id: str, error: Error) -> str fails { Error } {
+    let out = object_writer()
+    out.field_str("input", id)
+    out.field_str("state", "error")
+    out.key("diagnostics")
+    out.begin_array()
+    if error.source.len() == 0 {
+        diagnostic(mut out, error.code, error.message, "/inputs/${pointer(id)}", "", "", "request")?
+    } else { diagnostic(mut out, error.code, error.message, error.location, "", "", error.source)? }
+    out.end_array()
+    out.end_object()
+    out.finish()
+}
+
+priv fn check_inputs(
+    mut review: Review, root: std.json.DocNode, inputs: [Input],
+) -> (str, bool) fails { Error } {
+    let refs = member(root, "inputs")?
+    if refs.len() != inputs.len() { fail at_request(invalid("Recipe Input bindings do not match."), "/inputs") }
+    let order: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    let budget = PDF_LIMIT
+    for i in 0..inputs.len() {
+        let id = inputs[i].id
+        if refs.get(id) is .None || order.contains(id) {
+            fail at_request(invalid("Unknown or duplicate Input binding."), "/inputs/${pointer(id)}")
+        }
+        if inputs[i].bytes.len() > budget { fail at_request(limit("Inputs exceed 128 MiB."), "/inputs/${pointer(id)}") }
+        budget -= inputs[i].bytes.len()
+        order.insert(id.clone(), i)
+    }
+    let out = object_writer()
+    out.key("inputs")
+    out.begin_array()
+    let state = "ready"
+    let first: Option<Error> = .None
+    for pair in order.entries_cloned() {
+        let (id, index) = pair
+        let result = assess_bytes(mut review, root, inputs[index]) catch { e => assess_error(id, e)? }
+        emit(mut out, result)?
+        if out.len() > MANIFEST_LIMIT { fail limit("Checks exceed 16 MiB.") }
+        let report = std.json.Doc.parse(result) catch { _ => fail invalid("Invalid assessment.") }
+        let next = text(member(report.root(), "state")?)?
+        if next == "error" {
+            if first is .Some(_) { continue }
+            let .Some(d) = member(report.root(), "diagnostics")?.at(0) else { fail invalid("Missing diagnostic.") }
+            first = .Some(Error {
+                code: text(member(d, "code")?)?, message: text(member(d, "message")?)?,
+                source: if d.get("source") is .Some(s) { text(s)? } else { "request" },
+                location: text(member(d, "location")?)?,
+            })
+            state = "error"
+        } else if state == "ready" || (state == "update" && next == "review") { state = move next }
+    }
+    out.end_array()
+    out.field_str("state", state)
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Checks exceed 16 MiB.") }
+    let details = out.finish()
+    if first is .Some(error) {
+        let failure = error.clone()
+        failure.checks = move details
+        fail move failure
+    }
+    (move details, state == "review")
+}
+
+priv fn plan_sources(
+    mut plan: std.json.Writer, mut intent: std.json.Writer, sources: std.json.DocNode, review: Review,
+) fails { Error } {
+    plan.key("sources")
+    plan.begin_object()
+    let it = sources.fields()
+    while it.next(sources) is .Some(field) {
+        let id = field.key_str()
+        let .Some(style) = review.styles.get_view(id) else { fail invalid("Unresolved Source.") }
+        plan.key(id)
+        plan.begin_object()
+        copy_members(mut plan, field.value, "profiles", "overrides")?
+        plan.key("overrides")
+        plan.begin_object()
+        for pair in style.values.entries_cloned() {
+            let (key, value) = pair
+            plan.key(key)
+            emit(mut plan, value)?
+        }
+        plan.end_object()
+        plan.end_object()
+        intent.key(id)
+        write_intent(mut intent, style)
+        if plan.len() > 1_048_576 || intent.len() > 1_048_576 { fail limit("Plan or intent exceeds 1 MiB.") }
+    }
+    plan.end_object()
+}
+
+priv fn resolve_part(
+    mut out: std.json.Writer, part: std.json.DocNode, sources: std.json.DocNode, review: Review, mut count: u64,
+) fails { Error } {
+    let (copies, front) = part_options(part)?
+    let pages = member(part, "pages")?
+    let it = pages.elems()
+    let length = 0u64
+    out.begin_object()
+    out.key("pages")
+    out.begin_array()
+    while it.next(pages) is .Some(page) {
+        if length >= 10_000 / copies { fail limit("Repeated pages exceed 10000.") }
+        if page.get("blank") is .Some(_) {
+            emit(mut out, raw_json(page)?)?
+            length += 1
+        } else {
+            let source = text(member(page, "source")?)?
+            let input = text(member(member(sources, source)?, "input")?)?
+            let .Some(selection) = review.pages.get_view(input) else { fail invalid("Missing Input pages.") }
+            let (start, n) = if page.get("page") is .Some(value) {
+                (page_index(value, selection)?, 1u64)
+            } else { (0u64, selection.count) }
+            if n > 10_000 / copies - length { fail limit("Expanded pages exceed 10000.") }
+            for index in start..(start + n) {
+                out.begin_object()
+                out.field_str("source", source)
+                out.field_u64("page", index)
+                out.end_object()
+                if out.len() > 1_048_576 { fail limit("Plan exceeds 1 MiB.") }
+            }
+            length += n
+        }
+    }
+    out.end_array()
+    out.field_u64("copies", copies)
+    out.field("front", front)
+    out.end_object()
+    if front {
+        count += count % 2
+        length += length % 2
+    }
+    count += copies * length
+    if count > 10_000 { fail limit("Expanded pages exceed 10000.") }
+}
+
+pub fn resolve_recipe(request: [u8], inputs: [Input], force: bool = false) -> Resolution fails { Error } {
+    let json = read_recipe(request)?
+    let root = json.root()
+    let review = Review {}
+    let (checks, required) = check_inputs(mut review, root, inputs)?
+    let plan = object_writer()
+    let intent = object_writer()
+    plan.field_u64("version", 1)
+    let sources = member(root, "sources")?
+    plan_sources(mut plan, mut intent, sources, review)?
+    intent.end_object()
+    let parts = member(root, "parts")?
+    let it = parts.elems()
+    let expanded = 0u64
+    plan.key("parts")
+    plan.begin_array()
+    for i in 0..parts.len() {
+        let .Some(part) = it.next(parts) else { fail invalid("Missing Part.") }
+        resolve_part(mut plan, part, sources, review, mut expanded) catch {
+            e => fail at_request(move e, "/parts/$i")
+        }
+    }
+    plan.end_array()
+    if root.get("metadata") is .Some(meta) {
+        let _ = document_metadata(meta, expanded) catch { e => fail at_request(move e, "/metadata") }
+        plan.key("metadata")
+        emit(mut plan, raw_json(meta)?)?
+    }
+    plan.end_object()
+    if plan.len() > 1_048_576 || intent.len() > 1_048_576 { fail limit("Plan or intent exceeds 1 MiB.") }
+    if required && !force {
+        fail Error {
+            code: "review-required", message: "Review the changed Recipe Inputs before explicitly accepting them.",
+            source: "request", location: "/inputs", checks: move checks,
+        }
+    }
+    let aligned = object_writer()
+    copy_members(mut aligned, root, "inputs")?
+    review.aligned.end_object()
+    section(mut aligned, "inputs", review.aligned)?
+    aligned.end_object()
+    if aligned.len() > MANIFEST_LIMIT { fail limit("Aligned Recipe exceeds 16 MiB.") }
+    Resolution {
+        plan: plan.finish_bytes(), intent: intent.finish_bytes(), aligned: aligned.finish_bytes(),
+        checks: std.bytes.Bytes.from_vec(std.bytes.of_str(checks)),
+    }
+}

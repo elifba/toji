@@ -17,7 +17,6 @@ priv struct Source {
     priv positions: Vec<u64> = [],
 }
 
-@derive(Copy)
 priv struct OutputPage {
     priv part: u64,
     priv entry: u64 = 0,
@@ -78,7 +77,7 @@ priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { 
         let heading = if definition.get("title") is .Some(value) {
             title(value) catch {
                 e => {
-                    let key = std.text.replace(std.text.replace(id, "~", "~0"), "/", "~1")
+                    let key = pointer(id)
                     fail at_request(move e, "/sources/$key/title")
                 }
             }
@@ -108,15 +107,13 @@ priv fn plan_page(node: std.json.DocNode, part: u64, names: std.BTreeMap<str, u6
     OutputPage { part, content: .Some((source, page)) }
 }
 
-priv fn append_page(mut plan: Plan, page: OutputPage) fails { Error } {
+priv fn append_page(mut plan: Plan, move page: OutputPage) fails { Error } {
     if plan.pages.len() >= 10_000 { fail limit("More than 10000 output pages.") }
     if page.content is .Some((source, _)) { plan.sources[source].positions.push(plan.pages.len()) }
-    plan.pages.push(page)
+    plan.pages.push(move page)
 }
 
-priv fn expand_part(
-    mut plan: Plan, node: std.json.DocNode, part: u64, names: std.BTreeMap<str, u64>,
-) fails { Error } {
+priv fn part_options(node: std.json.DocNode) -> (u64, bool) fails { Error } {
     fields(node, ["pages"], ["copies", "front"])?
     let copies = if node.get("copies") is .Some(value) { value.as_u64() ?? 0 } else { 1u64 }
     if copies == 0 || copies > 1000 { fail invalid("Expected 1 to 1000 copies.") }
@@ -126,6 +123,15 @@ priv fn expand_part(
     } else { false }
     let pages = member(node, "pages")?
     if !pages.is_array() || pages.len() == 0 { fail invalid("Empty part.") }
+    if pages.len() > 10_000 { fail limit("More than 10000 page selectors.") }
+    (copies, front)
+}
+
+priv fn expand_part(
+    mut plan: Plan, node: std.json.DocNode, part: u64, names: std.BTreeMap<str, u64>,
+) fails { Error } {
+    let (copies, front) = part_options(node)?
+    let pages = member(node, "pages")?
     if pages.len() > (10_000 - plan.pages.len()) / copies { fail limit("More than 10000 output pages.") }
     let sequence: Vec<OutputPage> = []
     let it = pages.elems()
@@ -133,17 +139,25 @@ priv fn expand_part(
         let i = sequence.len()
         let page = plan_page(item, part, names) catch { e => fail at_request(move e, "/parts/$part/pages/$i") }
         page.entry = i
-        sequence.push(page)
+        sequence.push(move page)
     }
     for copy in 0..copies {
         if front && plan.pages.len() % 2 == 1 { append_page(mut plan, OutputPage { part, copy, padding: true })? }
         for item in sequence {
-            let page = item
+            let page = item.clone()
             page.copy = copy
-            append_page(mut plan, page)?
+            append_page(mut plan, move page)?
         }
         if front && sequence.len() % 2 == 1 { append_page(mut plan, OutputPage { part, copy, padding: true })? }
     }
+}
+
+priv fn document_metadata(metadata: std.json.DocNode, count: u64) -> (str, u64) fails { Error } {
+    fields(metadata, ["title", "coverPage"])?
+    let heading = title(member(metadata, "title")?)?
+    let cover = member(metadata, "coverPage")?.as_u64() ?? 0
+    if cover == 0 || cover > count { fail invalid("Invalid cover page.") }
+    (move heading, cover)
 }
 
 priv fn plan_for(root: std.json.DocNode, inputs: [Input]) -> Plan fails { Error } {
@@ -170,12 +184,11 @@ priv fn plan_for(root: std.json.DocNode, inputs: [Input]) -> Plan fails { Error 
         if source.positions.len() == 0 { fail invalid("Unused source.") }
     }
     if root.get("metadata") is .Some(metadata) {
-        fields(metadata, ["title", "coverPage"]) catch { e => fail at_request(move e, "/metadata") }
-        plan.title = title(member(metadata, "title")?) catch { e => fail at_request(move e, "/metadata") }
-        plan.cover = member(metadata, "coverPage")?.as_u64() ?? 0
-        if plan.cover == 0 || plan.cover > plan.pages.len() {
-            fail at_request(invalid("Invalid cover page."), "/metadata")
+        let (heading, cover) = document_metadata(metadata, plan.pages.len()) catch {
+            e => fail at_request(move e, "/metadata")
         }
+        plan.title = move heading
+        plan.cover = cover
     }
     move plan
 }

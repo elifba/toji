@@ -1,0 +1,142 @@
+namespace toji
+
+pub fn fingerprint(doc: x.pdf.Document) -> str {
+    std.enc.hex_32(std.crypto.sha256(doc.bytes()))
+}
+
+priv struct PageIndex {
+    priv count: u64,
+    priv names: std.BTreeMap<str, u64> = std.BTreeMap.new(),
+    priv unique: bool = true,
+}
+
+priv fn page_index(value: std.json.DocNode, index: PageIndex) -> u64 fails { Error } {
+    if value.is_str() {
+        let .Some(n) = index.names.get_cloned(text(value)?) else { fail invalid("Recipe page name is missing from its Input.") }
+        if n >= index.count { fail invalid("Recipe page name is ambiguous in its Input.") }
+        return n
+    }
+    let n = value.as_u64() ?? index.count
+    if n >= index.count { fail invalid("Recipe page is outside its Input.") }
+    n
+}
+
+priv fn reference(
+    doc: x.pdf.Document, description: std.json.DocNode, mut index: PageIndex,
+) -> std.bytes.Bytes fails { Error } {
+    let out = object_writer()
+    out.field_str("sha256", fingerprint(doc))
+    out.field_u64("pageCount", index.count)
+    let pages = member(description, "pages")?
+    let it = pages.elems()
+    let encoded = "toji-page-names-v1\n"
+    for i in 0..index.count {
+        let .Some(page) = it.next(pages) else { fail invalid("Missing page.") }
+        if page.get("name") is .Some(item) {
+            let name = text(item)?
+            encoded.push("${name.len()}:$name;")
+            let duplicate = index.names.contains(name)
+            if duplicate { index.unique = false }
+            index.names.insert(move name, if duplicate { index.count } else { i })
+        } else {
+            index.unique = false
+            encoded.push("-;")
+        }
+        if encoded.len() > MANIFEST_LIMIT { fail limit("Page names exceed 16 MiB.") }
+    }
+    if !index.names.is_empty() { out.field_str("pageNamesSha256", std.enc.hex_32(std.crypto.sha256(encoded))) }
+    if description.get("publication") is .Some(value) {
+        out.key("publication")
+        emit(mut out, raw_json(value)?)?
+    }
+    out.end_object()
+    out.finish_bytes()
+}
+
+pub fn recipe_reference(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
+    let index = PageIndex { count: doc.pages().len() }
+    let data = describe(doc)?
+    let description = std.json.Doc.new()
+    parse(mut description, data.view_of(), "manifest", MANIFEST_LIMIT)?
+    reference(doc, description.root(), mut index)?
+}
+
+priv fn diagnostic(
+    mut out: std.json.Writer, code: str, message: str, path: str,
+    expected: str = "", actual: str = "", source: str = "",
+) fails { Error } {
+    out.begin_object()
+    out.field_str("code", code)
+    out.field_str("message", message)
+    out.field_str("location", path)
+    if source.len() > 0 { out.field_str("source", source) }
+    if expected.len() > 0 || actual.len() > 0 {
+        out.key("expected")
+        emit(mut out, if expected.len() > 0 { expected } else { "null" })?
+        out.key("actual")
+        emit(mut out, if actual.len() > 0 { actual } else { "null" })?
+    }
+    out.end_object()
+}
+
+priv fn optional_json(item: std.json.DocNode, key: str) -> str fails { Error } {
+    if item.get(key) is .Some(value) { raw_json(value)? } else { "" }
+}
+
+priv fn same_publication(a: std.json.DocNode, b: std.json.DocNode) -> bool fails { Error } {
+    text(member(a, "id")?)? == text(member(b, "id")?)? &&
+        member(a, "compat")?.as_u64() == member(b, "compat")?.as_u64()
+}
+
+priv fn compare_reference(
+    mut out: std.json.Writer, before: std.json.DocNode, current: std.json.DocNode, path: str, unique: bool,
+) -> str fails { Error } {
+    let missing = false
+    if before.get("publication") is .Some(old) {
+        if current.get("publication") is .Some(now) {
+            if !same_publication(old, now)? {
+                diagnostic(mut out, "input-incompatible",
+                    "The publication identity or compat value vetoes this Recipe. Force cannot override this restriction.",
+                    "$path/publication", raw_json(old)?, raw_json(now)?)?
+                return "error"
+            }
+        } else { missing = true }
+    }
+    let hash = text(member(current, "sha256")?)?
+    if before.get("sha256") is .Some(value) && text(value)? == hash { return "ready" }
+    let start = out.len()
+    if missing {
+        diagnostic(mut out, "publication-missing", "The recorded publication declaration is missing from this PDF.",
+            "$path/publication", optional_json(before, "publication")?)?
+    }
+    if before.get("sha256") is .None {
+        diagnostic(mut out, "reference-missing",
+            "This Recipe has no recorded PDF fingerprint. Review the selected PDF before continuing.", path)?
+    }
+    let count = member(current, "pageCount")?
+    let previous: Option<u64> = if before.get("pageCount") is .Some(n) { n.as_u64() } else { .None }
+    if previous != count.as_u64() {
+        diagnostic(mut out, "page-count-changed",
+            "The physical page count differs from the saved reference. Existing positions can select different content.",
+            "$path/pageCount", optional_json(before, "pageCount")?, raw_json(count)?)?
+    }
+    let old = if before.get("pageNamesSha256") is .Some(v) { text(v)? } else { "" }
+    let names = if current.get("pageNamesSha256") is .Some(v) { text(v)? } else { "" }
+    if old.len() == 0 || names.len() == 0 {
+        diagnostic(mut out, "page-names-unverified",
+            "Ordered page names are unavailable for comparison. Review the selected PDF's page positions.",
+            "$path/pageNamesSha256", optional_json(before, "pageNamesSha256")?, optional_json(current, "pageNamesSha256")?)?
+    } else if old != names {
+        diagnostic(mut out, "page-names-changed",
+            "The ordered page names changed. Saved positions can select different content.",
+            "$path/pageNamesSha256", std.json.encode(old), std.json.encode(names))?
+    } else if !unique {
+        diagnostic(mut out, "page-names-unverified",
+            "Some page names are missing or repeated. Their physical order cannot be verified.",
+            "$path/pageNamesSha256")?
+    }
+    if out.len() != start { return "review" }
+    diagnostic(mut out, "input-updated", "The PDF changed; its recorded page sequence and Recipe choices still match.",
+        path, optional_json(before, "sha256")?, std.json.encode(hash))?
+    "update"
+}

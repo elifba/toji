@@ -110,7 +110,7 @@ priv fn parameters(
         identifier(id)?
         let definition = parameter(field.value, mut bindings, mut model, schemas.len()) catch {
             e => {
-                let key = std.text.replace(std.text.replace(id, "~", "~0"), "/", "~1")
+                let key = pointer(id)
                 fail at_manifest(move e, "/parameters/$key")
             }
         }

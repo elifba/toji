@@ -260,3 +260,30 @@ test "composition keeps whole inputs and scopes repeated pages by instance" {
     assert read_manifest(restored, mut json)?
     assert member(member(json.root(), "parameters")?, "s1:alpha")?.get("value") is .None
 }
+
+test "Recipe alignment preserves selector intent and rechecks every binding" {
+    let source = prepared_sheet()?
+    defer source.close()
+    let request = r#"{"version":1,"inputs":{"book":{}},"sources":{"a":{"input":"book","overrides":[{"id":"width","value":0.5},{"id":"alpha","value":null}]}},"parts":[{"pages":[{"source":"a","page":"Practice"},{"source":"a","pages":"all"}],"front":true}]}"#
+    let json = std.json.Doc.new()
+    let record = check_recipe_input(request, "book", source)?
+    parse(mut json, record.view_of(), "manifest", 4096)?
+    assert text(member(json.root(), "state")?)? == "review"
+    let inputs = [Input { id: "book", bytes: std.bytes.Bytes.from_vec(source.bytes().to_vec()) }]
+    let .Err(error) = try resolve_recipe(request, inputs) else { assert false; return }
+    assert error.code == "review-required"
+    let accepted = resolve_recipe(request, inputs, true)?
+    parse(mut json, accepted.intent.view_of(), "manifest", 4096)?
+    assert member(member(json.root(), "a")?, "edits")?.len() == 2
+    let replay = resolve_recipe(accepted.aligned.view_of(), inputs)?
+    assert std.bytes.eq(accepted.plan.view_of(), replay.plan.view_of())
+    parse(mut json, replay.checks.view_of(), "manifest", 4096)?
+    assert text(member(json.root(), "state")?)? == "ready"
+    let artifact = compose(replay.plan.view_of(), inputs)?
+    let result = x.pdf.open(artifact.document.clone())?
+    defer result.close()
+    assert result.pages().len() == 4
+    let bad = std.text.replace(request, "Practice", "Missing")
+    let .Err(failed) = try resolve_recipe(bad, inputs, true) else { assert false; return }
+    assert failed.code == "invalid-request" && failed.location == "/parts/0/pages/0"
+}

@@ -103,7 +103,7 @@ priv fn check_manifest(
     fields(root, ["version", "pages", "regions", "baselines", "targets", "parameters"],
         ["groups", "recordSets", "profileSets", "publication"])?
     if member(root, "version")?.as_u64() != .Some(1) {
-        fail Error { code: "unsupported-version", message: "Unsupported manifest version." }
+        fail Error { code: "unsupported-version", message: "Unsupported contract version." }
     }
     if root.get("publication") is .Some(item) {
         publication(item) catch { e => fail at_manifest(move e, "/publication") }

@@ -99,7 +99,7 @@ priv fn summarize(definitions: std.json.DocNode, mut results: Vec<Summary>) fail
                 if numeric(p) { pdf_number(raw)? == real(expected)? } else { raw == std.json.encode(text(expected)?) }
             } else { false }
             if !valid {
-                let id = std.text.replace(std.text.replace(field.key_str(), "~", "~0"), "/", "~1")
+                let id = pointer(field.key_str())
                 fail at_manifest(invalid("Schema default disagrees with baseline."), "/parameters/$id/schema/default")
             }
         }

@@ -78,7 +78,7 @@ priv fn requested(
         if remove || value is .Some(_) {
             assign(mut changes, model, id, field.value, value) catch {
                 e => {
-                    let key = std.text.replace(std.text.replace(id, "~", "~0"), "/", "~1")
+                    let key = pointer(id)
                     let error = json_error("request", e.message)
                     error.location = "/$key"
                     fail move error
