@@ -10,6 +10,8 @@
 #include <string_view>
 
 namespace toji::cli {
+using Session = toji::detail::Session;
+
 class Interrupt final : public std::runtime_error {
 public:
     Interrupt()
@@ -23,6 +25,20 @@ struct Arguments {
     void validate(
         std::initializer_list<std::string_view> required, std::initializer_list<std::string_view> optional = {}) const;
 };
+
+std::string pointer(std::string_view key);
+void identifier(const std::string& text, std::string_view code = "invalid-contract");
+template <class Function> auto request_at(const std::string& location, Function operation)
+{
+    try {
+        return operation();
+    } catch (const Error& error) {
+        throw Error(
+            error.code() == "invalid-contract" ? "invalid-request" : error.code(), error.what(), "request", location);
+    }
+}
+
+Session make_session();
 std::string read(const std::string&, std::size_t);
 std::map<std::string, std::string> bindings(const std::string&);
 std::string read_at(const std::string& root, const std::string& file, std::size_t);

@@ -43,7 +43,7 @@ type Preview = {
   }
   download: (source: Source, pages: readonly number[], metadata: Plan["metadata"]) => ArrayBuffer | undefined
   reconcile: (source: Source, counts: Usage) => void
-  schedule: (source: Source, counts: Usage, batch?: boolean) => void
+  schedule: (source: Source, counts: Usage, batch?: boolean, immediate?: boolean) => void
   cancel: () => void
   dispose: () => void
 }

@@ -87,6 +87,7 @@ priv fn outline_blocks(
     if items.len() == 0 && !outline.grouped { return }
     let tree = index_sections(items, count)
     let visited: Vec<u64> = Vec.filled(count, 0)
+    let visited_nodes: Vec<u64> = Vec.filled(tree.len(), 0)
     let positions: Vec<u64> = Vec.filled(items.len(), std.u64.MAX)
     let parents: Vec<u64> = Vec.filled(items.len(), 0)
     let start = 0u64
@@ -110,6 +111,8 @@ priv fn outline_blocks(
             visited[page] = first + 1
             let node = count + page
             while node > 0 {
+                if visited_nodes[node] == first + 1 { break }
+                visited_nodes[node] = first + 1
                 for index in tree[node] {
                     let ancestor: Option<u64> = .Some(index)
                     while ancestor is .Some(i) {

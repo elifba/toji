@@ -2,35 +2,48 @@ namespace engine
 
 pub fn main() {}
 
-priv linear struct Active {
-    priv doc: x.pdf.Document,
-    priv previews: toji.PreviewIndex,
-    priv description: std.bytes.Bytes,
-}
-
 priv linear struct Session {
     priv serial: u32 = 0,
-    priv active: Option<Active> = .None,
+    priv active: Option<toji.Validated> = .None,
+    priv recent: Option<toji.Validated> = .None,
+    priv described: Option<std.bytes.Bytes> = .None,
     priv manifest: bool = false,
     priv inputs: Vec<toji.Input> = [],
     priv bound: Vec<toji.Bound> = [],
-    priv source: Option<toji.Declaration> = .None,
+    priv declaration: u64 = 0,
     priv result: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv provenance: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv status: u32 = 0,
 }
 
 priv fn dispose(move session: Session) {
-    let Session { active, bound, .. } = move session
+    let Session { active, recent, bound, declaration, .. } = move session
+    drop_declaration(declaration)
     toji.release_inputs(move bound)
-    release(move active)
+    toji.release_validated(move recent)
+    toji.release_validated(move active)
 }
 
-priv fn release(move held: Option<Active>) {
-    if move held is .Some(active) {
-        let Active { doc, .. } = move active
-        doc.close()
-    }
+priv fn clear_bound(mut s: Session) {
+    toji.release_inputs(std.mem.replace(mut s.bound, []))
+}
+
+priv fn clear_caches(mut s: Session) {
+    clear_bound(mut s)
+    toji.release_validated(std.mem.replace(mut s.recent, .None))
+    s.described = .None
+}
+
+priv fn reset_result(mut s: Session) {
+    s.result = std.bytes.Bytes.new()
+    s.provenance = std.bytes.Bytes.new()
+    s.status = 0
+}
+
+priv fn fail_session(mut s: Session, error: toji.Error) {
+    clear_caches(mut s)
+    s.status = if error.code == "host-error" { 2u32 } else { 1u32 }
+    s.result = error_bytes(error)
 }
 
 @export("toji_create")
@@ -74,10 +87,9 @@ priv fn error_bytes(error: toji.Error) -> std.bytes.Bytes {
 @derive(Copy)
 priv enum Operation {
     Read([u8]),
-    Declaration([u8], Option<[u8]>),
-    Imprint([u8], [u8]),
     Close(u32),
     Document(u32, Query),
+    RecentDescribe,
     Input([u8], [u8]),
     Clear,
     Compose([u8]),
@@ -99,13 +111,10 @@ priv enum Query {
 
 priv fn call(handle: u64, op: Operation) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(handle, |mut s: Session| -> u32 {
-        s.result = std.bytes.Bytes.new()
-        s.provenance = std.bytes.Bytes.new()
-        s.status = 0
+        reset_result(mut s)
         run(mut s, op) catch {
             e => {
-                s.status = if e.code == "host-error" { 2u32 } else { 1u32 }
-                s.result = error_bytes(e)
+                fail_session(mut s, e)
                 return 0
             }
         }
@@ -118,15 +127,17 @@ pub fn status(handle: u64) -> u32 {
     std.hot.try_with_box<Session, u32>(handle, |s: Session| -> u32 { s.status }) ?? 2
 }
 
-// An empty destination asks for the size. Never return pointers into the session.
+// An empty destination asks for the total size. Nonempty buffers stream from `offset`.
 @export("toji_copy")
-pub fn copy(handle: u64, provenance: bool, mut out: [u8]) -> u32 {
+pub fn copy(handle: u64, provenance: bool, offset: u32, mut out: [u8]) -> u32 {
     std.hot.try_with_box<Session, u32>(handle, |s: Session| -> u32 {
         let bytes = if provenance { s.provenance.view_of() } else { s.result.view_of() }
-        if out.len() >= bytes.len() {
-            for i in 0..bytes.len() { out[i] = bytes[i] }
-        }
-        bytes.len().to_u32()
+        if out.len() == 0 { return bytes.len().to_u32() }
+        let start = offset.to_u64()
+        if start >= bytes.len() { return 0 }
+        let count = std.num.min<u64>(out.len(), bytes.len() - start)
+        for i in 0..count { out[i] = bytes[start + i] }
+        count.to_u32()
     }) ?? 0
 }
 
@@ -138,12 +149,20 @@ pub fn read(handle: u64, input: [u8]) -> u32 {
 priv fn open(mut s: Session, input: [u8]) fails { toji.Error } {
     if s.active.is_some() { fail host("Close the active document before opening another.") }
     if s.serial == std.u32.MAX { fail host("Document handle limit reached.") }
+    let cached = std.mem.replace(mut s.recent, .None)
+    if move cached is .Some(recent) {
+        if std.bytes.eq(recent.doc.bytes(), input) {
+            s.manifest = recent.prepared
+            toji.release_validated(std.mem.replace(mut s.active, .Some(move recent)))
+            s.serial += 1
+            return
+        }
+        toji.release_validated(.Some(move recent))
+    }
     let doc = toji.open_pdf(input)?
-    errdefer doc.close()
-    let (description, manifest, previews) = toji.inspect(doc, true)?
-    s.manifest = manifest
-    let active = Active { doc: move doc, previews: move previews, description: move description }
-    release(std.mem.replace(mut s.active, .Some(move active)))
+    let active = toji.inspect_validated(move doc, true)?
+    s.manifest = active.prepared
+    toji.release_validated(std.mem.replace(mut s.active, .Some(move active)))
     s.serial += 1
 }
 
@@ -159,33 +178,47 @@ pub fn close(handle: u64, id: u32) {
     let _ = call(handle, .Close(id))
 }
 
-priv fn query(mut s: Session, op: Query) -> std.bytes.Bytes fails { toji.Error } {
+priv fn query(mut s: Session, op: Query) -> (std.bytes.Bytes, Option<toji.Validated>, Option<std.bytes.Bytes>) fails { toji.Error } {
     let held = std.mem.replace(mut s.active, .None)
     match move held {
         .Some(active) => {
-            defer release(std.mem.replace(mut s.active, .Some(move active)))
-            apply(active.doc, active.description, active.previews, op)?
+            defer toji.release_validated(std.mem.replace(mut s.active, .Some(move active)))
+            apply(mut active, op)?
         },
         .None => fail host("Invalid document handle."),
     }
 }
 
 priv fn apply(
-    doc: x.pdf.Document, description: std.bytes.Bytes, previews: toji.PreviewIndex, op: Query,
-) -> std.bytes.Bytes fails { toji.Error } {
+    mut active: toji.Validated, op: Query,
+) -> (std.bytes.Bytes, Option<toji.Validated>, Option<std.bytes.Bytes>) fails { toji.Error } {
     match op {
-        .Describe => description.clone(),
-        .Fingerprint => std.bytes.Bytes.from_vec(std.bytes.of_str(toji.fingerprint(doc))),
-        .Reference => toji.recipe_reference(doc)?,
-        .Check(id, recipe) => toji.check_recipe_input(recipe, toji.input_id(id)?, doc)?,
-        .Preview(page) => toji.preview(doc, previews, page)?,
-        .Style(changes, reset) => toji.style(doc, changes, .Some(reset))?,
-        .Reset(ids, supplied) => {
-            if supplied == 1 { toji.style(doc, "{}", .Some(ids))? }
-            else if supplied == 0 && ids.len() == 0 { toji.style(doc, "{}", .None)? }
-            else { fail request("Invalid reset arguments.") }
+        .Describe => (active.description.clone(), .None, .None),
+        .Fingerprint => (std.bytes.Bytes.from_vec(std.bytes.of_str(toji.fingerprint(active.doc))), .None, .None),
+        .Reference => (toji.validated_reference(mut active)?, .None, .None),
+        .Check(id, recipe) => (toji.check_recipe_input(recipe, toji.input_id(id)?, active.doc)?, .None, .None),
+        .Preview(page) => (toji.preview(active.doc, active.previews, page)?, .None, .None),
+        .Style(changes, reset) => {
+            let (bytes, cached) = toji.style_from_validated(active, changes, .Some(reset), true)?
+            let desc: Option<std.bytes.Bytes> = if cached.is_none() { .Some(active.description.clone()) } else { .None }
+            (move bytes, move cached, move desc)
         },
-        .Extract(pages) => toji.extract(doc, pages)?,
+        .Reset(ids, supplied) => {
+            let (bytes, cached) = if supplied == 1 {
+                toji.style_from_validated(active, "{}", .Some(ids), true)?
+            } else if supplied == 0 && ids.len() == 0 {
+                toji.style_from_validated(active, "{}", .None, true)?
+            } else {
+                fail request("Invalid reset arguments.")
+            }
+            let desc: Option<std.bytes.Bytes> = if cached.is_none() { .Some(active.description.clone()) } else { .None }
+            (move bytes, move cached, move desc)
+        },
+        .Extract(pages) => {
+            let (bytes, cached) = toji.extract_from_validated(active, pages, true)?
+            let desc: Option<std.bytes.Bytes> = if cached.is_none() { .Some(active.description.clone()) } else { .None }
+            (move bytes, move cached, move desc)
+        },
     }
 }
 
@@ -203,7 +236,8 @@ priv fn register(mut s: Session, key: [u8], bytes: [u8]) fails { toji.Error } {
 }
 
 priv fn resolution(result: toji.Resolution) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.new()
+    let total = result.plan.len() + result.checks.len() + result.intent.len() + result.aligned.len() + 64
+    let out = std.bytes.Bytes.with_capacity(total)
     out.push_bytes("{\"plan\":")
     out.push_bytes(result.plan.view_of())
     out.push_bytes(",\"checks\":")
@@ -219,68 +253,65 @@ priv fn resolution(result: toji.Resolution) -> std.bytes.Bytes {
 priv fn run(mut s: Session, op: Operation) fails { toji.Error } {
     match op {
         .Read(input) => open(mut s, input)?,
-        .Declaration(bytes, preview) => {
-            if std.os.target() is .Wasm { fail host("SVG production requires a native host.") }
-            s.source = .None
-            let (source, targets) = toji.read_declaration(bytes, preview)?
-            s.result = move targets
-            s.source = .Some(move source)
-        },
-        .Imprint(pdf, layout) => {
-            if std.os.target() is .Wasm { fail host("SVG production requires a native host.") }
-            let .Some(source) = std.mem.replace(mut s.source, .None) else { fail host("Missing SVG declaration.") }
-            s.result = imprint.produce(move source, pdf, layout)?
-        },
         .Close(id) => {
             if id != s.serial || s.active.is_none() { fail host("Invalid document handle.") }
-            release(std.mem.replace(mut s.active, .None))
+            toji.release_validated(std.mem.replace(mut s.active, .None))
         },
         .Document(id, action) => {
             if id != s.serial { fail host("Invalid document handle.") }
-            let bytes = query(mut s, action)?
+            let (bytes, cached, fallback_desc) = query(mut s, action)?
+            if move cached is .Some(recent) {
+                s.described = .Some(recent.description.clone())
+                toji.release_validated(std.mem.replace(mut s.recent, .Some(move recent)))
+            } else if move fallback_desc is .Some(desc) {
+                s.described = .Some(move desc)
+            }
             s.result = move bytes
         },
+        .RecentDescribe => {
+            let .Some(desc) = s.described else { fail host("No recent description is available.") }
+            s.result = desc.clone()
+        },
         .Input(key, bytes) => {
+            clear_bound(mut s)
             register(mut s, key, bytes)?
-            toji.release_inputs(std.mem.replace(mut s.bound, []))
         },
         .Clear => {
-            toji.release_inputs(std.mem.replace(mut s.bound, []))
+            clear_bound(mut s)
             s.inputs = []
         },
         .Compose(plan) => {
             let bound = std.mem.replace(mut s.bound, [])
             defer toji.release_inputs(move bound)
-            let artifact = toji.compose_bound(plan, s.inputs, bound)?
+            let (artifact, cached) = toji.compose_validated(plan, s.inputs, bound, true)?
             let toji.Artifact { document, provenance } = move artifact
+            if move cached is .Some(recent) {
+                s.described = .Some(recent.description.clone())
+                toji.release_validated(std.mem.replace(mut s.recent, .Some(move recent)))
+            } else {
+                s.described = .None
+            }
             s.result = move document
             s.provenance = move provenance
         },
         .Inputs(recipe) => { s.result = toji.recipe_inputs(recipe)? },
         .Resolve(recipe, force) => {
             if force != 0 && force != 1 { fail request("Force must be Boolean.") }
-            toji.release_inputs(std.mem.replace(mut s.bound, []))
+            clear_bound(mut s)
             errdefer toji.release_inputs(std.mem.replace(mut s.bound, []))
             s.result = resolution(toji.resolve_bound(recipe, s.inputs, force == 1, mut s.bound)?)
         },
     }
 }
 
-@target(os: "linux", os: "macos")
-@export("toji_declaration")
-pub fn declaration(handle: u64, bytes: [u8], preview: [u8], supplied: bool) {
-    let _ = call(handle, .Declaration(bytes, if supplied { .Some(preview) } else { .None }))
-}
-
-@target(os: "linux", os: "macos")
-@export("toji_imprint")
-pub fn produce(handle: u64, pdf: [u8], layout: [u8]) {
-    let _ = call(handle, .Imprint(pdf, layout))
-}
-
 @export("toji_describe")
 pub fn describe(handle: u64, id: u32) {
     let _ = call(handle, .Document(id, .Describe))
+}
+
+@export("toji_recent_describe")
+pub fn recent_describe(handle: u64) {
+    let _ = call(handle, .RecentDescribe)
 }
 
 @export("toji_fingerprint")

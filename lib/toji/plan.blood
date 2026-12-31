@@ -34,12 +34,6 @@ priv struct Plan {
     priv cover: u64 = 0,
 }
 
-priv fn at_request(move e: Error, move location: str) -> Error {
-    let error = request_error(move e)
-    error.location = move location
-    move error
-}
-
 priv fn title(node: std.json.DocNode) -> str fails { Error } {
     let value = text(node)?
     if blank(value) { fail invalid("Empty title.") }
@@ -58,9 +52,8 @@ priv fn source_input(id: str, definition: std.json.DocNode, names: std.BTreeMap<
     index
 }
 
-priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { Error } {
-    if !node.is_object() { fail at_request(invalid("Expected source definitions."), "/sources") }
-    if node.len() > 32 || inputs.len() > 32 { fail limit("More than 32 inputs or sources.") }
+priv fn input_map(inputs: [Input]) -> std.BTreeMap<str, u64> fails { Error } {
+    if inputs.len() > 32 { fail limit("More than 32 inputs or sources.") }
     let remaining = PDF_LIMIT
     let names: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for i in 0..inputs.len() {
@@ -72,6 +65,13 @@ priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { 
         remaining -= input.bytes.len()
         names.insert(input.id.clone(), i)
     }
+    move names
+}
+
+priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { Error } {
+    if !node.is_object() { fail at_request(invalid("Expected source definitions."), "/sources") }
+    if node.len() > 32 { fail limit("More than 32 inputs or sources.") }
+    let names = input_map(inputs)?
     let result: Vec<Source> = []
     let used: std.BTreeSet<u64> = std.BTreeSet.new()
     let it = node.fields()
@@ -97,13 +97,19 @@ priv fn sources(node: std.json.DocNode, inputs: [Input]) -> Vec<Source> fails { 
     move result
 }
 
+priv fn blank_page(node: std.json.DocNode) -> (f64, f64) fails { Error } {
+    fields(node, ["blank"])?
+    let box = member(node, "blank")?
+    fields(box, ["width", "height"])?
+    let width = real(member(box, "width")?)?
+    let height = real(member(box, "height")?)?
+    if width <= 0.0 || width > 1e6 || height <= 0.0 || height > 1e6 { fail invalid("Invalid blank page size.") }
+    (width, height)
+}
+
 priv fn plan_page(node: std.json.DocNode, part: u64, names: std.BTreeMap<str, u64>) -> OutputPage fails { Error } {
-    if node.get("blank") is .Some(box) {
-        fields(node, ["blank"])?
-        fields(box, ["width", "height"])?
-        let width = real(member(box, "width")?)?
-        let height = real(member(box, "height")?)?
-        if width <= 0.0 || width > 1e6 || height <= 0.0 || height > 1e6 { fail invalid("Invalid blank page size.") }
+    if node.get("blank") is .Some(_) {
+        let (width, height) = blank_page(node)?
         return OutputPage { part, width, height }
     }
     fields(node, ["source", "page"])?

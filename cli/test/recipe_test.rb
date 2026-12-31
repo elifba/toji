@@ -6,6 +6,7 @@ require "io/nonblock"
 require "stringio"
 require "zlib"
 require "timeout"
+require "hexapdf"
 
 require_relative "../../tools/support"
 
@@ -793,6 +794,14 @@ module Toji
           end
         end
       end
+    end
+
+    def test_extra_input_binding_reports_its_json_pointer
+      extra_bindings = write("extra-inputs.json", {"book" => @source.to_s, "extra" => @other.to_s})
+      failure = command("resolve", write("extra-recipe.json", record), "--inputs", extra_bindings, status: 1)
+      error = JSON.parse(failure.stderr)
+      assert_equal("invalid-request", error["code"])
+      assert_equal("/inputs/extra", error["location"])
     end
 
     private

@@ -193,11 +193,11 @@ test "validation charges each input and the reopened result to the same budget" 
     let budget = Budget { locators: 12 }
     assert validate(doc, mut json, mut budget)?
     assert budget.locators == 0
-    assert budget.visits == 65_532
+    assert budget.visits == 65_533
     assert budget.bytes < PIPELINE_LIMIT - json.raw().len()
     let .Err(error) = try validate(doc, mut json, mut budget) else { assert false; return }
     assert error.code == "limit-exceeded"
-    let restricted = Budget { visits: 3 }
+    let restricted = Budget { visits: 2 }
     let .Err(visits) = try validate(doc, mut json, mut restricted) else { assert false; return }
     assert visits.code == "limit-exceeded"
 }
@@ -342,4 +342,93 @@ test "capture and inspection share the Form visit budget" {
     assert content.frames.len() == 1 && budget.visits == 0
     let .Err(error) = try inspect_page(mut page, mut budget) else { assert false; return }
     assert error.code == "limit-exceeded"
+}
+
+test "json parser enforces depth limits and restricts cover size slot" {
+    let json = std.json.Doc.new()
+    for depth in [33u64, 129] {
+        let nested = std.text.Builder.new()
+        for _ in 0..depth { nested.push_str("[") }
+        for _ in 0..depth { nested.push_str("]") }
+        let .Err(error) = try parse(mut json, std.bytes.of_str(nested.finish()).view_of(), "request", 4096) else { assert false; return }
+        assert error.code == "limit-exceeded"
+    }
+    let big = std.text.Builder.new()
+    big.push_str(r#"{"cover":""#)
+    for _ in 0..4100 { big.push_str("a") }
+    big.push_str(r#""}"#)
+    assert (try parse(mut json, std.bytes.of_str(big.finish()).view_of(), "request", 4096, true)) is .Err(_)
+}
+
+test "recipe publication compat rejects non-integer floats and reports top-level pointers" {
+    for raw in [
+        r#"{"version":1,"inputs":{"b":{"publication":{"id":"p","compat":9007199254740991.4}}},"sources":{},"parts":[]}"#,
+        r#"{"version":1,"inputs":{"b":{"publication":{"id":"p","compat":1.00000000000000005}}},"sources":{},"parts":[]}"#,
+        r#"{"version":1,"inputs":{"b":{"publication":{"id":"p","compat":0.99999999999999999}}},"sources":{},"parts":[]}"#,
+        r#"{"version":1,"inputs":{"b":{"x":1e999}},"sources":{},"parts":[]}"#,
+    ] {
+        assert (try recipe_inputs(raw)) is .Err(_)
+    }
+    let .Err(v) = try recipe_inputs(r#"{"version":2,"inputs":{},"sources":{},"parts":[]}"#) else { assert false; return }
+    assert v.location == "/version"
+    let .Err(i) = try recipe_inputs(r#"{"version":1,"inputs":[],"sources":{},"parts":[]}"#) else { assert false; return }
+    assert i.location == "/inputs"
+    let .Err(s) = try recipe_inputs(r#"{"version":1,"inputs":{},"sources":[],"parts":[]}"#) else { assert false; return }
+    assert s.location == "/sources"
+}
+
+test "compose_bound charges validation once per input instance and lost publication requires review" {
+    let source = prepared_sheet()?
+    defer source.close()
+    let draft = source.draft()?
+    let files = draft.attachments()
+    let raw = r#"{"version":1,"publication":{"id":"pub","compat":1},"pages":[{"name":"Practice"},{}],"targets":{"t":["r"]},"regions":{"r":{"page":0,"marker":"Row","records":[{"path":[],"marker":"Ink","baseline":"b","fill":"latent"}]}},"baselines":{"b":{"paint":"S","width":"+.2","stroke":{"operator":"G","operands":["0"]},"fill":{"operator":"g","operands":["0"]},"strokeOpacity":"1","fillOpacity":"0","display":"inline","fillRule":"evenodd"}},"parameters":{"width":{"binding":{"property":"stroke-width","targets":["t"]},"schema":{"type":"number"}},"alpha":{"binding":{"property":"fill-opacity","targets":["t"]},"schema":{"type":"number","default":0}}}}"#
+    let _ = files.replace("toji.json", std.bytes.Bytes.from_vec(std.bytes.of_str(raw)))?
+    let published = draft.finish()?
+    let inputs = [Input { id: "book", bytes: published.into_bytes() }]
+    let bound: Vec<Bound> = []
+    defer release_inputs(move bound)
+    let bad = r#"{"version":1,"inputs":{"book":{}},"sources":{"a":{"input":"book"}},"parts":[{"pages":[{"source":"a","page":99}]}]}"#
+    assert (try resolve_bound(bad, inputs, false, mut bound)) is .Err(_)
+    assert bound.len() == 0
+    let plain = prepared_sheet()?
+    let plain_sha = fingerprint(plain)
+    let plain_inputs = [Input { id: "book", bytes: plain.into_bytes() }]
+    let review_req = "{\"version\":1,\"inputs\":{\"book\":{\"sha256\":\"$plain_sha\",\"publication\":{\"id\":\"pub\",\"compat\":1}}},\"sources\":{\"a\":{\"input\":\"book\"}},\"parts\":[{\"pages\":[{\"source\":\"a\",\"page\":0}]}]}"
+    let checked = resolve_recipe(review_req, plain_inputs, true)?
+    let json = std.json.Doc.new()
+    parse(mut json, checked.checks.view_of(), "manifest", 4096)?
+    assert text(member(json.root(), "state")?)? == "review"
+    assert std.bytes.find(checked.checks.view_of(), 0, checked.checks.len(), "publication-missing") < checked.checks.len()
+    // compose_bound with changed overrides on the same bound input succeeds cleanly.
+    let ok_req = r#"{"version":1,"inputs":{"book":{}},"sources":{"a":{"input":"book","overrides":[{"id":"width","value":0.3}]}},"parts":[{"pages":[{"source":"a","page":0}]}]}"#
+    let ok_bound: Vec<Bound> = []
+    defer release_inputs(move ok_bound)
+    let resolved = resolve_bound(ok_req, inputs, true, mut ok_bound)?
+    let composed = compose_bound(resolved.plan.view_of(), inputs, ok_bound)?
+    assert composed.document.len() > 0
+}
+
+test "manifest rejects preview path error at /pages/0/preview and control chars in family profile name" {
+    let input = x.pdf.open(prepared_sheet()?.into_bytes())?
+    defer input.close()
+    let draft = input.draft()?
+    let bad_preview = r#"{"version":1,"pages":[{"preview":123},{}],"targets":{"t":["r"]},"regions":{"r":{"page":0,"marker":"Row","records":[{"path":[],"marker":"Ink","baseline":"b","fill":"latent"}]}},"baselines":{"b":{"paint":"S","width":"+.2","stroke":{"operator":"G","operands":["0"]},"fill":{"operator":"g","operands":["0"]},"strokeOpacity":"1","fillOpacity":"0","display":"inline","fillRule":"evenodd"}},"parameters":{"width":{"binding":{"property":"stroke-width","targets":["t"]},"schema":{"type":"number"}}}}"#
+    let files = draft.attachments()
+    let _ = files.replace("toji.json", std.bytes.Bytes.from_vec(std.bytes.of_str(bad_preview)))?
+    let p_doc = draft.finish()?
+    defer p_doc.close()
+    let .Err(perr) = try describe(p_doc) else { assert false; return }
+    assert perr.location == "/pages/0/preview"
+
+    let input2 = x.pdf.open(prepared_sheet()?.into_bytes())?
+    defer input2.close()
+    let draft2 = input2.draft()?
+    let bad_profile = r#"{"version":1,"pages":[{"name":"Practice"},{}],"targets":{"t":["r"]},"regions":{"r":{"page":0,"marker":"Row","records":[{"path":[],"marker":"Ink","baseline":"b","fill":"latent"}]}},"baselines":{"b":{"paint":"S","width":"+.2","stroke":{"operator":"G","operands":["0"]},"fill":{"operator":"g","operands":["0"]},"strokeOpacity":"1","fillOpacity":"0","display":"inline","fillRule":"evenodd"}},"parameters":{"width":{"binding":{"property":"stroke-width","targets":["t"]},"schema":{"type":"number"}}},"profileSets":[{"id":"s","name":"Set","family":"fam","parameters":["width"],"profiles":[{"id":"p","name":"bad\u0007name","overrides":{}}]}]}"#
+    let files2 = draft2.attachments()
+    let _ = files2.replace("toji.json", std.bytes.Bytes.from_vec(std.bytes.of_str(bad_profile)))?
+    let p_doc2 = draft2.finish()?
+    defer p_doc2.close()
+    let .Err(ferr) = try describe(p_doc2) else { assert false; return }
+    assert ferr.code == "invalid-contract"
 }

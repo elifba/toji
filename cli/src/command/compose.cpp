@@ -7,7 +7,7 @@ void compose(const Arguments& args)
     args.validate({"--inputs", "--output"});
     auto plan = read(args.input, json_limit);
     auto paths = bindings(args.options.at("--inputs"));
-    Session session;
+    auto session = make_session();
     std::size_t remaining = pdf_limit;
     for (const auto& [id, file] : paths) {
         auto bytes = read(file, remaining);

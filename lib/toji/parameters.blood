@@ -22,7 +22,12 @@ priv fn parameter(item: std.json.DocNode, mut bindings: Bindings, mut model: Man
     let name = text(member(binding, "property")?)?
     let p = property(name)?
     let schema = read_schema(member(item, "schema")?, p)?
-    if item.get("value") is .Some(value) { choice(schema, value)? }
+    let override_choices = Choices {}
+    if item.get("value") is .Some(value) {
+        choice(schema, value)?
+        select(mut override_choices, p, value)?
+    }
+    let has_value = item.get("value").is_some()
     for id in ids(member(binding, "targets")?)? {
         let .Some(cap) = bindings.targets.get_cloned(id) else { fail invalid("Unknown binding target.") }
         if !eligible(p, cap) { fail invalid("No eligible records in target.") }
@@ -32,12 +37,21 @@ priv fn parameter(item: std.json.DocNode, mut bindings: Bindings, mut model: Man
         model.bindings.insert(id.clone(), move links)
         let current = model.selected.get_cloned(id) ?? Choices {}
         if p is .Width { current.width_bound = true }
-        if item.get("value") is .Some(value) { select(mut current, p, value)? }
+        if has_value {
+            match p {
+                .Width => { current.width = override_choices.width },
+                .StrokeColor => { current.stroke = override_choices.stroke },
+                .FillColor => { current.fill = override_choices.fill },
+                .StrokeOpacity => { current.stroke_alpha = override_choices.stroke_alpha },
+                .FillOpacity => { current.fill_alpha = override_choices.fill_alpha },
+                .Display => { current.hidden = override_choices.hidden },
+            }
+        }
         model.selected.insert(id.clone(), current)
         let _ = bindings.used.insert(id.clone())
     }
     if item.get("family") is .Some(family) {
-        let identity = (label(family)?, label(member(item, "key")?)?)
+        let identity = (nonblank_id(family)?, nonblank_id(member(item, "key")?)?)
         if bindings.semantics.get_cloned(identity) is .Some(old) {
             if old != p { fail invalid("Conflicting semantic key.") }
         } else {
@@ -61,7 +75,8 @@ priv fn profiles(sets: std.json.DocNode, parameters: std.BTreeMap<str, Schema>) 
         if !used.insert(move id) { fail invalid("Duplicate profile set ID.") }
         if blank(text(member(group, "name")?)?) { fail invalid("Empty profile set name.") }
         annotations(group)?
-        if group.get("family") is .Some(family) { let _ = label(family)? }
+        let has_family = group.get("family").is_some()
+        if group.get("family") is .Some(family) { let _ = nonblank_id(family)? }
         let scope: std.BTreeSet<str> = std.BTreeSet.new()
         for key in ids(member(group, "parameters")?)? {
             if !parameters.contains(key) || !owned.insert(key.clone()) { fail invalid("Unknown or repeated profile parameter.") }
@@ -79,10 +94,14 @@ priv fn profiles(sets: std.json.DocNode, parameters: std.BTreeMap<str, Schema>) 
             if !seen.insert(move key) { fail invalid("Duplicate profile ID.") }
             let name = text(member(profile, "name")?)?
             if blank(name) { fail invalid("Empty profile name.") }
-            if group.get("family") is .Some(_) && !names.insert(move name) { fail invalid("Duplicate profile name.") }
+            if has_family {
+                identifier(name)?
+                if !names.insert(move name) { fail invalid("Duplicate profile name.") }
+            }
             annotations(profile)?
             let overrides = member(profile, "overrides")?
-            if !overrides.is_object() || (seen.len() == 1 && overrides.len() != 0) {
+            if !overrides.is_object() { fail invalid("Expected profile overrides object.") }
+            if seen.len() == 1 && overrides.len() != 0 {
                 fail invalid("First profile must restore original styles.")
             }
             let values = overrides.fields()
@@ -96,7 +115,7 @@ priv fn profiles(sets: std.json.DocNode, parameters: std.BTreeMap<str, Schema>) 
     }
 }
 
-priv fn parameters(
+pub fn parameters(
     root: std.json.DocNode, move targets: std.BTreeMap<str, Capability>, mut model: Manifest,
     complete_groups: bool = false,
 ) -> Vec<str> fails { Error } {
@@ -109,12 +128,13 @@ priv fn parameters(
     while it.next(items) is .Some(field) {
         let id = field.key_str()
         identifier(id)?
-        let definition = parameter(field.value, mut bindings, mut model, schemas.len()) catch {
+        let definition = parameter(field.value, mut bindings, mut model, model.schemas.len()) catch {
             e => {
                 let key = pointer(id)
                 fail at_manifest(move e, "/parameters/$key")
             }
         }
+        model.schemas.push(definition.clone())
         schemas.insert(move id, move definition)
     }
     if bindings.used.len() != bindings.targets.len() { fail invalid("Every target requires a parameter binding.") }

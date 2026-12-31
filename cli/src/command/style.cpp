@@ -11,7 +11,7 @@ void style(const Arguments& args)
         throw std::runtime_error("Supply exactly one of --overrides and --profile.");
     if (args.options.contains("--set") && !profile)
         throw std::runtime_error("--set requires --profile.");
-    Session document;
+    auto document = make_session();
     document.open(read(args.input, pdf_limit));
     check_interrupt();
     if (!profile) {
@@ -34,7 +34,10 @@ void style(const Arguments& args)
                         || set.at_or_null("id").as_string() == args.options.at("--set")))
                     matches.emplace_back(&set, &choice);
             }
-            available.push(Json::object({{"set", set.at_or_null("id")}, {"profiles", std::move(ids)}}));
+            auto entry = Json::object();
+            entry.set("set", set.at_or_null("id"));
+            entry.set("profiles", std::move(ids));
+            available.push(std::move(entry));
         }
     if (matches.size() != 1)
         throw std::runtime_error(

@@ -210,7 +210,7 @@ export class Inputs {
       this.output.title = plan.metadata?.title ?? ""
       this.output.cover = undefined
       if (plan.metadata) this.output.coverPage = plan.metadata.coverPage
-      schedulePreviews(installed, usage(parts), this.activeId)
+      schedulePreviews(installed, usage(parts), this.activeId, true)
       this.host.info(`Opened Recipe · ${this.output.pages.length} pages.`)
       return aligned
     } finally {

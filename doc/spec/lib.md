@@ -378,35 +378,43 @@ The WASM module has one active immutable styling document. `toji_read` opens it 
 Applying styles, resetting, extracting, and composing do not replace that active document. A host closes it before
 opening another. Callers own input buffers, borrowed only during synchronous calls.
 
-`toji_fingerprint(handle)` returns the active document's SHA-256 as 64 lowercase ASCII hexadecimal bytes through the
-result buffer. It hashes the retained original bytes without another PDF read and leaves the active document intact. The
-host can retain this value in the Recipe Input's `sha256` field. This operation follows the same handle and
-result-buffer rules.
+`toji_fingerprint(session, handle)` returns the active document's SHA-256 as 64 lowercase ASCII hexadecimal bytes
+through the shared `toji_copy` buffer. It hashes the retained original bytes without another PDF read and leaves the
+active document intact. The host can retain this value in the Recipe Input's `sha256` field. This operation follows the
+same handle and result-buffer rules.
 
-`toji_preview(handle, page)` returns PNG bytes for a zero-based physical page through `toji_result` and `toji_size`.
-Success without an image has size zero. Invalid indexes use the existing structured request error. The call retains the
-active document. Each immutable Document retains at most 16 MiB of validated PNG payloads, shared by attachment
-identity. Larger previews remain accessible through bounded decoding. Derived Documents build their own preview index
-after validation. The host copies the bytes before another operation and owns image decoding and disposal.
+`toji_preview(session, handle, page)` returns PNG bytes for a zero-based physical page through the shared `toji_copy`
+buffer. Success without an image has size zero. Invalid indexes use the existing structured request error. The call
+retains the active document. Each immutable Document retains at most 16 MiB of validated PNG payloads, shared by
+attachment identity. Larger previews remain accessible through bounded decoding. Derived Documents build their own
+preview index after validation. The host copies the bytes before another operation and owns image decoding and disposal.
 
-WASM builds use native WebAssembly exception handling instead of JavaScript exception emulation. Hosts must support the
-pinned toolchain's legacy exception instructions. Processor and host failures retain the status and result records
-below.
+The WASM module exports a Blood session API wrapped by `lib/engine/processor.mjs`. Sessions return structured processor
+(`1`) and host (`2`) status codes and error records through the shared copy buffer instead of JavaScript exception
+emulation.
 
-`toji_style(handle, overridesPointer, overridesSize, resetPointer, resetSize)` combines overrides and reset in one
-operation. Both buffers contain JSON and each has the 1 MiB request limit. Patch values take precedence over resets.
+`toji_copy(session, provenance, offset, out, len)` streams result bytes (or provenance JSON when `provenance` is true)
+from a caller-chosen offset into caller-owned memory. Passing `(0, 0)` returns the total byte length. `processor.mjs`
+streams results in bounded chunks so large outputs are copied without duplicating the full buffer inside WASM linear
+memory.
 
-`toji_input(idPointer, idSize, pdfPointer, pdfSize)` copies valid UTF-8 IDs and PDF bytes into a separate registry.
-Duplicate IDs fail. `toji_clear_inputs()` releases registered bytes. They otherwise persist until cleared or worker
-termination. `toji_compose(planPointer, planSize)` uses the native interpreter against that registry. The module can
-retain up to 32 previously validated Documents within a 128 MiB LRU cache for exact-byte reuse across Style and
-composition calls, plus the most recent completed Document across compatible calls. Failure clears both retained caches.
-Clearing the registry releases its registered bytes independently.
+`toji_style(session, handle, overridesPointer, overridesSize, resetPointer, resetSize)` combines overrides and reset in
+one operation. Both buffers contain JSON and each has the 1 MiB request limit. Patch values take precedence over resets.
 
-PDF and preview bytes use `toji_result` and `toji_size`. Provenance JSON uses `toji_provenance` and
-`toji_provenance_size`. Results belong to the module until the next operation. Both must be copied before another call,
-including cleanup. `toji_status()` distinguishes success (`0`), structured processor failure (`1`), and host failure
-(`2`). The host owns worker scheduling, cancellation, Input recovery, and downloads.
+`toji_recent_describe(session)` returns the description JSON of the most recent validated document produced by
+`toji_style`, `toji_reset`, `toji_extract`, or `toji_compose` (or the active document description on a no-op edit)
+without closing the active document handle.
+
+`toji_input(session, idPointer, idSize, pdfPointer, pdfSize)` copies valid UTF-8 IDs and PDF bytes into a separate
+registry. Duplicate IDs fail. `toji_clear_inputs(session)` releases registered bytes and bound Recipe inputs. They
+otherwise persist until cleared or session destruction. `toji_compose(session, planPointer, planSize)` uses the native
+interpreter against that registry. The session retains a single most-recent validated Document slot (`recent`) and its
+description for exact-byte reuse across calls. Failure clears `bound`, `recent`, and the recent description; Input
+updates and clearing the registry release only registered bytes and bound Recipe inputs.
+
+Results belong to the session until the next operation and are copied before another call or cleanup.
+`toji_status(session)` distinguishes success (`0`), structured processor failure (`1`), and host failure (`2`). The host
+owns worker scheduling, cancellation, Input recovery, and downloads.
 
 ### Portable Recipes
 
@@ -569,16 +577,17 @@ The resolver uses the description from each validated Document in the bindings. 
 bindings during assessment. `toji apply` reads each bound file once and shares its validated Document between resolution
 and composition. `toji resolve` and `toji align` pass PDF bytes to the resolver.
 
-`toji_reference(handle)` returns the factual Input reference through the standard result buffer.
-`toji_check_recipe_input(handle, idPointer, idSize, recipePointer, recipeSize)` returns one Input assessment. The ID
-buffer contains UTF-8 text. The Recipe buffer contains JSON. Both calls retain the active Document.
-`toji_recipe_inputs(pointer, size)` exposes unbound inspection through WASM. `toji_resolve_recipe(pointer, size, force)`
-accepts integer `0` for default rejection or `1` for explicit review acceptance. It resolves against the registered
-Inputs and returns `{ "plan": ..., "checks": {...}, "intent": {...}, "aligned": {...} }` through `toji_result` and
-`toji_size`. The response combines separately bounded records. The checks and aligned Recipe each have a 16 MiB limit.
-The Plan and style intent each have a 1 MiB limit. These operations retain the active styling document and do not
-generate PDF bytes. The host copies the result before another operation, then can pass the returned Plan to
-`toji_compose` using the same registered bytes.
+`toji_reference(session, handle)` returns the factual Input reference through the shared `toji_copy` buffer.
+`toji_check_recipe_input(session, handle, idPointer, idSize, recipePointer, recipeSize)` returns one Input assessment.
+The ID buffer contains UTF-8 text. The Recipe buffer contains JSON. Both calls retain the active Document.
+`toji_recipe_inputs(session, pointer, size)` exposes unbound inspection through WASM.
+`toji_resolve_recipe(session, pointer, size, force)` accepts integer `0` for default rejection or `1` for explicit
+review acceptance. It resolves against the registered Inputs and returns
+`{ "plan": ..., "checks": {...}, "intent": {...}, "aligned": {...} }` through the shared `toji_copy` buffer. The
+response combines separately bounded records. The checks and aligned Recipe each have a 16 MiB limit. The Plan and style
+intent each have a 1 MiB limit. These operations retain the active styling document and do not generate PDF bytes. The
+host copies the result before another operation, then can pass the returned Plan to `toji_compose` using the same
+registered bytes.
 
 Recipe JSON has a 16 MiB limit. Plan JSON retains its 1 MiB limit. Only Recipe cover strings exceed the ordinary
 4096-byte string ceiling, within their separate limit above. The Plan's Input/Input instance, aggregate Input byte,

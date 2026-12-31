@@ -5,12 +5,13 @@ priv fn describe_pages(
 ) fails { Error } {
     out.key("pages")
     out.begin_array()
-    for i in 0..count {
-        out.begin_object()
-        if labels[i] is .Some(label) { out.field_str("label", label) }
-        if pages is .Some(items) {
-            let .Some(page) = items.at(i) else { fail invalid("Missing page.") }
-            copy_members(mut out, page, "preview")?
+    if pages is .Some(items) {
+        let it = items.elems()
+        for i in 0..count {
+            out.begin_object()
+            if labels[i] is .Some(label) { out.field_str("label", label) }
+            let .Some(page) = it.next(items) else { fail invalid("Missing page.") }
+            copy_members(mut out, page, ["preview"])?
             if page.get("preview") is .Some(value) {
                 let name = text(value)?
                 let .Some(size) = model.previews.get_cloned(name) else { fail invalid("Missing preview.") }
@@ -21,8 +22,16 @@ priv fn describe_pages(
                 out.field_u64("height", size.height.to_u64())
                 out.end_object()
             }
+            out.end_object()
+            if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
         }
-        out.end_object()
+    } else {
+        for i in 0..count {
+            out.begin_object()
+            if labels[i] is .Some(label) { out.field_str("label", label) }
+            out.end_object()
+            if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
+        }
     }
     out.end_array()
 }
@@ -57,33 +66,85 @@ priv fn describe_parameters(mut out: std.json.Writer, items: std.json.DocNode, s
     }
 }
 
-pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
-    let (description, _, _) = inspect(doc, false)?
-    move description
+pub linear struct Validated {
+    pub doc: x.pdf.Document,
+    pub description: std.bytes.Bytes,
+    pub reference: Option<std.bytes.Bytes>,
+    pub prepared: bool,
+    pub previews: PreviewIndex,
+    priv manifest: std.bytes.Bytes,
+    priv model: Manifest,
+    priv load_cost: Budget,
+    priv traverse_cost: Budget,
+    priv page_costs: Vec<(u64, u64)>,
 }
 
-/// Keep validated preview payloads only for an active document.
-pub fn inspect(
-    doc: x.pdf.Document, retain_previews: bool,
-) -> (std.bytes.Bytes, bool, PreviewIndex) fails { Error } {
+pub fn release_validated(move held: Option<Validated>) {
+    if move held is .Some(active) {
+        let Validated { doc, .. } = move active
+        doc.close()
+    }
+}
+
+priv fn parse_cached_manifest(bytes: [u8]) -> std.json.Doc fails { Error } {
     let manifest = std.json.Doc.new()
-    let model = Manifest { selected: std.BTreeMap.new(), retain_previews }
-    let budget = Budget {}
-    let prepared = load_manifest(doc, mut manifest, mut model, mut budget)?
-    let draft = doc.draft() catch { e => fail pdf_error(e) }
-    let labels = draft.labels(MANIFEST_LIMIT, 4096) catch { e => fail pdf_error(e) }
+    if bytes.len() > 0 {
+        manifest.parse_bytes_into_with(bytes, std.json.ParseOptions { max_depth: 32, surrogates: .Reject }) catch {
+            _ => fail invalid("Invalid cached manifest.")
+        }
+    }
+    move manifest
+}
+
+pub fn validated_reference(mut active: Validated) -> std.bytes.Bytes fails { Error } {
+    if active.reference is .Some(bytes) { return bytes.clone() }
+    let manifest = parse_cached_manifest(active.manifest.view_of())?
+    let count = active.doc.pages().len()
+    let page_index = PageIndex { count }
+    let ref_out = object_writer()
+    let current = reference(active.doc, manifest, mut page_index)?
+    write_reference(mut ref_out, current)?
+    ref_out.end_object()
+    let bytes = ref_out.finish_bytes()
+    active.reference = .Some(bytes.clone())
+    move bytes
+}
+
+priv fn describe_body(
+    doc: x.pdf.Document, retain_previews: bool, expected_prepared: Option<bool>, mut budget: Budget,
+    compute_ref: bool,
+) -> (std.bytes.Bytes, Option<std.bytes.Bytes>, bool, PreviewIndex, std.bytes.Bytes, Manifest, Budget, Budget, Vec<(u64, u64)>) fails { Error } {
+    let start = budget
+    let manifest = std.json.Doc.new()
+    let model = Manifest {}
+    let preview_out: Option<PreviewIndex> = if retain_previews { .Some(PreviewIndex {}) } else { .None }
+    let prepared = load_manifest(doc, mut manifest, mut model, mut budget, mut preview_out)?
+    if expected_prepared is .Some(expected) && prepared != expected {
+        fail invalid("Unexpected output manifest state.")
+    }
+    let load_cost = diff_budget(start, budget)
+    let before_traverse = budget
     let count = doc.pages().len()
+    let page_costs: Vec<(u64, u64)> = []
     let out = std.json.Writer.new()
     out.begin_object()
     out.field_u64("version", 1)
     out.field_u64("pageCount", count)
     let pages: Option<std.json.DocNode> = if prepared { manifest.root().get("pages") } else { .None }
-    describe_pages(mut out, count, labels, pages, model)?
+    let summaries: Vec<Summary> = if model.pages.len() != 0 {
+        let draft = doc.draft() catch { e => fail pdf_error(e) }
+        let doc_labels = draft.labels(MANIFEST_LIMIT, 4096) catch { e => fail pdf_error(e) }
+        describe_pages(mut out, count, doc_labels, pages, model)?
+        let changes = changeset()
+        traverse_opts(doc, mut draft, model, mut changes, manifest.root(), mut budget, true, false, false, .None, [], true, mut page_costs)?
+    } else {
+        let labels = doc.labels(MANIFEST_LIMIT, 4096) catch { e => fail pdf_error(e) }
+        describe_pages(mut out, count, labels, pages, model)?
+        []
+    }
     out.key("parameters")
     out.begin_object()
-    if prepared {
-        let changes = changeset()
-        let summaries = traverse(doc, mut draft, model, mut changes, manifest.root(), mut budget)?
+    if model.pages.len() != 0 {
         describe_parameters(mut out, member(manifest.root(), "parameters")?, summaries)?
     }
     out.end_object()
@@ -97,6 +158,56 @@ pub fn inspect(
     }
     out.end_object()
     if out.len() > MANIFEST_LIMIT { fail limit("Description exceeds 16 MiB.") }
-    let Manifest { index, .. } = move model
-    (out.finish_bytes(), prepared, move index)
+    let traverse_cost = diff_budget(before_traverse, budget)
+    let ref_bytes: Option<std.bytes.Bytes> = if compute_ref {
+        let page_index = PageIndex { count }
+        let ref_out = object_writer()
+        let current = reference(doc, manifest, mut page_index)?
+        write_reference(mut ref_out, current)?
+        ref_out.end_object()
+        .Some(ref_out.finish_bytes())
+    } else { .None }
+    let manifest_bytes = if manifest.is_empty() {
+        std.bytes.Bytes.new()
+    } else {
+        std.bytes.Bytes.from_vec(manifest.raw().to_vec())
+    }
+    let index = match move preview_out {
+        .Some(collected) => move collected,
+        .None => PreviewIndex {},
+    }
+    (out.finish_bytes(), move ref_bytes, prepared, move index, move manifest_bytes, move model, load_cost, traverse_cost, move page_costs)
+}
+
+priv fn build_validated(
+    move doc: x.pdf.Document, retain_previews: bool, expected_prepared: Option<bool>, mut budget: Budget,
+) -> Validated fails { Error } {
+    errdefer doc.close()
+    let (description, ref_bytes, prepared, index, manifest_bytes, model, load_cost, traverse_cost, page_costs) =
+        describe_body(doc, retain_previews, expected_prepared, mut budget, false)?
+    Validated {
+        doc: move doc, description: move description, reference: move ref_bytes, prepared, previews: move index,
+        manifest: move manifest_bytes, model: move model, load_cost, traverse_cost, page_costs: move page_costs,
+    }
+}
+
+pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
+    let (description, _, _, _) = inspect(doc, false)?
+    move description
+}
+
+pub fn inspect_validated(move doc: x.pdf.Document, retain_previews: bool) -> Validated fails { Error } {
+    let budget = Budget {}
+    build_validated(move doc, retain_previews, .None, mut budget)?
+}
+
+/// Keep validated preview payloads and reference metadata only for an active document.
+pub fn inspect(
+    doc: x.pdf.Document, retain_previews: bool,
+) -> (std.bytes.Bytes, std.bytes.Bytes, bool, PreviewIndex) fails { Error } {
+    let budget = Budget {}
+    let (description, ref_bytes, prepared, index, _, _, _, _, _) =
+        describe_body(doc, retain_previews, .None, mut budget, retain_previews)?
+    let refs = match move ref_bytes { .Some(b) => move b, .None => std.bytes.Bytes.new() }
+    (move description, move refs, prepared, move index)
 }

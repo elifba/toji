@@ -273,7 +273,7 @@
       void tick().then(() => document.querySelector<HTMLInputElement>("#workspace input[type=file]")?.focus())
     info(`Removed Input · ${input.name}. Existing Blanks retain their dimensions.`)
   }
-  function changeStyle(id: string, text: string) {
+  function changeStyle(id: string, text: string, immediate = false) {
     if (!active) return
     const entry = active.input.description.parameters[id]
     const { state, error: invalid } = editStyle(entry, id, text, active)
@@ -281,6 +281,7 @@
       { ...active, ...state },
       invalid ? undefined : `Updated ${entry.parameter.schema.title ?? id}.`,
       invalid ? [] : [id],
+      immediate,
     )
     const title = entry.parameter.schema.title ?? id
     if (invalid) error(`Invalid value for ${title}. ${invalid}`)
@@ -297,6 +298,7 @@
         ? `Restored ${active.input.description.parameters[id].parameter.schema.title ?? id} to the original style.`
         : "Restored all original styles.",
       id ? [id] : [...new Set([...Object.keys(active.overrides), ...Object.keys(active.drafts)])],
+      true,
     )
   }
   function changeProfile(setId: string, profileId: string) {
@@ -319,10 +321,10 @@
       if (next !== source) affected.push(next)
       return next
     })
-    schedulePreviews(affected, counts, active.id)
+    schedulePreviews(affected, counts, active.id, true)
     info(`Applied ${profile.name} profile${affected.length > 1 ? ` to ${affected.length} files` : ""}.`)
   }
-  function choices(source: Source, text?: string, ids: string[] = []) {
+  function choices(source: Source, text?: string, ids: string[] = [], immediate = false) {
     const original = active!
     let skipped = 0
     const affected: Source[] = []
@@ -344,7 +346,7 @@
       affected.push(next)
       return next
     })
-    schedulePreviews(affected, counts, original.id)
+    schedulePreviews(affected, counts, original.id, immediate)
     if (text)
       info(
         `${text}${skipped ? ` Kept ${skipped} incompatible or different parameter${skipped === 1 ? "" : "s"}.` : ""}`,
@@ -352,7 +354,7 @@
   }
   function schedule(id: string) {
     const source = sources.find((item) => item.id === id)
-    if (source) source.preview.schedule(source, counts)
+    if (source) source.preview.schedule(source, counts, false, true)
   }
   function exportSnapshot(): Snapshot {
     if (downloadError) throw new Error(downloadError)

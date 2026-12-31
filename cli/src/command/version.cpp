@@ -11,8 +11,11 @@
 namespace toji::cli {
 void version()
 {
-    auto info = Json::object({{"version", Json::string(TOJI_VERSION)}, {"contract", Json::integer(1)},
-        {"blood", Json::string(TOJI_BLOOD_VERSION)}, {"veinSha256", Json::string(TOJI_VEIN_SHA256)}});
+    auto info = Json::object();
+    info.set("version", Json::string(TOJI_VERSION));
+    info.set("contract", Json::integer(1));
+    info.set("blood", Json::string(TOJI_BLOOD_VERSION));
+    info.set("veinSha256", Json::string(TOJI_VEIN_SHA256));
 #ifdef TOJI_HAS_IMPRINTER
     auto rsvg = std::to_string(rsvg_major_version) + '.' + std::to_string(rsvg_minor_version) + '.'
         + std::to_string(rsvg_micro_version);

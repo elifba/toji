@@ -80,6 +80,9 @@ jobs:
       - name: Check C++ and Blood sources
         if: inputs.preset == 'native'
         run: make format-check lint test-blood
+      - name: Build and check core CLI without Imprinter
+        if: inputs.preset == 'native'
+        run: make TOJI_IMPRINTER=OFF -j4 test-native
       - name: Build WASM and check native parity
         if: inputs.preset == 'native'
         run: make test-wasm

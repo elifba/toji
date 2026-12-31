@@ -1,7 +1,6 @@
 #ifndef TOJI_PROCESSOR_HH
 #define TOJI_PROCESSOR_HH
 
-#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -9,9 +8,6 @@
 
 namespace toji {
 namespace detail {
-    using Matrix = std::array<double, 6>;
-    inline constexpr Matrix identity {1, 0, 0, 1, 0, 0};
-    Matrix multiply(const Matrix&, const Matrix&);
     [[noreturn]] void fail(std::string_view, std::string_view code = "invalid-contract");
     inline void require(bool ok, std::string_view message, std::string_view code = "invalid-contract")
     {
@@ -30,12 +26,19 @@ class Error : public std::runtime_error {
 public:
     Error(const std::string& code, const std::string& message, const std::string& source = {},
         const std::string& location = {}, const std::string& details = {});
+    static Error from_record(
+        std::string code, const std::string& message, std::string source, std::string location, std::string raw_record);
     const std::string& code() const { return code_; }
     const std::string& source() const { return source_; }
+    const std::string& location() const { return location_; }
     const std::string& json() const { return record; }
 
 private:
-    std::string code_, source_;
+    struct RawTag { };
+    Error(RawTag, std::string code, const std::string& message, std::string source, std::string location,
+        std::string raw_record);
+
+    std::string code_, source_, location_;
     std::string record;
 };
 }

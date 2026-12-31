@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -22,6 +23,133 @@ void check_interrupt()
     if (interrupted)
         throw Interrupt();
 }
+
+Session make_session() { return Session(check_interrupt); }
+
+std::string pointer(std::string_view key)
+{
+    std::string result;
+    result.reserve(key.size());
+    for (const char c : key) {
+        if (c == '~')
+            result += "~0";
+        else if (c == '/')
+            result += "~1";
+        else
+            result.push_back(c);
+    }
+    return result;
+}
+
+namespace {
+    std::optional<std::uint32_t> decode_utf8(std::string_view input, std::size_t& pos)
+    {
+        const auto lead = static_cast<unsigned char>(input[pos]);
+        std::uint32_t cp = 0;
+        std::size_t need = 0;
+        if ((lead & 0xe0U) == 0xc0U) {
+            cp = lead & 0x1fU;
+            need = 1;
+        } else if ((lead & 0xf0U) == 0xe0U) {
+            cp = lead & 0x0fU;
+            need = 2;
+        } else if ((lead & 0xf8U) == 0xf0U) {
+            cp = lead & 0x07U;
+            need = 3;
+        } else {
+            return std::nullopt;
+        }
+        if (input.size() - pos <= need)
+            return std::nullopt;
+        for (std::size_t k = 1; k <= need; ++k) {
+            const auto cont = static_cast<unsigned char>(input[pos + k]);
+            if ((cont & 0xc0U) != 0x80U)
+                return std::nullopt;
+            cp = (cp << 6U) | (cont & 0x3fU);
+        }
+        const std::uint32_t min_cp = need == 1 ? 0x80U : (need == 2 ? 0x800U : 0x10000U);
+        if (cp < min_cp || cp > 0x10ffffU || (cp >= 0xd800U && cp <= 0xdfffU))
+            return std::nullopt;
+        pos += 1 + need;
+        return cp;
+    }
+
+    [[noreturn]] void throw_open_error(int err, const char* what)
+    {
+        check_interrupt();
+        if (err == ELOOP)
+            throw std::runtime_error(std::string(what) + " must not follow symlinks.");
+        if (err == ENOENT)
+            throw std::runtime_error(std::string(what) + " does not exist.");
+        if (err == ENOTDIR)
+            throw std::runtime_error(std::string(what) + " is not a directory.");
+        if (err == EACCES)
+            throw std::runtime_error(std::string("Permission denied opening ") + what + ".");
+        throw std::runtime_error(std::string("Cannot open ") + what + ".");
+    }
+
+    int open_retry(const char* path, int flags, const char* what)
+    {
+        for (;;) {
+            check_interrupt();
+            const int fd = ::open(path, flags);
+            if (fd >= 0)
+                return fd;
+            if (errno == EINTR)
+                continue;
+            throw_open_error(errno, what);
+        }
+    }
+
+    int openat_retry(int dirfd, const char* path, int flags, const char* what)
+    {
+        for (;;) {
+            check_interrupt();
+            const int fd = ::openat(dirfd, path, flags);
+            if (fd >= 0)
+                return fd;
+            if (errno == EINTR)
+                continue;
+            throw_open_error(errno, what);
+        }
+    }
+
+    class Descriptor {
+    public:
+        explicit Descriptor(int value) noexcept
+            : value(value)
+        {
+        }
+        Descriptor(const Descriptor&) = delete;
+        Descriptor& operator=(const Descriptor&) = delete;
+        ~Descriptor()
+        {
+            if (value >= 0)
+                close(value);
+        }
+        int value;
+    };
+}
+
+void identifier(const std::string& text, std::string_view code)
+{
+    detail::require(text.size() <= 4096, "JSON string exceeds 4096 bytes.", "limit-exceeded");
+    detail::require(!text.empty(), "An ID must not be empty.", code);
+    std::size_t position = 0;
+    while (position < text.size()) {
+        const auto byte = static_cast<unsigned char>(text[position]);
+        if (byte < 0x80U) {
+            detail::require(byte >= 32U && byte != 127U, "An ID contains a control character.", code);
+            ++position;
+            continue;
+        }
+        const auto cp = decode_utf8(text, position);
+        if (!cp)
+            detail::fail("Invalid Unicode.", code);
+        detail::require(*cp > 159U, "An ID contains a control character.", code);
+    }
+}
+
 std::string read(const std::string& path, std::size_t limit)
 {
     if (path.find('\0') != path.npos)
@@ -56,32 +184,16 @@ std::string read(const std::string& path, std::size_t limit)
         throw std::runtime_error("Cannot read input " + json::quote(path) + ".");
     return result;
 }
-namespace {
-    class Descriptor {
-    public:
-        explicit Descriptor(int value)
-            : value(value)
-        {
-            if (value < 0) {
-                check_interrupt();
-                throw std::runtime_error("Cannot open recipe root or Input without following symlinks.");
-            }
-        }
-        Descriptor(const Descriptor&) = delete;
-        Descriptor& operator=(const Descriptor&) = delete;
-        ~Descriptor() { close(value); }
-        int value;
-    };
-}
+
 std::map<std::string, std::string> bindings(const std::string& path)
 {
-    auto parsed = detail::request_at("", [&] { return json::parse(read(path, json_limit), "request", json_limit); });
-    const auto& definitions = detail::request_at("", [&] { return parsed.as_object(); });
+    auto parsed = request_at("", [&] { return json::parse(read(path, json_limit), "request", json_limit); });
+    const auto& definitions = request_at("", [&] { return parsed.as_object(); });
     detail::require(definitions.size() <= input_limit, "Inputs exceed 32.", "limit-exceeded");
     std::map<std::string, std::string> result;
     for (const auto& [id, value] : definitions) {
-        auto file = detail::request_at("/" + detail::pointer(id), [&] {
-            detail::identifier(id, "invalid-request");
+        auto file = request_at("/" + pointer(id), [&] {
+            identifier(id, "invalid-request");
             return value.as_string();
         });
         if (file == "-")
@@ -90,8 +202,10 @@ std::map<std::string, std::string> bindings(const std::string& path)
     }
     return result;
 }
+
 std::string read_at(const std::string& root, const std::string& file, std::size_t limit)
 {
+    check_interrupt();
     if (root.find('\0') != root.npos || file.find('\0') != file.npos)
         throw std::runtime_error("Input path contains a null byte.");
     auto path = std::filesystem::path(file);
@@ -108,12 +222,14 @@ std::string read_at(const std::string& root, const std::string& file, std::size_
         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (suffix != ".pdf")
         path += ".pdf";
-    Descriptor directory(open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    Descriptor directory(open_retry(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC, "recipe root"));
     for (const auto& component : directory_path) {
-        Descriptor next(openat(directory.value, component.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        Descriptor next(openat_retry(
+            directory.value, component.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, "recipe directory"));
         std::swap(directory.value, next.value);
     }
-    Descriptor input(openat(directory.value, path.filename().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    Descriptor input(openat_retry(
+        directory.value, path.filename().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, "recipe Input"));
     struct stat info {};
     if (fstat(input.value, &info) != 0 || !S_ISREG(info.st_mode))
         throw std::runtime_error("Recipe Inputs must be regular files.");
@@ -140,12 +256,14 @@ std::string read_at(const std::string& root, const std::string& file, std::size_
     check_interrupt();
     return result;
 }
+
 void check_directory(const std::string& root)
 {
     if (root.empty() || root.find('\0') != root.npos)
         throw std::runtime_error("Recipe root must be an existing directory.");
-    Descriptor directory(open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    Descriptor directory(open_retry(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC, "recipe root"));
 }
+
 static bool valid_output_path(const std::string& path)
 {
     if (path.empty() || path == "-")
@@ -153,6 +271,7 @@ static bool valid_output_path(const std::string& path)
     auto filename = std::filesystem::path(path).filename();
     return !filename.empty() && filename != "." && filename != "..";
 }
+
 // POSIX no-clobber installation: the result appears only after a complete write.
 class Output {
 public:
@@ -227,6 +346,7 @@ void install(const std::string& path, const std::string& bytes, std::string_view
 {
     Output(path).install(bytes, suffix);
 }
+
 void signals()
 {
     struct sigaction action = {};
@@ -238,6 +358,7 @@ void signals()
     if (sigaction(SIGPIPE, &action, nullptr) != 0)
         throw std::runtime_error("Cannot install stdout failure handler.");
 }
+
 void Arguments::validate(
     std::initializer_list<std::string_view> required, std::initializer_list<std::string_view> optional) const
 {
@@ -261,6 +382,7 @@ void Arguments::validate(
     if (stdin_count > 1)
         throw std::runtime_error("Only one input can use stdin.");
 }
+
 void changed(const Arguments& args, const std::string& pdf)
 {
     install(args.options.at("--output"), pdf);

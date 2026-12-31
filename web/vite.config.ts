@@ -72,31 +72,41 @@ function prepare() {
   for (const name of ["toji.txt", "blood.txt", "blood-notices.md", "unicode.txt", "lexer.txt"])
     if (!existsSync(`${wasm}/notices/${name}`) || !statSync(`${wasm}/notices/${name}`).isFile())
       throw new Error(`Toji package license notice is required: ${name}`)
-  const loader = files.get("processor.mjs")!.toString("utf8")
+  let exported: Set<string>
+  try {
+    const compiled = new WebAssembly.Module(new Uint8Array(files.get("processor.wasm")!))
+    exported = new Set(WebAssembly.Module.exports(compiled).map((entry) => entry.name))
+  } catch (error) {
+    throw new Error(
+      `Toji WASM package contains an invalid processor.wasm: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
   for (const name of [
-    "_toji_input",
-    "_toji_clear_inputs",
-    "_toji_compose",
-    "_toji_recipe_inputs",
-    "_toji_resolve_recipe",
-    "_toji_provenance",
-    "_toji_provenance_size",
-    "_toji_read",
-    "_toji_describe",
-    "_toji_reset",
-    "_toji_extract",
-    "_toji_close",
-    "_toji_result",
-    "_toji_size",
-    "_toji_status",
-    "_toji_reference",
-    "_toji_check_recipe_input",
-    "_toji_style",
-    "_toji_fingerprint",
-    "_toji_preview",
+    "memory",
+    "blood_alloc",
+    "blood_free",
+    "toji_create",
+    "toji_destroy",
+    "toji_status",
+    "toji_copy",
+    "toji_read",
+    "toji_close",
+    "toji_describe",
+    "toji_recent_describe",
+    "toji_preview",
+    "toji_style",
+    "toji_reset",
+    "toji_extract",
+    "toji_fingerprint",
+    "toji_reference",
+    "toji_input",
+    "toji_clear_inputs",
+    "toji_compose",
+    "toji_recipe_inputs",
+    "toji_check_recipe_input",
+    "toji_resolve_recipe",
   ])
-    if (!new RegExp(`\\b${name}\\b`).test(loader))
-      throw new Error(`Toji WASM package is missing ${name}. Rebuild the package.`)
+    if (!exported.has(name)) throw new Error(`Toji WASM package is missing ${name}. Rebuild the package.`)
   const contents = new Map<string, Buffer>()
   function collect(source: string, destination: string) {
     if (statSync(source).isDirectory()) {
@@ -162,9 +172,10 @@ function prepare() {
   }
   for (const path of (readdirSync(assets, { recursive: true }) as string[]).toSorted((a, b) => b.length - a.length)) {
     const file = resolve(assets, path)
+    if (!existsSync(file)) continue
     if (statSync(file).isDirectory()) {
-      if (!readdirSync(file).length) rmSync(file, { recursive: true })
-    } else if (!contents.has(path)) rmSync(file)
+      if (!readdirSync(file).length) rmSync(file, { recursive: true, force: true })
+    } else if (!contents.has(path)) rmSync(file, { force: true })
   }
   return assets
 }

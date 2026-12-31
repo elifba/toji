@@ -24,19 +24,19 @@ static void recipe(const Arguments& args, const std::string& operation)
     if (mapped && args.options.contains("--root"))
         throw std::runtime_error("Use --inputs for explicit bindings or --root for filename lookup.");
     auto recipe = read(args.input, recipe_limit);
-    Session session;
+    auto session = make_session();
     const auto parsed_definitions = json::parse_trusted(session.recipe_inputs(recipe));
     const auto& definitions = parsed_definitions.as_object();
     std::map<std::string, std::string> paths;
     if (mapped) {
         paths = bindings(args.options.at("--inputs"));
-        detail::request_at("/inputs",
-            [&] { detail::require(paths.size() == definitions.size(), "Recipe Input bindings do not match."); });
         for (const auto& [id, path] : paths) {
             (void)path;
-            detail::request_at("/inputs/" + detail::pointer(id),
+            request_at("/inputs/" + pointer(id),
                 [&] { detail::require(definitions.contains(id), "Unknown Recipe Input binding."); });
         }
+        request_at("/inputs",
+            [&] { detail::require(paths.size() == definitions.size(), "Recipe Input bindings do not match."); });
     }
     auto root = args.options.contains("--root") ? args.options.at("--root") : ".";
     if (args.options.contains("--root"))
@@ -52,16 +52,22 @@ static void recipe(const Arguments& args, const std::string& operation)
         } catch (const Interrupt&) {
             throw;
         } catch (const Error& error) {
-            auto location = "/inputs/" + detail::pointer(id);
-            auto reported = error.source().empty() ? Error(error.code(), error.what(), "request", location) : error;
+            auto location = "/inputs/" + pointer(id);
+            const bool normalize = error.source().empty() || error.location().empty();
+            auto reported = normalize ? Error(error.code(), error.what(), "request", location) : error;
             auto checks = Json::array();
             auto diagnostics = Json::array();
             diagnostics.push(json::parse_trusted(reported.json()));
-            checks.push(Json::object({{"input", Json::string(id)}, {"state", Json::string("error")},
-                {"diagnostics", std::move(diagnostics)}}));
-            throw Error(reported.code(), reported.what(), "request", location,
-                json::encode(
-                    Json::object({{"state", Json::string("error")}, {"inputs", std::move(checks)}}), recipe_limit));
+            auto entry = Json::object();
+            entry.set("input", Json::string(id));
+            entry.set("state", Json::string("error"));
+            entry.set("diagnostics", std::move(diagnostics));
+            checks.push(std::move(entry));
+            auto report = Json::object();
+            report.set("state", Json::string("error"));
+            report.set("inputs", std::move(checks));
+            throw Error(reported.code(), reported.what(), reported.source(), reported.location(),
+                json::encode(report, recipe_limit));
         } catch (const std::exception& error) {
             throw std::runtime_error(
                 "Cannot bind Recipe Input " + json::quote(id) + " from " + json::quote(file) + ": " + error.what());

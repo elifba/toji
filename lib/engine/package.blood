@@ -15,6 +15,7 @@ Package {
             "toji_style",
             "toji_reset",
             "toji_describe",
+            "toji_recent_describe",
             "toji_preview",
             "toji_extract",
             "toji_fingerprint",

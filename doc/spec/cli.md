@@ -37,7 +37,7 @@ paint. `verify` requires a Toji manifest and also accepts page metadata without 
 ordinary-PDF fallback. Version output includes software `version`, integer `contract`, and dependency versions. The
 `blood` field identifies the pinned toolchain. The `veinSha256` field identifies the Vein sources and dependency lock
 used for the build. Imprinter-enabled builds include `imprint` in help output and the SVG runtime library versions in
-version output. Builds configured with `-DTOJI_IMPRINTER=OFF` omit them and reject `imprint` with exit code 2.
+version output. Builds configured with `TOJI_IMPRINTER=OFF` omit them and reject `imprint` with exit code 2.
 
 `verify` assesses one PDF's contract and supported contexts without changing it. It does not establish preservation
 against an earlier PDF. Independent input/output comparisons establish preservation. A processor failure produces

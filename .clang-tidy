@@ -4,5 +4,3 @@ Checks: >-
   cppcoreguidelines-slicing
 WarningsAsErrors: "*"
 HeaderFilterRegex: "(^|/)(lib|cli)/.*"
-CheckOptions:
-  performance-unnecessary-value-param.AllowedTypes: "JSON;QPDFObjectHandle;Object"

@@ -1,68 +1,44 @@
 namespace toji
 
-priv fn member(object: std.json.DocNode, key: str) -> std.json.DocNode from { object } fails { Error } {
-    let .Some(child) = object.get(key) else { fail invalid("Missing $key.") }
-    child
+pub struct Manifest {
+    priv previews: std.BTreeMap<str, Dimensions> = std.BTreeMap.new(),
+    priv bindings: std.BTreeMap<str, Vec<(u64, Property)>> = std.BTreeMap.new(),
+    priv ids: Vec<str> = [],
+    priv selected: std.BTreeMap<str, Choices> = std.BTreeMap.new(),
+    priv schemas: Vec<Schema> = [],
+    priv pages: Vec<Vec<Area>> = [],
+    priv bases: Vec<Baseline> = [],
+    priv record_sets: Vec<Vec<SharedLocator>> = [],
+    priv attachment_names: Vec<str> = [],
 }
 
-priv fn fields(object: std.json.DocNode, required: [str], optional: [str] = []) fails { Error } {
-    if !object.is_object() { fail invalid("Expected an object.") }
-    for key in required {
-        if object.get(key) is .None { fail invalid("Missing $key.") }
-    }
-    if object.len() == required.len() { return }
-    let it = object.fields()
-    while it.next(object) is .Some(field) {
-        let known = for key in required { if field.key_eq(key) { break true } } else { false }
-        if known { continue }
-        let extra = for key in optional { if field.key_eq(key) { break true } } else { false }
-        if !extra { fail invalid("Unknown field.") }
-    }
+pub fn Manifest.new() -> Manifest {
+    Manifest {}
 }
 
-priv fn text(value: std.json.DocNode) -> str fails { Error } {
-    let .Some(s) = value.as_str() else { fail invalid("Expected a string.") }
-    move s
+pub fn Manifest.selected_choices(model: Manifest, target: str) -> Option<Choices> {
+    model.selected.get_cloned(target)
 }
 
-priv fn blank(s: str) -> bool {
-    for c: u32 in s.chars() {
-        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(std.text.Char(c))) { return false }
-    }
-    true
+pub fn Manifest.schema_at(model: Manifest, index: u64) -> Schema {
+    model.schemas[index].clone()
 }
 
-priv fn identifier(s: str) fails { Error } {
-    if s.len() == 0 { fail invalid("An ID must not be empty.") }
-    for c: u32 in s.chars() {
-        if c < 32 || (c >= 127 && c <= 159) { fail invalid("An ID contains a control character.") }
-    }
+pub fn Manifest.schema_count(model: Manifest) -> u64 {
+    model.schemas.len()
 }
 
-priv fn label(value: std.json.DocNode) -> str fails { Error } {
-    let s = text(value)?
-    identifier(s)?
-    if blank(s) { fail invalid("Expected nonblank page text.") }
-    move s
-}
-
-priv fn page_metadata(page: std.json.DocNode) fails { Error } {
+pub fn page_metadata(page: std.json.DocNode) fails { Error } {
     fields(page, [], ["name", "tags", "preview"])?
-    if page.get("name") is .Some(name) { let _ = label(name)? }
+    if page.get("name") is .Some(name) { let _ = nonblank_id(name)? }
     if page.get("tags") is .Some(tags) {
         if !tags.is_array() { fail invalid("Expected an array of tags.") }
         let seen: std.BTreeSet<str> = std.BTreeSet.new()
         let it = tags.elems()
         while it.next(tags) is .Some(tag) {
-            if !seen.insert(label(tag)?) { fail invalid("Duplicate page tag.") }
+            if !seen.insert(nonblank_id(tag)?) { fail invalid("Duplicate page tag.") }
         }
     }
-}
-
-priv fn at_manifest(move error: Error, move location: str) -> Error {
-    error.source = "manifest"
-    error.location = move location
-    move error
 }
 
 priv fn read_preview(
@@ -76,37 +52,42 @@ priv fn read_preview(
 
 priv fn validate_pages(
     pages: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64,
-    mut model: Manifest,
+    mut model: Manifest, mut preview_out: Option<PreviewIndex>,
 ) -> bool fails { Error } {
     if !pages.is_array() || pages.len() != count { fail invalid("Wrong number of page records.") }
     let annotated = false
-    let retention = if model.retain_previews { 16 * 1024 * 1024u64 } else { 0u64 }
+    let retain = preview_out.is_some()
+    let retention = if retain { 16 * 1024 * 1024u64 } else { 0u64 }
+    let collected = PreviewIndex {}
     let i = 0u64
     let it = pages.elems()
     while it.next(pages) is .Some(page) {
         page_metadata(page) catch { e => fail at_manifest(move e, "/pages/$i") }
         if page.len() != 0 { annotated = true }
         if page.get("preview") is .Some(value) {
-            let name = label(value) catch { e => fail at_manifest(move e, "/pages/$i") }
-            if model.retain_previews { model.index.names.insert(i, name.clone()) }
+            let name = text(value) catch { e => fail at_manifest(move e, "/pages/$i/preview") }
+            identifier(name) catch { e => fail at_manifest(move e, "/pages/$i/preview") }
+            if retain { collected.names.insert(i, name.clone()) }
             if model.previews.get_view(name) is .None {
                 let (dimensions, image) = read_preview(files, name, mut remaining) catch {
                     e => fail at_manifest(move e, "/pages/$i/preview")
                 }
                 if image.len() <= retention {
                     retention -= image.len()
-                    model.index.images.insert(name.clone(), move image)
+                    if retain { collected.images.insert(name.clone(), move image) }
                 }
                 model.previews.insert(move name, dimensions)
             }
         }
         i += 1
     }
+    if retain { preview_out = .Some(move collected) }
     annotated
 }
 
 priv fn check_manifest(
     root: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut budget: Budget, mut model: Manifest,
+    mut preview_out: Option<PreviewIndex>,
 ) fails { Error } {
     fields(root, ["version", "pages", "regions", "baselines", "targets", "parameters"],
         ["groups", "recordSets", "profileSets", "publication"])?
@@ -116,7 +97,7 @@ priv fn check_manifest(
     if root.get("publication") is .Some(item) {
         publication(item) catch { e => fail at_manifest(move e, "/publication") }
     }
-    let annotated = validate_pages(member(root, "pages")?, files, count, mut budget.bytes, mut model)?
+    let annotated = validate_pages(member(root, "pages")?, files, count, mut budget.bytes, mut model, mut preview_out)?
     let paints = member(root, "parameters")?.len() > 0
     for key in ["parameters", "targets", "regions", "baselines"] {
         let map = member(root, key)?
@@ -133,11 +114,64 @@ priv fn check_manifest(
     }
 }
 
-priv fn publication(item: std.json.DocNode) fails { Error } {
-    fields(item, ["id", "compat"])?
-    let _ = label(member(item, "id")?)?
-    let compat = real(member(item, "compat")?)?
-    if compat < 1.0 || compat > 9_007_199_254_740_991.0 || compat.floor() != compat {
-        fail invalid("Invalid publication compatibility.")
+priv fn safe_positive_int(node: std.json.DocNode) -> u64 fails { Error } {
+    if !node.is_number() { fail invalid("Invalid publication compatibility.") }
+    let raw = node.raw_bytes()
+    if raw.len() == 0 || raw[0] == '-' { fail invalid("Invalid publication compatibility.") }
+    let i = 0u64
+    let int_start = i
+    while i < raw.len() && raw[i] >= '0' && raw[i] <= '9' { i += 1 }
+    let int_end = i
+    let frac_start = i
+    let frac_end = i
+    if i < raw.len() && raw[i] == '.' {
+        i += 1
+        frac_start = i
+        while i < raw.len() && raw[i] >= '0' && raw[i] <= '9' { i += 1 }
+        frac_end = i
     }
+    let exp = 0i64
+    if i < raw.len() && (raw[i] == 'e' || raw[i] == 'E') {
+        i += 1
+        let neg = false
+        if i < raw.len() && (raw[i] == '+' || raw[i] == '-') {
+            neg = raw[i] == '-'
+            i += 1
+        }
+        while i < raw.len() && raw[i] >= '0' && raw[i] <= '9' {
+            if exp < 32_000_000 { exp = exp * 10 + (raw[i] - '0').to_i64() }
+            i += 1
+        }
+        if neg { exp = -exp }
+    }
+    if i != raw.len() { fail invalid("Invalid publication compatibility.") }
+    let int_len = int_end - int_start
+    let total = int_len + (frac_end - frac_start)
+    let first: Option<u64> = .None
+    let last = 0u64
+    for k in 0..total {
+        let b = if k < int_len { raw[int_start + k] } else { raw[frac_start + (k - int_len)] }
+        if b != '0' {
+            if first is .None { first = .Some(k) }
+            last = k
+        }
+    }
+    let .Some(start) = first else { fail invalid("Invalid publication compatibility.") }
+    let last_pow = int_len.to_i64() - 1 - last.to_i64() + exp
+    let first_pow = int_len.to_i64() - 1 - start.to_i64() + exp
+    if last_pow < 0 || first_pow > 15 { fail invalid("Invalid publication compatibility.") }
+    let value = 0u64
+    for k in start..(last + 1) {
+        let b = if k < int_len { raw[int_start + k] } else { raw[frac_start + (k - int_len)] }
+        value = value * 10 + (b - '0').to_u64()
+    }
+    for _ in 0..last_pow { value *= 10 }
+    if value == 0 || value > 9_007_199_254_740_991 { fail invalid("Invalid publication compatibility.") }
+    value
+}
+
+pub fn publication(item: std.json.DocNode) fails { Error } {
+    fields(item, ["id", "compat"])?
+    let _ = nonblank_id(member(item, "id")?)?
+    let _ = safe_positive_int(member(item, "compat")?)?
 }

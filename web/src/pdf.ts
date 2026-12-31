@@ -215,6 +215,30 @@ export function cacheRaster(
   return true
 }
 
+export function migrateRasters(from: PDFDocumentProxy, to: PDFDocumentProxy, pageMap: Iterable<[number, number]>) {
+  const source = rasters.get(from)
+  if (!source || from === to) return
+  let target = rasters.get(to)
+  for (const [oldPage, newPage] of pageMap) {
+    const prefix = `${oldPage}:`
+    for (const [key, entry] of source) {
+      if (!key.startsWith(prefix)) continue
+      const suffix = key.slice(prefix.length)
+      const nextKey = `${newPage}:${suffix}`
+      source.delete(key)
+      if (!target) rasters.set(to, (target = new Map()))
+      if (target.has(nextKey)) {
+        discard(entry)
+        continue
+      }
+      entry.pages = target
+      entry.key = nextKey
+      target.set(nextKey, entry)
+    }
+  }
+  if (!source.size) rasters.delete(from)
+}
+
 export function acquireRaster(
   pdf: PDFDocumentProxy,
   page: number,

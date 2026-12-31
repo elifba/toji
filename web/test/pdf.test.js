@@ -896,3 +896,38 @@ test("Source replacement retains opened rasters for comparison and releases them
     await browser?.close()
   }
 })
+
+test(
+  "Thumbnail canvases size against millimeter page dimensions without point inflation",
+  { timeout: 60000 },
+  async () => {
+    const server = await serve()
+    const browser = await launch(chromium)
+    try {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
+      const page = await context.newPage()
+      await page.goto(`${server.resolvedUrls.local[0]}?demo=single`)
+      const input = page.locator(".selection-panel")
+      await input.locator('.thumbnail[aria-busy="false"] canvas').first().waitFor()
+      const metrics = await input
+        .locator(".thumbnail canvas")
+        .first()
+        .evaluate((canvas) => {
+          const rect = canvas.getBoundingClientRect()
+          return { width: canvas.width, height: canvas.height, cssW: rect.width, cssH: rect.height }
+        })
+      assert.ok(metrics.cssW > 0 && metrics.cssH > 0)
+      // At dpr=2 with 2x oversampling cap, thumbnail width should stay near 2x CSS width (never ~5.67x).
+      assert.ok(
+        metrics.width <= Math.ceil(metrics.cssW * 2.5),
+        `Expected thumbnail width <= 2.5x CSS width, got ${metrics.width} for ${metrics.cssW}px`,
+      )
+      assert.ok(
+        metrics.height <= Math.ceil(metrics.cssH * 2.5),
+        `Expected thumbnail height <= 2.5x CSS height, got ${metrics.height} for ${metrics.cssH}px`,
+      )
+    } finally {
+      await browser.close()
+    }
+  },
+)

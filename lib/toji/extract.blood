@@ -35,16 +35,18 @@ priv struct Retained {
 }
 
 priv fn retain_parameters(
-    mut out: std.json.Writer, items: std.json.DocNode, model: Manifest, selected: Selection, mut keep: Retained,
+    mut out: std.json.Writer, items: std.json.DocNode, model: Manifest, selected: Selection,
+    changes: Option<Changes>, mut keep: Retained,
 ) fails { Error } {
     for p in 0..model.pages.len() {
         if selected.index[p] is .None { continue }
         for area in model.pages[p] {
             let cap = keep.capabilities.get_cloned(area.target) ?? Capability {}
-            for loc in area.locators {
-                let base = model.bases[loc.base]
+            for i in 0..area_len(area) {
+                let base = model.bases[area_base(area, i)]
+                let latent = area_latent(model, area, i)
                 cap.stroke = cap.stroke || base.strokes
-                cap.fill = cap.fill || base.fills || loc.latent
+                cap.fill = cap.fill || base.fills || latent
             }
             keep.capabilities.insert(area.target.clone(), cap)
         }
@@ -69,13 +71,23 @@ priv fn retain_parameters(
         let _ = keep.parameters.insert(name.clone())
         out.key(name)
         out.begin_object()
-        copy_members(mut out, item, "binding")?
+        let override_entry: Option<Option<str>> = if changes is .Some(c) { c.values.get_cloned(name) } else { .None }
+        if override_entry is .Some(next) {
+            copy_members(mut out, item, ["binding", "value"])?
+            if next is .Some(value) {
+                out.key("value")
+                emit(mut out, value)?
+            }
+        } else {
+            copy_members(mut out, item, ["binding"])?
+        }
         out.key("binding")
         out.begin_object()
         out.field_str("property", prop)
         out.field("targets", targets)
         out.end_object()
         out.end_object()
+        if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
     }
     out.end_object()
 }
@@ -98,19 +110,21 @@ priv fn filtered_map(mut out: std.json.Writer, items: std.json.DocNode, valid: s
         if !valid.contains(key) { continue }
         out.key(key)
         emit(mut out, raw_json(field.value)?)?
+        if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
     }
     out.end_object()
 }
 
 priv fn retain_regions(
-    mut out: std.json.Writer, root: std.json.DocNode, model: Manifest, selected: Selection, mut keep: Retained,
+    mut out: std.json.Writer, root: std.json.DocNode, model: Manifest, selected: Selection,
+    changes: Option<Changes>, mut keep: Retained,
 ) fails { Error } {
     for p in 0..model.pages.len() {
         if selected.index[p] is .None { continue }
         for area in model.pages[p] {
             if !keep.targets.contains(area.target) { continue }
             let _ = keep.regions.insert(area.id.clone())
-            for loc in area.locators { let _ = keep.baselines.insert(model.ids[loc.base].clone()) }
+            for i in 0..area_len(area) { let _ = keep.baselines.insert(model.ids[area_base(area, i)].clone()) }
         }
     }
     let targets = member(root, "targets")?
@@ -119,13 +133,15 @@ priv fn retain_regions(
     let owners = targets.fields()
     while owners.next(targets) is .Some(field) {
         let id = field.key_str()
-        if keep.targets.contains(id) { out.field(id, filtered_ids(field.value, keep.regions)?) }
+        if keep.targets.contains(id) {
+            out.field(id, filtered_ids(field.value, keep.regions)?)
+            if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+        }
     }
     out.end_object()
     let regions = member(root, "regions")?
     let sets = if root.get("recordSets") is .Some(all) { index_object(all) } else { std.BTreeMap.new() }
     let table = RecordSets {}
-    let bases: std.BTreeMap<str, str> = std.BTreeMap.new()
     out.key("regions")
     out.begin_object()
     let entries = regions.fields()
@@ -135,8 +151,22 @@ priv fn retain_regions(
         let old = member(field.value, "page")?.as_u64() ?? std.u64.MAX
         if old >= selected.index.len() { fail invalid("Unknown region page.") }
         let .Some(index) = selected.index[old] else { fail invalid("Removed region page.") }
-        let area = record_template(mut table, id, field.value, 0, sets, bases)?
-        write_template(mut out, id, index, area)?
+        let rebound: Option<str> = if changes is .Some(c) { c.records.get_cloned(id) } else { .None }
+        if rebound is .Some(records_json) {
+            let temp = object_writer()
+            temp.field_u64("page", old)
+            temp.field_str("marker", text(member(field.value, "marker")?)?)
+            temp.key("records")
+            emit(mut temp, records_json)?
+            temp.end_object()
+            let temp_doc = std.json.Doc.new()
+            parse(mut temp_doc, temp.view_of(), "manifest", MANIFEST_LIMIT)?
+            let area = record_template(mut table, id, temp_doc.root(), 0, sets, .None)?
+            write_template(mut out, id, index, area)?
+        } else {
+            let area = record_template(mut table, id, field.value, 0, sets, .None)?
+            write_template(mut out, id, index, area)?
+        }
     }
     out.end_object()
     write_sets(mut out, mut table)?
@@ -148,55 +178,68 @@ priv fn retain_groups(
     mut out: std.json.Writer, root: std.json.DocNode, key: str, valid: std.BTreeSet<str>,
 ) fails { Error } {
     let .Some(groups) = root.get(key) else { return }
-    out.key(key)
-    out.begin_array()
+    let arr = array_writer()
     let it = groups.elems()
     while it.next(groups) is .Some(group) {
         let ids = filtered_ids(member(group, "parameters")?, valid)?
         if ids.len() == 0 { continue }
-        out.begin_object()
-        copy_members(mut out, group, "parameters", "profiles")?
-        out.field("parameters", ids)
+        arr.begin_object()
+        copy_members(mut arr, group, ["parameters", "profiles"])?
+        arr.field("parameters", ids)
         if group.get("profiles") is .Some(profiles) {
-            out.key("profiles")
-            out.begin_array()
+            arr.key("profiles")
+            arr.begin_array()
             let choices = profiles.elems()
             while choices.next(profiles) is .Some(profile) {
-                out.begin_object()
-                copy_members(mut out, profile, "overrides")?
-                out.key("overrides")
-                filtered_map(mut out, member(profile, "overrides")?, valid)?
-                out.end_object()
+                arr.begin_object()
+                copy_members(mut arr, profile, ["overrides"])?
+                arr.key("overrides")
+                filtered_map(mut arr, member(profile, "overrides")?, valid)?
+                arr.end_object()
             }
-            out.end_array()
+            arr.end_array()
         }
-        out.end_object()
+        arr.end_object()
+        if arr.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
     }
-    out.end_array()
+    arr.end_array()
+    if arr.len() > 2 { section(mut out, key, arr)? }
 }
 
 priv fn project(
-    root: std.json.DocNode, model: Manifest, selected: Selection, mut unused: std.BTreeSet<str>,
+    root: std.json.DocNode, model: Manifest, selected: Selection, changes: Option<Changes>, mut unused: std.BTreeSet<str>,
 ) -> Option<std.bytes.Bytes> fails { Error } {
     let keep = Retained {}
     let out = std.json.Writer.new()
     out.begin_object()
     out.field_u64("version", 1)
-    let pages = member(root, "pages")?
+    let pages_node = member(root, "pages")?
+    let pages = index_array(pages_node)
     model.previews.for_each { name, _ => let _ = unused.insert(name.clone()) }
     let annotated = false
     out.key("pages")
     out.begin_array()
     for i in selected.order {
-        let .Some(page) = pages.at(i.to_u64()) else { fail invalid("Missing page metadata.") }
-        if page.len() != 0 { annotated = true }
-        if page.get("preview") is .Some(value) { let _ = unused.remove(text(value)?) }
-        emit(mut out, raw_json(page)?)?
+        let idx = i.to_u64()
+        if idx >= pages.len() { fail invalid("Missing page metadata.") }
+        let page = pages[idx]
+        let omit_preview = if changes is .Some(c) { c.pages.contains(idx) } else { false }
+        if omit_preview {
+            out.begin_object()
+            copy_members(mut out, page, ["preview"])?
+            out.end_object()
+            if page.len() > 1 { annotated = true }
+        } else {
+            if page.len() != 0 { annotated = true }
+            if page.get("preview") is .Some(value) { let _ = unused.remove(text(value)?) }
+            emit(mut out, raw_json(page)?)?
+        }
+        if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
     }
     out.end_array()
-    retain_parameters(mut out, member(root, "parameters")?, model, selected, mut keep)?
+    retain_parameters(mut out, member(root, "parameters")?, model, selected, changes, mut keep)?
     if keep.parameters.is_empty() && !annotated { return .None }
-    retain_regions(mut out, root, model, selected, mut keep)?
+    retain_regions(mut out, root, model, selected, changes, mut keep)?
     if !keep.parameters.is_empty() {
         retain_groups(mut out, root, "groups", keep.parameters)?
         retain_groups(mut out, root, "profileSets", keep.parameters)?
@@ -210,7 +253,7 @@ priv fn retain_manifest(
     mut draft: x.pdf.Draft, root: std.json.DocNode, model: Manifest, selected: Selection,
 ) -> bool fails { Error } {
     let unused: std.BTreeSet<str> = std.BTreeSet.new()
-    let result = project(root, model, selected, mut unused)?
+    let result = project(root, model, selected, .None, mut unused)?
     let files = draft.attachments()
     files.prune(unused, 4_194_304) catch { e => fail pdf_error(e) }
     if result is .Some(bytes) {
@@ -222,22 +265,67 @@ priv fn retain_manifest(
 }
 
 pub fn extract(doc: x.pdf.Document, request: [u8]) -> std.bytes.Bytes fails { Error } {
-    let manifest = std.json.Doc.new()
-    let model = Manifest { selected: std.BTreeMap.new() }
+    let (bytes, cached) = extract_validated(doc, request, false)?
+    release_validated(move cached)
+    move bytes
+}
+
+pub fn extract_from_validated(
+    active: Validated, request: [u8], retain: bool,
+) -> (std.bytes.Bytes, Option<Validated>) fails { Error } {
     let budget = Budget {}
-    let prepared = load_manifest(doc, mut manifest, mut model, mut budget)?
+    charge_validation(mut budget, active.load_cost)?
+    charge_validation(mut budget, active.traverse_cost)?
+    let selected = selection(request, active.doc.pages().len()) catch { e => fail request_error(move e) }
+    if selected.identity {
+        return (std.bytes.Bytes.from_vec(active.doc.bytes().to_vec()), .None)
+    }
+    let draft = active.doc.draft() catch { e => fail pdf_error(e) }
+    let pages = draft.pages()
+    let all = selected.order.clone()
+    for i in 0..selected.index.len() { if selected.index[i] is .None { all.push(i.to_i64()) } }
+    pages.reorder(all) catch { e => fail pdf_error(e) }
+    while pages.len() > selected.order.len() { pages.remove(-1) catch { e => fail pdf_error(e) } }
+    let retained = if active.prepared {
+        let manifest = parse_cached_manifest(active.manifest.view_of())?
+        retain_manifest(mut draft, manifest.root(), active.model, selected)?
+    } else { false }
+    if retain {
+        let next = finish_validated(move draft, retained, mut budget)?
+        let out = std.bytes.Bytes.from_vec(next.doc.bytes().to_vec())
+        return (move out, .Some(move next))
+    }
+    (finish(move draft, retained, mut budget)?, .None)
+}
+
+pub fn extract_validated(
+    doc: x.pdf.Document, request: [u8], retain: bool,
+) -> (std.bytes.Bytes, Option<Validated>) fails { Error } {
+    let manifest = std.json.Doc.new()
+    let model = Manifest {}
+    let preview_out: Option<PreviewIndex> = .None
+    let budget = Budget {}
+    let prepared = load_manifest(doc, mut manifest, mut model, mut budget, mut preview_out)?
     let selected = selection(request, doc.pages().len()) catch { e => fail request_error(move e) }
+    if selected.identity && (!prepared || model.pages.len() == 0) {
+        return (std.bytes.Bytes.from_vec(doc.bytes().to_vec()), .None)
+    }
     let draft = doc.draft() catch { e => fail pdf_error(e) }
     if prepared {
         let changes = changeset()
         let _ = traverse(doc, mut draft, model, mut changes, manifest.root(), mut budget)?
     }
-    if selected.identity { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
+    if selected.identity { return (std.bytes.Bytes.from_vec(doc.bytes().to_vec()), .None) }
     let pages = draft.pages()
     let all = selected.order.clone()
     for i in 0..selected.index.len() { if selected.index[i] is .None { all.push(i.to_i64()) } }
     pages.reorder(all) catch { e => fail pdf_error(e) }
     while pages.len() > selected.order.len() { pages.remove(-1) catch { e => fail pdf_error(e) } }
     let retained = prepared && retain_manifest(mut draft, manifest.root(), model, selected)?
-    finish(move draft, retained, mut budget)?
+    if retain {
+        let active = finish_validated(move draft, retained, mut budget)?
+        let out = std.bytes.Bytes.from_vec(active.doc.bytes().to_vec())
+        return (move out, .Some(move active))
+    }
+    (finish(move draft, retained, mut budget)?, .None)
 }

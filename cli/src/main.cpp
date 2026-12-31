@@ -107,27 +107,32 @@ static int run(int argc, char* argv[])
             command->second(args);
             return 0;
         } catch (const toji::cli::Interrupt& error) {
-            if (jsonl)
-                failure(toji::Json::object(
-                    {{"code", toji::Json::string("cancelled")}, {"message", toji::Json::string(error.what())}}));
-            else
+            if (jsonl) {
+                auto record = toji::Json::object();
+                record.set("code", toji::Json::string("cancelled"));
+                record.set("message", toji::Json::string(error.what()));
+                failure(std::move(record));
+            } else
                 std::cerr << "toji: " << error.what() << '\n';
             return 130;
         } catch (const toji::Error& error) {
             auto parsed = toji::json::parse_trusted(error.json());
-            if (operation == "verify")
-                std::cout << toji::json::encode(
-                    toji::Json::object({{"valid", toji::Json::boolean(false)}, {"error", parsed}}),
-                    toji::pipeline_limit)
-                          << '\n';
+            if (operation == "verify") {
+                auto wrapper = toji::Json::object();
+                wrapper.set("valid", toji::Json::boolean(false));
+                wrapper.set("error", parsed);
+                std::cout << toji::json::encode(wrapper, toji::pipeline_limit) << '\n';
+            }
             failure(std::move(parsed));
             return 1;
         } catch (const std::exception& error) {
-            if (jsonl)
-                failure(toji::Json::object(
-                    {{"code", toji::Json::string("host-error")}, {"message", toji::Json::string(error.what())}}));
-            else
-                std::cerr << "toji: " << error.what() << '\n';
+            if (jsonl) {
+                auto record = toji::Json::object();
+                record.set("code", toji::Json::string("host-error"));
+                record.set("message", toji::Json::string(error.what()));
+                failure(std::move(record));
+            } else
+                std::cerr << "toji: " << toji::json::sanitize_controls(error.what()) << '\n';
             return 2;
         }
     } catch (...) {

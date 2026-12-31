@@ -22,13 +22,14 @@ priv fn place(form: x.pdf.Form, item: std.json.DocNode) -> x.pdf.Layer fails { t
     let m = x.pdf.Matrix { e: number(item, "x")?, f: number(item, "y")? }
     let .Some(clips) = item.get("clips") else { fail invalid("Missing clip list.") }
     if !clips.is_array() || clips.len() > 64 { fail invalid("Invalid clip list.") }
-    let boxes: Vec<[f64; 8]> = []
+    let boxes: Vec<[f64; 8]> = Vec.with_capacity(clips.len())
     let it = clips.elems()
     while it.next(clips) is .Some(quad) {
         if !quad.is_array() || quad.len() != 8 { fail invalid("Invalid clip.") }
         let points: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let coords = quad.elems()
         for j in 0..8 {
-            let .Some(value) = quad.at(j) else { fail invalid("Missing clip point.") }
+            let .Some(value) = coords.next(quad) else { fail invalid("Missing clip point.") }
             let .Some(n) = value.as_f64() else { fail invalid("Invalid clip point.") }
             if !n.is_finite() { fail invalid("Nonfinite clip point.") }
             points[j] = n
@@ -47,19 +48,29 @@ priv struct Rows {
 // Cover the inverse image of the whole output page at every possible row origin.
 priv fn row_bounds(runs: std.json.DocNode, bounds: x.pdf.Rect) -> x.pdf.Rect fails { toji.Error } {
     let area = bounds
+    let total = 0u64
     let it = runs.elems()
     while it.next(runs) is .Some(run) {
         let .Some(list) = run.get("placements") else { continue }
         if !list.is_array() || list.len() == 0 { fail invalid("Invalid template placements.") }
         if list.len() > 65_536 { fail toji.Error { code: "limit-exceeded", message: "Too many placements." } }
+        if list.len() > 500_000 - total { fail toji.Error { code: "limit-exceeded", message: "Too many total placements." } }
+        total += list.len()
         let uses = list.elems()
         while uses.next(list) is .Some(item) {
             let x = number(item, "x")?
             let y = number(item, "y")?
-            area.x0 = area.x0.min(-x)
-            area.y0 = area.y0.min(-y)
-            area.x1 = area.x1.max(bounds.x1 - x)
-            area.y1 = area.y1.max(bounds.y1 - y)
+            let x0 = area.x0.min(-x)
+            let y0 = area.y0.min(-y)
+            let x1 = area.x1.max(bounds.x1 - x)
+            let y1 = area.y1.max(bounds.y1 - y)
+            if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+                fail invalid("Placement coordinate overflow.")
+            }
+            area.x0 = x0
+            area.y0 = y0
+            area.x1 = x1
+            area.y1 = y1
         }
     }
     area
@@ -70,8 +81,8 @@ priv fn row_bounds(runs: std.json.DocNode, bounds: x.pdf.Rect) -> x.pdf.Rect fai
 priv fn rows(
     mut draft: x.pdf.Draft, forms: [x.pdf.Form], list: std.json.DocNode, bounds: x.pdf.Rect, mut cache: Rows,
 ) -> x.pdf.Layer fails { toji.Error } {
-    let parts: Vec<x.pdf.Layer> = []
-    let pages: Vec<u64> = []
+    let parts: Vec<x.pdf.Layer> = Vec.with_capacity(list.len())
+    let pages: Vec<u64> = Vec.with_capacity(list.len())
     let uses = list.elems()
     while uses.next(list) is .Some(item) {
         let page = artwork(forms, item)?
@@ -88,6 +99,7 @@ priv fn rows(
         let key = "${pages[start]}"
         while i < parts.len() && pages[i] == pages[start] && parts[i].transform.f == origin.f && parts[i].clips == parts[start].clips {
             let dx = parts[i].transform.e - origin.e
+            if !dx.is_finite() { fail invalid("Placement offset overflow.") }
             key.push(" ")
             std.text.push_f64_shortest_compact(mut key, dx)
             tiles.push(x.pdf.Matrix { e: dx })
@@ -101,6 +113,10 @@ priv fn rows(
         layers.push(x.pdf.Layer { form, transform: origin, clips: std.mem.take(mut parts[start].clips) })
     }
     if layers.len() == 1 && layers.try_pop() is .Some(row) { return move row }
+    if layers.len() > 65_536 || layers.len() * 64 > cache.remaining {
+        fail toji.Error { code: "limit-exceeded", message: "Too many layer groups." }
+    }
+    cache.remaining -= layers.len() * 64
     let form = draft.group(bounds, layers) catch { e => fail toji.pdf_error(e) }
     x.pdf.Layer { form }
 }
@@ -135,7 +151,7 @@ priv fn assemble(
     move ids
 }
 
-pub fn produce(move source: toji.Declaration, pdf: [u8], layout: [u8]) -> std.bytes.Bytes fails { toji.Error } {
+pub fn produce(move source: Declaration, pdf: [u8], layout: [u8]) -> std.bytes.Bytes fails { toji.Error } {
     if layout.len() > toji.PDF_LIMIT { fail toji.Error { code: "limit-exceeded", message: "Layer layout exceeds 128 MiB." } }
     let json = std.json.Doc.new()
     json.parse_bytes_into_with(layout, std.json.ParseOptions { surrogates: .Reject }) catch { _ => fail invalid("Invalid layer layout.") }
@@ -146,5 +162,5 @@ pub fn produce(move source: toji.Declaration, pdf: [u8], layout: [u8]) -> std.by
         draft.import_forms(layers, true) catch { e => fail toji.pdf_error(e) }
     }
     let ids = assemble(mut draft, forms, json.root())?
-    toji.prepare(move draft, move source, ids)?
+    prepare(move draft, move source, ids)?
 }

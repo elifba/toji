@@ -1,6 +1,6 @@
 namespace toji
 
-priv struct Choices {
+pub struct Choices {
     priv width_bound: bool = false,
     priv width: Option<f64> = .None,
     priv stroke: Option<x.pdf.DeviceColor> = .None,
@@ -10,15 +10,9 @@ priv struct Choices {
     priv hidden: Option<bool> = .None,
 }
 
-priv fn unsupported(message: str) -> Error {
-    Error { code: "unsupported-context", message: message.clone() }
-}
-
 priv fn rgb(value: std.json.DocNode) -> x.pdf.DeviceColor fails { Error } {
-    let s = text(value)?
-    if s.len() != 7 || s.byte(0) != '#' { fail invalid("Invalid color.") }
-    let bytes = std.enc.hex_decode_vec(s[1..7]) catch { _ => fail invalid("Invalid RGB value.") }
-    .RGB(bytes[0].to_f64() / 255.0, bytes[1].to_f64() / 255.0, bytes[2].to_f64() / 255.0)
+    let (r, g, b) = parse_hex_rgb(text(value)?)?
+    .RGB(r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
 }
 
 priv fn select(mut values: Choices, p: Property, item: std.json.DocNode) fails { Error } {
@@ -42,7 +36,7 @@ priv fn uniform_scale(m: x.pdf.Matrix) -> f64 fails { Error } {
     x
 }
 
-priv fn effective(
+pub fn effective(
     base: Baseline, latent: bool, selected: Choices, unit: f64, matrix: x.pdf.Matrix,
 ) -> (str, x.pdf.PathStyle) fails { Error } {
     let style = base.style.clone()

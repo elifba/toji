@@ -54,13 +54,11 @@ priv struct Assembly {
 
 // File specifications belong to the Input. A preview stays live if any instance uses it.
 priv fn collect_files(
-    mut result: Assembly, doc: x.pdf.Document, model: Manifest, binding: u64, multiple: bool,
+    mut result: Assembly, model: Manifest, binding: u64, multiple: bool,
 ) -> Vec<x.pdf.FileCopy> fails { Error } {
     if result.previews.contains(binding) { return [] }
     let prefix = if multiple { "i${result.previews.len()}:" } else { "" }
-    let keys = doc.attachments(result.budget.visits) catch { e => fail pdf_error(e) }
-    result.budget.visits -= keys.visits
-    let names = keys.names()
+    let names = model.attachment_names
     let copied: Vec<x.pdf.FileCopy> = []
     let previews: std.BTreeMap<str, str> = std.BTreeMap.new()
     let reserved: std.BTreeSet<str> = std.BTreeSet.new()
@@ -90,6 +88,7 @@ priv fn occurrences(
     source: Source, doc: x.pdf.Document, mut pages: Vec<OutputPage>,
 ) -> Occurrences fails { Error } {
     let count = doc.pages().len()
+    let size_cache: Vec<Option<x.pdf.Size>> = Vec.filled(count, .None)
     let selected = Selection { order: [], index: Vec.filled(count, .None), identity: source.positions.len() == count }
     let result = Occurrences { selected: move selected }
     for pos in source.positions {
@@ -98,8 +97,12 @@ priv fn occurrences(
             let part = pages[pos].part
             fail at_request(invalid("Page outside input."), "/parts/$part/pages/${pages[pos].entry}")
         }
-        let page = doc.pages().get(index.to_i64()) catch { e => fail pdf_error(e) }
-        let size = page.visible_size()
+        let size = if size_cache[index] is .Some(cached) { cached } else {
+            let page = doc.pages().get(index.to_i64()) catch { e => fail pdf_error(e) }
+            let computed = page.visible_size()
+            size_cache[index] = .Some(computed)
+            computed
+        }
         pages[pos].width = size.width * 25.4 / 72.0
         pages[pos].height = size.height * 25.4 / 72.0
         if result.indices.len() != index { result.selected.identity = false }
@@ -117,17 +120,13 @@ priv fn occurrences(
 }
 
 priv fn merge_bindings(
-    mut result: Assembly, original: std.json.Doc, model: Manifest, changes: Changes,
+    mut result: Assembly, original: std.json.Doc, model: Manifest, move changes: Changes,
     source: Source, number: u64, pages: Occurrences,
 ) fails { Error } {
     let unused: std.BTreeSet<str> = std.BTreeSet.new()
+    let change_opt: Option<Changes> = if changes.values.is_empty() { .None } else { .Some(move changes) }
+    let .Some(bytes) = project(original.root(), model, pages.selected, change_opt, mut unused)? else { return }
     let manifest = std.json.Doc.new()
-    if !changes.values.is_empty() {
-        let encoded = encode_manifest(original.root(), changes, mut unused)?
-        parse(mut manifest, encoded.view_of(), "manifest", MANIFEST_LIMIT)?
-    }
-    let root = if changes.values.is_empty() { original.root() } else { manifest.root() }
-    let .Some(bytes) = project(root, model, pages.selected, mut unused)? else { return }
     parse(mut manifest, bytes.view_of(), "manifest", MANIFEST_LIMIT)?
     let .Some(names) = result.previews.get_view(source.input) else { fail invalid("Missing file names.") }
     names.for_each { key, name => if !unused.contains(key) { let _ = result.unused.remove(name) } }
@@ -149,37 +148,76 @@ priv fn add_blanks(mut output: x.pdf.Draft, mut order: Vec<i64>, mut pages: Vec<
     tree.reorder(order) catch { e => fail pdf_error(e) }
 }
 
+priv fn compose_whole(
+    mut result: Assembly, source: Source, doc: x.pdf.Document, move draft: x.pdf.Draft,
+    manifest: std.json.Doc, prepared: bool, changes: Changes, retain: bool, mut cached: Option<Validated>,
+) -> std.bytes.Bytes fails { Error } {
+    if prepared {
+        let parameters = member(manifest.root(), "parameters")?
+        let it = parameters.fields()
+        while it.next(parameters) is .Some(field) {
+            let id = field.key_str()
+            identity(mut result.combined.identities, id, source.id, id)?
+        }
+    }
+    if changes.values.is_empty() { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
+    update_manifest(mut draft, manifest.root(), changes)?
+    if retain {
+        let active = finish_validated(move draft, true, mut result.budget)?
+        let out = std.bytes.Bytes.from_vec(active.doc.bytes().to_vec())
+        release_validated(std.mem.replace(mut cached, .Some(move active)))
+        return move out
+    }
+    finish(move draft, true, mut result.budget)?
+}
+
+priv fn compose_merged(
+    mut result: Assembly, source: Source, number: u64, doc: x.pdf.Document, move draft: x.pdf.Draft,
+    manifest: std.json.Doc, model: Manifest, prepared: bool, move changes: Changes, refs: Occurrences,
+    pages: [OutputPage], multiple: bool,
+) fails { Error } {
+    let files = collect_files(mut result, model, source.input, multiple)?
+    outline_blocks(mut result.outline, draft, source, pages, doc.pages().len(), mut result.budget.visits)?
+    if prepared { merge_bindings(mut result, manifest, model, move changes, source, number, refs)? }
+    let tree = result.output.pages()
+    let base = tree.len()
+    let _ = tree.merge(move draft, refs.indices, files) catch { e => fail pdf_error(e) }
+    for i in 0..source.positions.len() { result.order[source.positions[i]] = (base + i).to_i64() }
+}
+
 priv fn compose_source(
     mut result: Assembly, source: Source, number: u64, inputs: [Input], definitions: std.json.DocNode,
-    mut pages: Vec<OutputPage>, single: bool, bound: [Bound],
+    mut pages: Vec<OutputPage>, single: bool, bound: [Bound], retain: bool, mut cached: Option<Validated>,
 ) -> Option<std.bytes.Bytes> fails { Error } {
     let bytes = inputs[source.input].bytes.view_of()
     for i in 0..bound.len() {
         let item: view Bound = bound[i]
         if item.input != source.input { continue }
         if !std.bytes.eq(item.doc.bytes(), bytes) { fail invalid("Recipe binding changed.") }
-        charge_validation(mut result.budget, item.cost)?
+        charge_validation(mut result.budget, item.load_cost)?
         let manifest = std.json.Doc.new()
         if item.manifest.len() > 0 {
             // The session owns validated bytes. JSON views stay local to this operation.
-            manifest.parse_bytes_into_with(item.manifest.view_of(), std.json.ParseOptions { surrogates: .Reject }) catch {
+            manifest.parse_bytes_into_with(item.manifest.view_of(), std.json.ParseOptions { max_depth: 32, surrogates: .Reject }) catch {
                 _ => fail invalid("Invalid bound manifest.")
             }
         }
         return compose_document(mut result, source, number, item.doc, manifest, item.model,
-            definitions, mut pages, single, inputs.len() > 1, true)?
+            definitions, mut pages, single, inputs.len() > 1, .Some(item.traverse_cost), item.page_costs.view_of(), retain, mut cached)?
     }
     let doc = open_pdf(bytes, result.budget.visits)?
     defer doc.close()
     let manifest = std.json.Doc.new()
-    let model = Manifest { selected: std.BTreeMap.new() }
-    let _ = load_manifest(doc, mut manifest, mut model, mut result.budget)?
-    compose_document(mut result, source, number, doc, manifest, model, definitions, mut pages, single, inputs.len() > 1, false)?
+    let model = Manifest {}
+    let preview_out: Option<PreviewIndex> = .None
+    let _ = load_manifest(doc, mut manifest, mut model, mut result.budget, mut preview_out)?
+    compose_document(mut result, source, number, doc, manifest, model, definitions, mut pages, single, inputs.len() > 1, .None, [], retain, mut cached)?
 }
 
 priv fn compose_document(
     mut result: Assembly, source: Source, number: u64, doc: x.pdf.Document, manifest: std.json.Doc, model: Manifest,
-    definitions: std.json.DocNode, mut pages: Vec<OutputPage>, single: bool, multiple: bool, validated: bool,
+    definitions: std.json.DocNode, mut pages: Vec<OutputPage>, single: bool, multiple: bool,
+    traverse_cost: Option<Budget>, page_costs: [(u64, u64)], retain: bool, mut cached: Option<Validated>,
 ) -> Option<std.bytes.Bytes> fails { Error } {
     let prepared = !manifest.is_empty()
     let refs = occurrences(source, doc, mut pages)?
@@ -196,30 +234,21 @@ priv fn compose_document(
                 fail at_request(move e, move path)
             }
         }
-        if !validated || !changes.values.is_empty() {
-            let _ = traverse(doc, mut draft, model, mut changes, manifest.root(), mut result.budget)?
+        if traverse_cost is .Some(cost) && changes.values.is_empty() {
+            charge_validation(mut result.budget, cost)?
+        } else {
+            let no_costs: Vec<(u64, u64)> = []
+            let already_valid = traverse_cost.is_some()
+            let _ = traverse_opts(
+                doc, mut draft, model, mut changes, manifest.root(), mut result.budget,
+                false, already_valid, already_valid, .Some(refs.selected.index.view_of()), page_costs, false, mut no_costs,
+            )?
         }
     } else if overrides.len() != 0 { fail at_request(invalid("Ordinary PDF has no parameters."), location) }
     if single && refs.selected.identity && refs.indices.len() == pages.len() {
-        if prepared {
-            let parameters = member(manifest.root(), "parameters")?
-            let it = parameters.fields()
-            while it.next(parameters) is .Some(field) {
-                let id = field.key_str()
-                identity(mut result.combined.identities, id, source.id, id)
-            }
-        }
-        if changes.values.is_empty() { return .Some(std.bytes.Bytes.from_vec(doc.bytes().to_vec())) }
-        update_manifest(mut draft, manifest.root(), changes)?
-        return .Some(finish(move draft, true, mut result.budget)?)
+        return .Some(compose_whole(mut result, source, doc, move draft, manifest, prepared, changes, retain, mut cached)?)
     }
-    let files = collect_files(mut result, doc, model, source.input, multiple)?
-    outline_blocks(mut result.outline, draft, source, pages, doc.pages().len(), mut result.budget.visits)?
-    if prepared { merge_bindings(mut result, manifest, model, changes, source, number, refs)? }
-    let tree = result.output.pages()
-    let base = tree.len()
-    let _ = tree.merge(move draft, refs.indices, files) catch { e => fail pdf_error(e) }
-    for i in 0..source.positions.len() { result.order[source.positions[i]] = (base + i).to_i64() }
+    compose_merged(mut result, source, number, doc, move draft, manifest, model, prepared, move changes, refs, pages, multiple)?
     .None
 }
 
@@ -230,6 +259,14 @@ pub fn compose(request: [u8], inputs: [Input]) -> Artifact fails { Error } {
 }
 
 pub fn compose_bound(request: [u8], inputs: [Input], bound: [Bound]) -> Artifact fails { Error } {
+    let (artifact, cached) = compose_validated(request, inputs, bound, false)?
+    release_validated(move cached)
+    move artifact
+}
+
+pub fn compose_validated(
+    request: [u8], inputs: [Input], bound: [Bound], retain: bool,
+) -> (Artifact, Option<Validated>) fails { Error } {
     let json = std.json.Doc.new()
     parse(mut json, request, "request", 1_048_576)?
     let plan = plan_for(json.root(), inputs) catch { e => fail request_error(move e) }
@@ -242,11 +279,14 @@ pub fn compose_bound(request: [u8], inputs: [Input], bound: [Bound]) -> Artifact
         combined: Combined { pages: Vec.filled(plan.pages.len(), "{}") },
         outline: Outline { grouped },
     }
+    let cached: Option<Validated> = .None
+    errdefer release_validated(move cached)
     visit(mut result.budget, plan.pages.len())?
     for i in 0..plan.sources.len() {
-        let whole = compose_source(mut result, plan.sources[i], i, inputs, definitions, mut plan.pages, single, bound)?
+        let whole = compose_source(mut result, plan.sources[i], i, inputs, definitions, mut plan.pages, single, bound, retain, mut cached)?
         if whole is .Some(bytes) {
-            return Artifact { document: move bytes, provenance: provenance(plan, mut result.combined.identities)? }
+            let mapping = provenance(plan, mut result.combined.identities)?
+            return (Artifact { document: move bytes, provenance: move mapping }, move cached)
         }
     }
     add_blanks(mut result.output, mut result.order, mut plan.pages)?
@@ -262,5 +302,11 @@ pub fn compose_bound(request: [u8], inputs: [Input], bound: [Bound]) -> Artifact
     let mapping = provenance(plan, mut result.combined.identities)?
     let prepared = result.combined.marked
     let Assembly { output, budget, .. } = move result
-    Artifact { document: finish(move output, prepared, mut budget)?, provenance: move mapping }
+    if retain {
+        let active = finish_validated(move output, prepared, mut budget)?
+        let document = std.bytes.Bytes.from_vec(active.doc.bytes().to_vec())
+        release_validated(std.mem.replace(mut cached, .Some(move active)))
+        return (Artifact { document: move document, provenance: move mapping }, move cached)
+    }
+    (Artifact { document: finish(move output, prepared, mut budget)?, provenance: move mapping }, move cached)
 }

@@ -1,7 +1,7 @@
 namespace toji
 
 priv struct Changes {
-    priv values: std.BTreeMap<str, str>,
+    priv values: std.BTreeMap<str, Option<str>>,
     priv targets: std.BTreeMap<str, Choices>,
     priv pages: std.BTreeSet<u64>,
     priv records: std.BTreeMap<str, str>,
@@ -25,29 +25,24 @@ priv fn clear(mut c: Choices, p: Property) {
     }
 }
 
-priv fn raw_json(node: std.json.DocNode) -> str fails { Error } {
-    std.bytes.to_str(node.raw_bytes()) catch { _ => fail invalid("Invalid JSON text.") }
-}
-
 priv fn assign(
-    mut changes: Changes, model: Manifest, id: str, definition: std.json.DocNode, next: Option<std.json.DocNode>,
+    mut changes: Changes, model: Manifest, index: u64, id: str, definition: std.json.DocNode, next: Option<std.json.DocNode>,
 ) fails { Error } {
     let binding = member(definition, "binding")?
-    let p = property(text(member(binding, "property")?)?)?
+    let schema: view Schema = model.schemas[index]
+    let p = schema.property
     let old = definition.get("value")
     if next is .Some(value) {
-        let schema = read_schema(member(definition, "schema")?, p)?
         choice(schema, value)?
         if old is .Some(previous) {
             if numeric(p) {
                 if real(previous)? == real(value)? { return }
             } else if text(previous)? == text(value)? { return }
         }
-        let encoded = if numeric(p) && real(value)? == 0.0 { "0" } else { raw_json(value)? }
-        changes.values.insert(id.clone(), move encoded)
+        changes.values.insert(id.clone(), .Some(canonical_scalar(value)?))
     } else {
         if old is .None { return }
-        changes.values.insert(id.clone(), "")
+        changes.values.insert(id.clone(), .None)
     }
     for target in ids(member(binding, "targets")?)? {
         let .Some(saved) = model.selected.get_cloned(target) else { fail invalid("Unknown target.") }
@@ -68,6 +63,7 @@ priv fn requested(
     }
     let changes = changeset()
     let matched = 0u64
+    let index = 0u64
     let it = parameters.fields()
     while it.next(parameters) is .Some(field) {
         let id = field.key_str()
@@ -75,15 +71,11 @@ priv fn requested(
         let value = updates.get_cloned(id)
         if value is .Some(_) { matched += 1 }
         if remove || value is .Some(_) {
-            assign(mut changes, model, id, field.value, value) catch {
-                e => {
-                    let key = pointer(id)
-                    let error = json_error("request", e.message)
-                    error.location = "/$key"
-                    fail move error
-                }
+            assign(mut changes, model, index, id, field.value, value) catch {
+                e => fail at_request(move e, "/${pointer(id)}")
             }
         }
+        index += 1
     }
     if matched != updates.len() {
         let known = index_object(parameters)
@@ -97,21 +89,21 @@ priv fn requested(
     move changes
 }
 
-priv fn decimal(n: f64) -> str fails { Error } {
+pub fn decimal(n: f64) -> str fails { Error } {
     if n < 0.0 { fail unsupported("Invalid paint operand.") }
     let text = x.pdf.decimal(n) catch { e => fail pdf_error(e) }
     if pdf_number(text)? != n { fail unsupported("Unrepresentable decimal.") }
     move text
 }
 
-priv fn components(color: x.pdf.DeviceColor) -> Vec<str> fails { Error } {
+pub fn components(color: x.pdf.DeviceColor) -> Vec<str> fails { Error } {
     match color {
         .Gray(gray) => [decimal(gray)?],
         .RGB(r, g, b) => [decimal(r)?, decimal(g)?, decimal(b)?],
     }
 }
 
-priv fn operands(base: Baseline, style: x.pdf.PathStyle) -> x.pdf.PaintOperands fails { Error } {
+pub fn operands(base: Baseline, style: x.pdf.PathStyle) -> x.pdf.PaintOperands fails { Error } {
     let raw = base.spelling
     let old = base.style
     x.pdf.PaintOperands {

@@ -4,7 +4,7 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist"
 import type { Input, Plan, Source } from "./model.ts"
 import { applicable, bufferPages, needsRender } from "./styles.ts"
 import type { Description, Render, Scalar, Usage } from "./styles.ts"
-import { Documents, openPDF, verifyPDF } from "./pdf.ts"
+import { Documents, migrateRasters, openPDF, verifyPDF } from "./pdf.ts"
 import { Processor } from "./processor.ts"
 
 type Displayed = { pdf: PDFDocumentProxy; description: Description; overrides: Record<string, Scalar> } & (
@@ -25,15 +25,17 @@ type Host = {
 // Serialize batches to bound WASM memory while keeping individual edits independent.
 let processing = Promise.resolve()
 
-export function schedulePreviews(sources: readonly Source[], counts: Usage, activeId: string) {
+export function schedulePreviews(sources: readonly Source[], counts: Usage, activeId: string, immediate = false) {
   const batch = sources.length > 1
   const active = sources.find((source) => source.id === activeId)
-  active?.preview.schedule(active, counts, batch)
-  for (const source of sources) if (source !== active) source.preview.schedule(source, counts, batch)
+  active?.preview.schedule(active, counts, batch, immediate)
+  for (const source of sources) if (source !== active) source.preview.schedule(source, counts, batch, immediate)
 }
 
 export class Preview {
   #input: Input
+  #initialOverrides: Record<string, Scalar>
+  #pageParams = new Map<number, string[]>()
   #host: Host
   #displayed = $state.raw<Displayed>()
   #completed: ArrayBuffer | undefined
@@ -48,9 +50,24 @@ export class Preview {
 
   constructor(input: Input, overrides: Record<string, Scalar>, host: Host, processor?: Processor) {
     this.#input = input
+    this.#initialOverrides = { ...overrides }
+    for (const [id, entry] of Object.entries(input.description.parameters)) {
+      for (const page of entry.pages) {
+        let list = this.#pageParams.get(page)
+        if (!list) this.#pageParams.set(page, (list = []))
+        list.push(id)
+      }
+    }
     this.#host = host
     this.#processor = processor
     this.#displayed = { kind: "full", pdf: input.pdf, description: input.description, overrides: { ...overrides } }
+  }
+
+  #pageChanged(page: number, a: Record<string, Scalar>, b: Record<string, Scalar>): boolean {
+    const ids = this.#pageParams.get(page)
+    if (!ids) return false
+    for (const id of ids) if (a[id] !== b[id]) return true
+    return false
   }
 
   get displayed(): Displayed {
@@ -68,6 +85,8 @@ export class Preview {
   }
   appearance(page: number) {
     const displayed = this.displayed
+    if (!this.#pageChanged(page, this.#initialOverrides, displayed.overrides))
+      return { pdf: this.#input.pdf, page, preview: this.#input.description.pages[page]?.preview }
     const index = displayed.kind === "full" ? page : displayed.positions.get(page)
     return index === undefined
       ? { pdf: this.#input.pdf, page, preview: this.#input.description.pages[page]?.preview }
@@ -96,15 +115,16 @@ export class Preview {
       this.#work = { kind: "idle" }
       return
     }
-    if (this.status === "pending" || (needed && !needsRender(source, previous, rendered))) this.schedule(source, counts)
+    if (this.status === "pending" || (needed && !needsRender(source, previous, rendered)))
+      this.schedule(source, counts, false, true)
   }
 
-  schedule(source: Source, counts: Usage, batch = false) {
+  schedule(source: Source, counts: Usage, batch = false, immediate = false) {
     if (this.#disposed) return
     this.#counts = counts
     const needed = needsRender(source, counts, this.#render())
     if (needed && this.#work.kind === "pending" && !needsRender(source, counts, this.#work.request)) return
-    const queued = batch || (this.#work.kind === "pending" && this.#work.queued)
+    const queued = batch
     this.#cancel()
     if (!needed) {
       this.#work = { kind: "idle" }
@@ -114,22 +134,25 @@ export class Preview {
     const revision = this.#revision
     this.#work = { kind: "pending", request, queued }
     const statusRevision = this.#host.info("")
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined
-      const run = () => this.#run(revision, request, statusRevision)
-      if (queued) {
-        let advance: (() => void) | undefined
-        const cancelled = new Promise<void>((resolve) => (advance = this.#advance = resolve))
-        processing = processing.then(() =>
-          Promise.race([
-            run().finally(() => {
-              if (this.#advance === advance) this.#advance = undefined
-            }),
-            cancelled,
-          ]),
-        )
-      } else void run()
-    }, 200)
+    this.#timer = setTimeout(
+      () => {
+        this.#timer = undefined
+        const run = () => this.#run(revision, request, statusRevision)
+        if (queued) {
+          let advance: (() => void) | undefined
+          const cancelled = new Promise<void>((resolve) => (advance = this.#advance = resolve))
+          processing = processing.then(() =>
+            Promise.race([
+              run().finally(() => {
+                if (this.#advance === advance) this.#advance = undefined
+              }),
+              cancelled,
+            ]),
+          )
+        } else void run()
+      },
+      immediate ? 0 : 60,
+    )
   }
 
   #cancel() {
@@ -163,35 +186,19 @@ export class Preview {
     try {
       const processor = (this.#processor ??= new Processor())
       const { overrides, pages } = request
-      const ids = pages ? applicable(this.#input.description, pages) : []
+      const ids = pages ? applicable(this.#input.description, pages) : Object.keys(this.#input.description.parameters)
       const scope = new Set(ids)
-      const result = pages
-        ? await processor.run(this.#input.bytes, revision, {
-            reset: ids,
-            overrides: Object.fromEntries(Object.entries(overrides).filter(([id]) => scope.has(id))),
-            buffer: { input: this.#input.id, pages },
-          })
-        : await processor.compose(
-            {
-              version: 1,
-              sources: { [this.#input.id]: { input: this.#input.id, overrides } },
-              parts: [
-                {
-                  pages: Array.from({ length: this.#input.description.pageCount }, (_, page) => ({
-                    source: this.#input.id,
-                    page,
-                  })),
-                  copies: 1,
-                  front: false,
-                },
-              ],
-            },
-            [this.#input],
-            revision,
-          )
+      const scopedOverrides = pages
+        ? Object.fromEntries(Object.entries(overrides).filter(([id]) => scope.has(id)))
+        : overrides
+      const result = await processor.run(this.#input.bytes, revision, {
+        reset: ids,
+        overrides: scopedOverrides,
+        ...(pages ? { buffer: { input: this.#input.id, pages } } : {}),
+      })
       if (this.#disposed || revision !== this.#revision) return
       const expected = pages?.length ?? this.#input.description.pageCount
-      if (result.description.pageCount !== expected || (!pages && result.provenance?.pages.length !== expected))
+      if (result.description.pageCount !== expected)
         throw new Error("The styled PDF does not match the expected page count.")
       task = await openPDF(new Uint8Array(result.bytes))
       if (this.#disposed || revision !== this.#revision) {
@@ -204,6 +211,19 @@ export class Preview {
         throw new Error("The styled PDF could not be inspected with the expected page count.")
       await verifyPDF(pdf)
       if (this.#disposed || revision !== this.#revision) return
+      const previous = this.#displayed
+      if (previous && previous.pdf !== this.#input.pdf && previous.pdf !== pdf) {
+        const nextPositions = pages ? new Map(pages.map((page, index) => [page, index])) : undefined
+        const pairs: [number, number][] = []
+        const count = this.#input.description.pageCount
+        for (let p = 0; p < count; p++) {
+          if (this.#pageChanged(p, previous.overrides, overrides)) continue
+          const oldIndex = previous.kind === "full" ? p : previous.positions.get(p)
+          const newIndex = nextPositions ? nextPositions.get(p) : p
+          if (oldIndex !== undefined && newIndex !== undefined) pairs.push([oldIndex, newIndex])
+        }
+        if (pairs.length) migrateRasters(previous.pdf, pdf, pairs)
+      }
       this.#host.documents.add(pdf, task, { bytes: new Uint8Array(result.bytes), description: result.description })
       this.#completed = pages ? undefined : result.bytes
       this.#displayed = pages

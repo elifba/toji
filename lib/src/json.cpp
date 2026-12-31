@@ -1,11 +1,9 @@
 #include "json.hh"
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <limits>
 #include <optional>
 #include <stdexcept>
-#include <unordered_set>
 
 namespace toji {
 namespace {
@@ -66,9 +64,15 @@ namespace {
         return cp;
     }
 
-    void write_escaped_string(std::string_view value, std::string& out, std::size_t limit)
+    void write_unicode_escape(std::string& out, unsigned int code)
     {
         static constexpr char hex[] = "0123456789abcdef";
+        const char esc[6] {'\\', 'u', '0', '0', hex[(code >> 4U) & 0x0fU], hex[code & 0x0fU]};
+        out.append(esc, 6);
+    }
+
+    void write_escaped_string(std::string_view value, std::string& out, std::size_t limit)
+    {
         auto ensure = [&](std::size_t add) {
             detail::require(
                 add <= limit - out.size(), "Serialized JSON exceeds the trusted byte limit.", "limit-exceeded");
@@ -80,11 +84,20 @@ namespace {
             const auto ch = static_cast<unsigned char>(value[i]);
             if (ch >= 0x80U) {
                 auto next = i;
-                if (decode_utf8(value, next)) {
+                if (auto cp = decode_utf8(value, next)) {
+                    if (*cp >= 0x80U && *cp <= 0x9fU) {
+                        if (i > start) {
+                            ensure(i - start);
+                            out.append(value.data() + start, i - start);
+                        }
+                        ensure(6);
+                        write_unicode_escape(out, static_cast<unsigned int>(*cp));
+                        start = next;
+                    }
                     i = next - 1;
                     continue;
                 }
-            } else if (ch >= 0x20U && ch != '"' && ch != '\\')
+            } else if (ch >= 0x20U && ch != 0x7fU && ch != '"' && ch != '\\')
                 continue;
             if (i > start) {
                 ensure(i - start);
@@ -126,10 +139,8 @@ namespace {
                     append_utf8(out, 0xfffdU);
                     break;
                 }
-                const auto uc = static_cast<unsigned int>(ch);
-                const char esc[6] {'\\', 'u', '0', '0', hex[(uc >> 4U) & 0x0fU], hex[uc & 0x0fU]};
                 ensure(6);
-                out.append(esc, 6);
+                write_unicode_escape(out, static_cast<unsigned int>(ch));
                 break;
             }
             }
@@ -191,14 +202,30 @@ namespace {
         append("}");
     }
 
+    bool number_overflows_binary64(std::string_view raw, bool has_exp, bool exp_negative)
+    {
+        if (!has_exp && raw.size() <= 300)
+            return false;
+        double parsed = 0;
+        auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), parsed);
+        if (end != raw.data() + raw.size())
+            return true;
+        if (error == std::errc::result_out_of_range) {
+            // Subnormal underflow to zero is representable in IEEE-754 binary64 JSON; overflow is not.
+            if (exp_negative || (!has_exp && raw.starts_with("0.")))
+                return false;
+            return true;
+        }
+        return error != std::errc {} || !std::isfinite(parsed);
+    }
+
     class Parser {
     public:
         Parser(std::string_view input, bool strict)
             : input_(input)
             , strict_(strict)
+            , max_depth_(strict ? 32U : 256U)
         {
-            if (strict_)
-                keys_.resize(32);
         }
 
         Json parse_root()
@@ -216,7 +243,7 @@ namespace {
         std::size_t depth_ {0};
         std::size_t count_ {0};
         bool strict_ {true};
-        std::vector<std::unordered_set<std::string>> keys_;
+        std::size_t max_depth_ {32};
 
         static constexpr bool is_ws(unsigned char c) noexcept
         {
@@ -348,18 +375,14 @@ namespace {
                 ++pos_;
                 detail::require(pos_ < input_.size(), "Invalid JSON number.");
             }
-            std::size_t int_digits = 0;
             if (input_[pos_] == '0') {
                 ++pos_;
-                int_digits = 1;
                 detail::require(pos_ == input_.size() || !(input_[pos_] >= '0' && input_[pos_] <= '9'),
                     "Leading zeros in JSON number.");
             } else {
                 detail::require(input_[pos_] >= '1' && input_[pos_] <= '9', "Invalid JSON number.");
-                const auto int_start = pos_;
                 while (pos_ < input_.size() && input_[pos_] >= '0' && input_[pos_] <= '9')
                     ++pos_;
-                int_digits = pos_ - int_start;
             }
             if (pos_ < input_.size() && input_[pos_] == '.') {
                 ++pos_;
@@ -369,33 +392,30 @@ namespace {
                     ++pos_;
             }
             bool has_exp = false;
+            bool exp_negative = false;
             if (pos_ < input_.size() && (input_[pos_] == 'e' || input_[pos_] == 'E')) {
                 has_exp = true;
                 ++pos_;
-                if (pos_ < input_.size() && (input_[pos_] == '+' || input_[pos_] == '-'))
+                if (pos_ < input_.size() && (input_[pos_] == '+' || input_[pos_] == '-')) {
+                    exp_negative = input_[pos_] == '-';
                     ++pos_;
+                }
                 detail::require(
                     pos_ < input_.size() && input_[pos_] >= '0' && input_[pos_] <= '9', "Invalid JSON exponent.");
                 while (pos_ < input_.size() && input_[pos_] >= '0' && input_[pos_] <= '9')
                     ++pos_;
             }
             const auto raw = input_.substr(start, pos_ - start);
-            if (strict_ && (has_exp || int_digits > 300)) {
-                double parsed = 0;
-                auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), parsed);
-                detail::require(error == std::errc {} && end == raw.data() + raw.size() && std::isfinite(parsed),
-                    "Number is not a finite binary64 value.");
-            }
+            if (strict_)
+                detail::require(
+                    !number_overflows_binary64(raw, has_exp, exp_negative), "Number is not a finite binary64 value.");
             return Json::number(std::string(raw));
         }
 
         Json parse_object()
         {
-            if (strict_)
-                detail::require(depth_ < 32, "JSON nesting exceeds 32.", "limit-exceeded");
-            const auto frame_idx = depth_++;
-            if (strict_)
-                keys_[frame_idx].clear();
+            detail::require(depth_ < max_depth_, "JSON nesting exceeds its limit.", "limit-exceeded");
+            ++depth_;
             ++pos_;
             auto obj = Json::object();
             skip_ws();
@@ -408,7 +428,7 @@ namespace {
                 skip_ws();
                 auto key = parse_string();
                 if (strict_)
-                    detail::require(keys_[frame_idx].insert(key).second, "Duplicate JSON member: " + key);
+                    detail::require(obj.find(key) == nullptr, "Duplicate JSON member: " + key);
                 skip_ws();
                 detail::require(pos_ < input_.size() && input_[pos_] == ':', "Expected ':' after JSON key.");
                 ++pos_;
@@ -431,8 +451,7 @@ namespace {
 
         Json parse_array()
         {
-            if (strict_)
-                detail::require(depth_ < 32, "JSON nesting exceeds 32.", "limit-exceeded");
+            detail::require(depth_ < max_depth_, "JSON nesting exceeds its limit.", "limit-exceeded");
             ++depth_;
             ++pos_;
             auto arr = Json::array();
@@ -492,14 +511,6 @@ namespace {
     };
 }
 
-Json Json::object(std::initializer_list<std::pair<std::string, Json>> members)
-{
-    Object map;
-    for (const auto& [key, child] : members)
-        map.insert_or_assign(key, child);
-    return Json(std::move(map));
-}
-
 bool Json::as_bool() const
 {
     detail::require(is_bool(), "Expected a boolean.");
@@ -547,16 +558,7 @@ const Json* Json::find(std::string_view key) const
     if (!is_object())
         return nullptr;
     const auto& map = std::get<Object>(value_);
-    const auto found = map.find(std::string(key));
-    return found == map.end() ? nullptr : &found->second;
-}
-
-Json* Json::find(std::string_view key)
-{
-    if (!is_object())
-        return nullptr;
-    auto& map = std::get<Object>(value_);
-    const auto found = map.find(std::string(key));
+    const auto found = map.find(key);
     return found == map.end() ? nullptr : &found->second;
 }
 
@@ -607,6 +609,33 @@ namespace json {
         write_escaped_string(text, out, std::numeric_limits<std::size_t>::max());
         return out;
     }
+
+    std::string sanitize_controls(std::string_view text)
+    {
+        std::string out;
+        out.reserve(text.size());
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            const auto ch = static_cast<unsigned char>(text[i]);
+            if (ch >= 0x80U) {
+                auto next = i;
+                if (auto cp = decode_utf8(text, next)) {
+                    if (*cp >= 0x80U && *cp <= 0x9fU)
+                        write_unicode_escape(out, static_cast<unsigned int>(*cp));
+                    else
+                        out.append(text.data() + i, next - i);
+                    i = next - 1;
+                    continue;
+                }
+                append_utf8(out, 0xfffdU);
+                continue;
+            }
+            if (ch < 0x20U || ch == 0x7fU)
+                write_unicode_escape(out, static_cast<unsigned int>(ch));
+            else
+                out.push_back(static_cast<char>(ch));
+        }
+        return out;
+    }
 }
 
 Error::Error(const std::string& code, const std::string& message, const std::string& source,
@@ -614,8 +643,11 @@ Error::Error(const std::string& code, const std::string& message, const std::str
     : std::runtime_error(message)
     , code_(code)
     , source_(source)
+    , location_(location)
 {
-    auto result = Json::object({{"code", Json::string(code)}, {"message", Json::string(message)}});
+    auto result = Json::object();
+    result.set("code", Json::string(code));
+    result.set("message", Json::string(message));
     if (!source.empty()) {
         result.set("source", Json::string(source));
         result.set("location", Json::string(location));
@@ -625,78 +657,26 @@ Error::Error(const std::string& code, const std::string& message, const std::str
     record = json::encode(result, pipeline_limit);
 }
 
+Error::Error(RawTag, std::string code, const std::string& message, std::string source, std::string location,
+    std::string raw_record)
+    : std::runtime_error(message)
+    , code_(std::move(code))
+    , source_(std::move(source))
+    , location_(std::move(location))
+    , record(std::move(raw_record))
+{
+}
+
+Error Error::from_record(
+    std::string code, const std::string& message, std::string source, std::string location, std::string raw_record)
+{
+    return Error(RawTag {}, std::move(code), message, std::move(source), std::move(location), std::move(raw_record));
+}
+
 namespace detail {
     [[noreturn]] void fail(std::string_view message, std::string_view code)
     {
         throw Error(std::string(code), std::string(message));
-    }
-
-    Matrix multiply(const Matrix& a, const Matrix& b)
-    {
-        Matrix result {a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3],
-            a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]};
-        for (const auto n : result)
-            require(std::isfinite(n), "Transform arithmetic overflow.", "unsupported-context");
-        return result;
-    }
-
-    std::string decimal(double value)
-    {
-        require(std::isfinite(value), "Unrepresentable style number.", "unsupported-context");
-        if (value == 0)
-            value = 0;
-        std::array<char, 32> buffer {};
-        auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-        require(error == std::errc {}, "Cannot serialize style number.");
-        std::string result(buffer.data(), end);
-        const auto exponent = result.find('e');
-        if (exponent == std::string::npos)
-            return result;
-        const int power = std::stoi(result.substr(exponent + 1));
-        auto mantissa = result.substr(0, exponent);
-        const bool negative = mantissa.starts_with('-');
-        if (negative)
-            mantissa.erase(0, 1);
-        const auto dot = mantissa.find('.');
-        const int point = static_cast<int>(dot == std::string::npos ? mantissa.size() : dot) + power;
-        if (dot != std::string::npos)
-            mantissa.erase(dot, 1);
-        if (point <= 0)
-            result = "0." + std::string(static_cast<std::size_t>(-point), '0') + mantissa;
-        else if (point >= static_cast<int>(mantissa.size()))
-            result = mantissa + std::string(static_cast<std::size_t>(point - static_cast<int>(mantissa.size())), '0');
-        else {
-            mantissa.insert(static_cast<std::size_t>(point), ".");
-            result = mantissa;
-        }
-        return (negative ? "-" : "") + result;
-    }
-
-    std::string pointer(const std::string& key)
-    {
-        std::string result;
-        for (const char c : key)
-            result += c == '~' ? "~0" : c == '/' ? "~1" : std::string(1, c);
-        return result;
-    }
-
-    void identifier(const std::string& text, std::string_view code)
-    {
-        require(text.size() <= 4096, "JSON string exceeds 4096 bytes.", "limit-exceeded");
-        require(!text.empty(), "An ID must not be empty.", code);
-        std::size_t position = 0;
-        while (position < text.size()) {
-            const auto byte = static_cast<unsigned char>(text[position]);
-            if (byte < 0x80U) {
-                require(byte >= 32U && byte != 127U, "An ID contains a control character.", code);
-                ++position;
-                continue;
-            }
-            const auto cp = decode_utf8(text, position);
-            if (!cp)
-                fail("Invalid Unicode.", code);
-            require(*cp > 159U, "An ID contains a control character.", code);
-        }
     }
 }
 }

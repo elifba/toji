@@ -25,7 +25,7 @@ priv struct Reference {
     priv hash: str,
     priv count: u64,
     priv names: str = "",
-    priv publication: Option<std.json.DocNode> = .None,
+    priv pub_raw: str = "",
 }
 
 priv fn reference(
@@ -51,16 +51,17 @@ priv fn reference(
         if encoded.len() > MANIFEST_LIMIT { fail limit("Page names exceed 16 MiB.") }
     }
     let names = if index.names.is_empty() { "" } else { std.enc.hex_32(std.crypto.sha256(encoded)) }
-    Reference { hash: move hash, count: index.count, names: move names }
+    let pub_raw = if manifest.root().get("publication") is .Some(value) { raw_json(value)? } else { "" }
+    Reference { hash: move hash, count: index.count, names: move names, pub_raw: move pub_raw }
 }
 
 priv fn write_reference(mut out: std.json.Writer, facts: Reference) fails { Error } {
     out.field_str("sha256", facts.hash)
     out.field_u64("pageCount", facts.count)
     if facts.names != "" { out.field_str("pageNamesSha256", facts.names) }
-    if facts.publication is .Some(value) {
+    if facts.pub_raw != "" {
         out.key("publication")
-        emit(mut out, raw_json(value)?)?
+        emit(mut out, facts.pub_raw)?
     }
 }
 
@@ -70,7 +71,6 @@ pub fn recipe_reference(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } 
     let index = PageIndex { count: doc.pages().len() }
     let out = object_writer()
     let current = reference(doc, manifest, mut index)?
-    if !manifest.is_empty() { current.publication = manifest.root().get("publication") }
     write_reference(mut out, current)?
     out.end_object()
     out.finish_bytes()
@@ -101,25 +101,31 @@ priv fn optional_json(item: std.json.DocNode, key: str) -> str fails { Error } {
 
 priv fn same_publication(a: std.json.DocNode, b: std.json.DocNode) -> bool fails { Error } {
     text(member(a, "id")?)? == text(member(b, "id")?)? &&
-        real(member(a, "compat")?)? == real(member(b, "compat")?)?
+        safe_positive_int(member(a, "compat")?)? == safe_positive_int(member(b, "compat")?)?
 }
 
 priv fn compare_reference(
     mut out: std.json.Writer, before: std.json.DocNode, current: Reference, path: str, unique: bool,
-) -> str fails { Error } {
+) -> (str, Option<Error>) fails { Error } {
     let missing = false
     if before.get("publication") is .Some(old) {
-        if current.publication is .Some(now) {
-            if !same_publication(old, now)? {
-                diagnostic(mut out, "input-incompatible",
-                    "The publication identity or compat value vetoes this Recipe. Force cannot override this restriction.",
-                    "$path/publication", (raw_json(old)?, raw_json(now)?))?
-                return "error"
+        if current.pub_raw != "" {
+            let now_doc = std.json.Doc.new()
+            parse(mut now_doc, std.bytes.of_str(current.pub_raw), "manifest", MANIFEST_LIMIT)?
+            if !same_publication(old, now_doc.root())? {
+                let message = "The publication identity or compat value vetoes this Recipe. Force cannot override this restriction."
+                let location = "$path/publication"
+                diagnostic(mut out, "input-incompatible", message, location, (raw_json(old)?, current.pub_raw.clone()))?
+                let veto = Error {
+                    code: "input-incompatible", message: message.clone(),
+                    source: "request", location: move location,
+                }
+                return ("error", .Some(move veto))
             }
         } else { missing = true }
     }
     let hash = current.hash
-    if before.get("sha256") is .Some(value) && text(value)? == hash { return "ready" }
+    if !missing && before.get("sha256") is .Some(value) && text(value)? == hash { return ("ready", .None) }
     let start = out.len()
     if missing {
         diagnostic(mut out, "publication-missing", "The recorded publication declaration is missing from this PDF.",
@@ -150,8 +156,8 @@ priv fn compare_reference(
             "Some page names are missing or repeated. Their physical order cannot be verified.",
             "$path/pageNamesSha256", ("", ""))?
     }
-    if out.len() != start { return "review" }
+    if out.len() != start { return ("review", .None) }
     diagnostic(mut out, "input-updated", "The PDF changed; its recorded page sequence and Recipe choices still match.",
         path, (optional_json(before, "sha256")?, std.json.encode(hash)))?
-    "update"
+    ("update", .None)
 }

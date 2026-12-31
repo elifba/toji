@@ -5,7 +5,7 @@ namespace toji::cli {
 void profiles(const Arguments& args)
 {
     args.validate({});
-    Session document;
+    auto document = make_session();
     document.open(read(args.input, pdf_limit));
     const auto described = json::parse_trusted(document.describe());
     const auto* sets = described.find("profileSets");

@@ -5,17 +5,21 @@
 #include <optional>
 #include <string>
 
-namespace toji::cli {
+namespace toji::detail {
 class Session {
 public:
-    Session();
+    using InterruptCheck = void (*)();
+
+    explicit Session(InterruptCheck interrupt_check = nullptr);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
     void open(const std::string& pdf);
+#ifdef TOJI_HAS_IMPRINTER
     std::string declaration(const std::string& bytes, const std::optional<std::string>& preview);
     std::string imprint(const std::string& pdf, const std::string& layout);
+#endif
     bool has_manifest() const;
     std::string describe();
     std::string style(const std::string& changes, const std::string& reset = "[]");
@@ -28,10 +32,14 @@ public:
     std::string provenance() const;
 
 private:
+    void check_runtime() const;
     void check() const;
+    std::string copy(bool provenance) const;
     std::string result() const;
-    std::uint64_t handle;
-    std::uint32_t document {};
+
+    InterruptCheck interrupt_check_ {nullptr};
+    std::uint64_t handle_ {0};
+    std::uint32_t document_ {0};
 };
 }
 #endif

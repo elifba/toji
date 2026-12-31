@@ -3,7 +3,6 @@
 require "base64"
 require "digest"
 require "fileutils"
-require "hexapdf"
 require "json"
 require "open3"
 require "pathname"

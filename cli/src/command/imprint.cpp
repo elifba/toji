@@ -34,14 +34,12 @@ void imprint(const Arguments& args)
         options.height = dimension("--height");
     if (args.options.contains("--dpi"))
         options.dpi = dimension("--dpi");
-    std::optional<std::string> preview;
     if (args.options.contains("--preview"))
-        preview = read(args.options.at("--preview"), pdf_limit);
+        options.preview = read(args.options.at("--preview"), pdf_limit);
     auto svg = read(args.input, pdf_limit);
-    Session session;
-    auto targets = session.declaration(read(args.options.at("--declaration"), json_limit), preview);
+    auto declaration = read(args.options.at("--declaration"), json_limit);
+    check_interrupt();
     RendererCaches caches;
-    auto artwork = render_svg(svg, targets, options);
-    changed(args, session.imprint(artwork.pdf, artwork.layout));
+    changed(args, toji::imprint(svg, declaration, options));
 }
 }

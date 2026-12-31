@@ -24,7 +24,7 @@
     id: string
     entry: Entry
     draft?: string
-    change: (id: string, text: string) => void
+    change: (id: string, text: string, immediate?: boolean) => void
     reset: (id: string) => void
     coverage?: number
     scope: string
@@ -156,21 +156,28 @@
         event.preventDefault()
         pinned = !pinned
         leave()
-      }}><Icon name="info" /></summary
+      }}
     >
+      <Icon name="info" />
+    </summary>
     <!-- Keyboard users need focus here to scroll long authored details. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div tabindex="0" role="region" aria-label={`${title} information`}>
       {#if schema.details?.trim()}<p class="parameter-details">{schema.details}</p>{/if}
       <code class="parameter-id">{id}</code>
       <p id={`${key}-state`}>
-        {#if entry.baseline.kind === "uniform"}Baseline: {format(entry.baseline.value, true)}{unit ? ` ${unit}` : ""}
-        {:else if entry.baseline.kind === "mixed"}Mixed baseline · no single original value.
-        {:else}Unrepresentable baseline: {entry.baseline.reason}{/if}
+        {#if entry.baseline.kind === "uniform"}
+          Baseline: {format(entry.baseline.value, true)}{unit ? ` ${unit}` : ""}
+        {:else if entry.baseline.kind === "mixed"}
+          Mixed baseline · no single original value.
+        {:else}
+          Unrepresentable baseline: {entry.baseline.reason}
+        {/if}
       </p>
       <p id={`${key}-scope`} class="scope">Input pages: {scope}</p>
       {#if coverage !== undefined}<p>{coverage} eligible Output pages</p>{/if}
-      {#if schema.type === "number"}<p id={`${key}-constraints`} class="constraints">
+      {#if schema.type === "number"}
+        <p id={`${key}-constraints`} class="constraints">
           {schema.minimum !== undefined ? `Minimum: ${format(schema.minimum, true)}${unit}. ` : ""}
           {schema.exclusiveMinimum !== undefined
             ? `Greater than ${format(schema.exclusiveMinimum, true)}${unit}. `
@@ -179,7 +186,8 @@
           {schema.exclusiveMaximum !== undefined
             ? `Less than ${format(schema.exclusiveMaximum, true)}${unit}. `
             : ""}Fractional values are allowed.
-        </p>{/if}
+        </p>
+      {/if}
     </div>
   </details>
 {/snippet}
@@ -187,25 +195,36 @@
 <article class={["control", { compact }]} aria-labelledby={`${key}-title`}>
   <div class="control-label">
     <div>
-      {#if property === "display"}<span id={`${key}-title`}
-          >{#if caption && caption !== title}<span class="visually-hidden">{title}</span><span aria-hidden="true"
-              >{caption}</span
-            >{:else}{title}{/if}</span
-        >
-      {:else}<label id={`${key}-title`} for={`${key}-input`}
-          >{#if caption && caption !== title}<span class="visually-hidden">{title}{unit ? ` (${unit})` : ""}</span><span
-              aria-hidden="true">{caption}{unit ? ` (${unit})` : ""}</span
-            >{:else}{title}{unit ? ` (${unit})` : ""}{/if}</label
-        >{/if}
-      {#if schema.description}<span id={`${key}-description`} class="control-description">
+      {#if property === "display"}
+        <span id={`${key}-title`}>
+          {#if caption && caption !== title}
+            <span class="visually-hidden">{title}</span><span aria-hidden="true">{caption}</span>
+          {:else}
+            {title}
+          {/if}
+        </span>
+      {:else}
+        <label id={`${key}-title`} for={`${key}-input`}>
+          {#if caption && caption !== title}
+            <span class="visually-hidden">{title}{unit ? ` (${unit})` : ""}</span><span aria-hidden="true">
+              {caption}{unit ? ` (${unit})` : ""}
+            </span>
+          {:else}
+            {title}{unit ? ` (${unit})` : ""}
+          {/if}
+        </label>
+      {/if}
+      {#if schema.description}
+        <span id={`${key}-description`} class="control-description">
           {schema.description}
-        </span>{/if}
+        </span>
+      {/if}
     </div>
     {@render information()}
   </div>
   <p id={`${key}-choice`} class={["state", { override }]}>
     <strong>{override ? "Explicit override" : "Original state"}</strong>
-    {#if property === "display" && text === ""}<span> · No single value</span>{/if}
+    {#if property === "display" && text === ""}<span>· No single value</span>{/if}
   </p>
   <div class={["entry", { invalid: !!error }]}>
     {#if color}
@@ -240,7 +259,7 @@
               name={`${key}-display`}
               {value}
               checked={text === value}
-              onchange={() => change(id, value)}
+              onchange={() => change(id, value, true)}
             />
             <Icon name={value === "inline" ? "eye" : "eye-off"} />
             {value === "inline" ? "Show" : "Hide"}
@@ -254,13 +273,12 @@
           value={text}
           aria-describedby={describedBy}
           aria-invalid={!!error}
-          onchange={(event) => change(id, event.currentTarget.value)}
+          onchange={(event) => change(id, event.currentTarget.value, true)}
         >
           {#if text === ""}<option value="" disabled>Choose a value · {entry.baseline.kind} baseline</option>{/if}
-          {#each schema.enum as option (option)}<option
-              value={String(option)}
-              disabled={!!feedback(entry, String(option))}>{format(option, true)}</option
-            >{/each}
+          {#each schema.enum as option (option)}
+            <option value={String(option)} disabled={!!feedback(entry, String(option))}>{format(option, true)}</option>
+          {/each}
         </select>
         <Icon name="next" />
       </div>
@@ -319,16 +337,20 @@
         aria-label={color ? `Darken ${title}` : `Decrease ${title}`}
         title={color ? `Darken ${title}` : `Decrease ${title}`}
         disabled={decrease === undefined}
-        onclick={() => change(id, decrease!)}>−</button
+        onclick={() => change(id, decrease!, true)}
       >
+        −
+      </button>
       <button
         type="button"
         class="step"
         aria-label={color ? `Lighten ${title}` : `Increase ${title}`}
         title={color ? `Lighten ${title}` : `Increase ${title}`}
         disabled={increase === undefined}
-        onclick={() => change(id, increase!)}>+</button
+        onclick={() => change(id, increase!, true)}
       >
+        +
+      </button>
     {/if}
     <button
       type="button"
@@ -336,8 +358,10 @@
       aria-label={`Reset ${title}`}
       title={`Reset ${title}`}
       disabled={!override}
-      onclick={() => reset(id)}><span aria-hidden="true">↺</span></button
+      onclick={() => reset(id)}
     >
+      <span aria-hidden="true">↺</span>
+    </button>
   </div>
 
   <Feedback header kind="error" text={error} summary={`Check ${title}.`} id={`${key}-error`} />

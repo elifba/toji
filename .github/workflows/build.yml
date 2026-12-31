@@ -105,10 +105,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.browser-plan.outputs.matrix) }}
-    env:
-      BUNDLE_PATH: ${{ github.workspace }}/.local/var/ruby
-      BUNDLE_APP_CONFIG: ${{ github.workspace }}/.local/var/ruby
-      BUNDLE_FROZEN: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,15 +114,8 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
-      - name: Cache Ruby dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .local/var/ruby
-          key: ruby-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'Gemfile.lock') }}
       - name: Install browser check dependencies
         run: |
-          bundle install
           make setup-web
           # Regional Azure and EC2 mirrors throttled package downloads in CI.
           if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -Ei '/(azure|ec2)\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt; fi

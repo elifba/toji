@@ -53,7 +53,7 @@ priv fn style_options(manifest: std.json.Doc) -> Options fails { Error } {
                 let patch = member(profile, "overrides")?
                 let values: Vec<(str, str)> = []
                 let it = patch.fields()
-                while it.next(patch) is .Some(field) { values.push((field.key_str(), scalar(field.value)?)) }
+                while it.next(patch) is .Some(field) { values.push((field.key_str(), canonical_scalar(field.value)?)) }
                 options.entries.push((id.clone(), Setting.Profile(move key, move values)))
             }
         }
@@ -65,11 +65,6 @@ priv struct Intent {
     priv values: std.BTreeMap<str, str> = std.BTreeMap.new(),
     priv profiles: std.BTreeMap<str, str> = std.BTreeMap.new(),
     priv edits: std.BTreeSet<str> = std.BTreeSet.new(),
-}
-
-priv fn scalar(node: std.json.DocNode) -> str fails { Error } {
-    if node.is_number() && real(node)? == 0.0 { return "0" }
-    raw_json(node)?
 }
 
 priv fn resolve_selector(
@@ -99,7 +94,7 @@ priv fn resolve_selector(
             let value = member(query, "value")?
             if value.is_null() { let _ = intent.values.remove(id); continue }
             choice(schema, value)?
-            intent.values.insert(id.clone(), scalar(value)?)
+            intent.values.insert(id.clone(), canonical_scalar(value)?)
         }
     }
 }

@@ -17,9 +17,10 @@ type ProcessorError = {
 export type Failure = { kind: "processor"; record: ProcessorError } | { kind: "host"; message: string }
 export type Inspection = { revision: number; description: Description; reference?: Reference; check?: InputCheck }
 export type Operation =
-  | { opening: { bytes: ArrayBuffer; binding?: { recipe: string; input: string } } }
+  | { opening: { bytes: ArrayBuffer; sourceId?: number; binding?: { recipe: string; input: string } } }
   | {
       bytes: ArrayBuffer
+      sourceId?: number
       changes?: {
         overrides: Record<string, Scalar>
         reset: string[]

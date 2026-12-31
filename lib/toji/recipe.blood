@@ -57,13 +57,17 @@ priv fn selector(item: std.json.DocNode, profile: bool) fails { Error } {
     } else {
         if profile { fields(item, ["family", "name"], ["all"])? }
         else { fields(item, ["family", "key", "value"], ["all"])? }
-        let _ = label(member(item, "family")?)?
-        let _ = label(member(item, if profile { "name" } else { "key" })?)?
+        let _ = nonblank_id(member(item, "family")?)?
+        let _ = nonblank_id(member(item, if profile { "name" } else { "key" })?)?
         if item.get("all") is .Some(value) && value.as_bool() is .None { fail invalid("Expected a Boolean all flag.") }
     }
     if !profile {
         let v = member(item, "value")?
-        if !v.is_null() && !v.is_str() && !v.is_number() { fail invalid("Expected a scalar or null reset.") }
+        if v.is_number() {
+            let _ = real(v)?
+        } else if !v.is_null() && !v.is_str() {
+            fail invalid("Expected a scalar or null reset.")
+        }
     }
 }
 
@@ -93,8 +97,7 @@ priv fn recipe_page(
     page: std.json.DocNode, sources: std.json.DocNode, mut used: std.BTreeSet<str>,
 ) fails { Error } {
     if page.get("blank") is .Some(_) {
-        let empty: std.BTreeMap<str, u64> = std.BTreeMap.new()
-        let _ = plan_page(page, 0, empty)?
+        let _ = blank_page(page)?
         return
     }
     let key = text(member(page, "source")?)?
@@ -102,7 +105,7 @@ priv fn recipe_page(
     let _ = used.insert(move key)
     if page.get("page") is .Some(value) {
         fields(page, ["source", "page"])?
-        if value.is_str() { let _ = label(value)? }
+        if value.is_str() { let _ = nonblank_id(value)? }
         else if (value.as_u64() ?? 10_000) >= 10_000 { fail invalid("Invalid page index.") }
     } else {
         fields(page, ["source", "pages"])?
@@ -113,14 +116,15 @@ priv fn recipe_page(
 priv fn validate_recipe(root: std.json.DocNode) fails { Error } {
     fields(root, ["version", "inputs", "sources", "parts"], ["metadata"])?
     if member(root, "version")?.as_u64() != .Some(1) {
-        fail Error { code: "unsupported-version", message: "Invalid Recipe version." }
+        fail Error { code: "unsupported-version", message: "Invalid Recipe version.", location: "/version" }
     }
     if root.get("metadata") is .Some(meta) {
         let _ = document_metadata(meta, 10_000) catch { e => fail at_request(move e, "/metadata") }
     }
     let inputs = member(root, "inputs")?
+    if !inputs.is_object() { fail at_request(invalid("Expected an Input map."), "/inputs") }
     let sources = member(root, "sources")?
-    if !inputs.is_object() || !sources.is_object() { fail invalid("Expected Input and Source maps.") }
+    if !sources.is_object() { fail at_request(invalid("Expected a Source map."), "/sources") }
     if inputs.len() > 32 || sources.len() > 32 { fail limit("More than 32 Inputs or Sources.") }
     let refs = inputs.fields()
     while refs.next(inputs) is .Some(field) {
@@ -168,7 +172,7 @@ priv fn validate_recipe(root: std.json.DocNode) fails { Error } {
 
 priv fn read_recipe(request: [u8]) -> std.json.Doc fails { Error } {
     let json = std.json.Doc.new()
-    parse(mut json, request, "request", MANIFEST_LIMIT) catch { e => fail request_error(move e) }
+    parse(mut json, request, "request", MANIFEST_LIMIT, true) catch { e => fail request_error(move e) }
     validate_recipe(json.root()) catch { e => fail request_error(move e) }
     move json
 }

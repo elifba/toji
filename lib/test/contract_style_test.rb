@@ -215,12 +215,12 @@ module Toji
     end
 
     def test_vector_tokens_preserve_offsets_and_numeric_spelling
-      ["vector", "fallback"].each do |variant|
+      ["vector", "escaped"].each do |variant|
         source = file("#{variant}.pdf")
         fixture(
           source,
           pdf_objects: -> (objects, _) {
-            prefix = variant == "fallback" ? "% # QPDF lexer\r\n" : "% Vector lexer\r\n"
+            prefix = variant == "escaped" ? "% # Commented operator\r\n" : "% Vector lexer\r\n"
             objects[6] = objects[6].sub("\nstream\n", "\nstream\n#{prefix}q[1 +02.00] .5 d\n")
             objects[6] = objects[6].sub("\nendstream", "\nQ\nendstream")
           }

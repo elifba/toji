@@ -5,7 +5,7 @@ namespace toji::cli {
 void describe(const Arguments& args)
 {
     args.validate({});
-    Session document;
+    auto document = make_session();
     document.open(read(args.input, pdf_limit));
     check_interrupt();
     std::cout << document.describe() << "\n";

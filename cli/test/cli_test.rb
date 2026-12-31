@@ -454,6 +454,20 @@ module Toji
       end
     end
 
+    def test_cli_escapes_del_and_c1_controls_in_json_and_stderr
+      bad_path = @directory.join("bad-\x7f-\u009b.pdf")
+      failure = command("describe", bad_path, status: 2)
+      refute_includes(failure.stderr, "\x7f")
+      refute_includes(failure.stderr, "\u009b")
+      payload = JSON.generate({"bad\x7f\u009b" => 1})
+      request = @directory.join("controls.json").tap { it.write(payload) }
+      error = command("style", @prepared, "--overrides", request, "--output", @directory.join("out.pdf"), status: 1)
+      refute_includes(error.stderr, "\x7f")
+      refute_includes(error.stderr, "\u009b")
+      record = JSON.parse(error.stderr)
+      assert_equal("invalid-request", record["code"])
+    end
+
     private
 
     def prepare_profiles(set_id: "print", profile_id: "inkjet")

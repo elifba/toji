@@ -6,8 +6,7 @@ priv fn rebind(
 ) fails { Error } {
     let outer = content.marks[binding.outer]
     let counts: std.BTreeMap<(u64, str), u64> = std.BTreeMap.new()
-    let positions: Vec<u64> = []
-    let changed = false
+    let positions: Vec<u64> = Vec.with_capacity(outer.end_frame - outer.first_frame)
     for i in outer.first_frame..outer.end_frame {
         let call = content.frames[i]
         let key = (call.parent, call.resource.clone())
@@ -15,43 +14,50 @@ priv fn rebind(
         counts.insert(move key, n + 1)
         positions.push(n)
     }
-    let out = std.json.Writer.new()
-    out.begin_array()
+    let changed = false
     for i in 0..binding.marks.len() {
-        let loc = area.locators[i]
+        let steps = area_steps(model, area, i)
         let frame = content.marks[binding.marks[i]].frame
-        let chain: Vec<u64> = []
+        let depth = 0u64
+        let scan = frame
+        while scan != 0 {
+            if scan < outer.first_frame || scan >= outer.end_frame { fail invalid("Form outside region.") }
+            depth += 1
+            scan = content.frames[scan].parent
+        }
+        if depth != steps.len() { fail invalid("Changed invocation depth.") }
+        scan = frame
+        for j in 0..depth {
+            let step = steps[depth - j - 1]
+            let name = content.frames[scan].resource
+            let n = positions[scan - outer.first_frame]
+            if name != step.name || n != step.occurrence { changed = true }
+            scan = content.frames[scan].parent
+        }
+    }
+    if !changed { return }
+    let out = array_writer()
+    for i in 0..binding.marks.len() {
+        let base_idx = area_base(area, i)
+        let latent = area_latent(model, area, i)
+        let marker = area_marker(model, area, i)
+        let frame = content.marks[binding.marks[i]].frame
+        let chain: Vec<u64> = Vec.with_capacity(area_steps(model, area, i).len())
         while frame != 0 {
-            if frame < outer.first_frame || frame >= outer.end_frame { fail invalid("Form outside region.") }
             chain.push(frame)
             frame = content.frames[frame].parent
         }
-        if chain.len() != loc.steps.len() { fail invalid("Changed invocation depth.") }
-        out.begin_object()
-        out.key("path")
-        out.begin_array()
+        let steps: Vec<(str, u64)> = Vec.with_capacity(chain.len())
         for j in 0..chain.len() {
             let child = chain[chain.len() - j - 1]
-            let name = content.frames[child].resource
-            let n = positions[child - outer.first_frame]
-            if name != loc.steps[j].name || n != loc.steps[j].occurrence { changed = true }
-            out.begin_object()
-            out.field_str("resource", name)
-            out.field_u64("occurrence", n)
-            out.end_object()
+            steps.push((content.frames[child].resource.clone(), positions[child - outer.first_frame]))
         }
-        out.end_array()
-        out.field_str("marker", loc.marker)
-        out.field_str("baseline", model.ids[loc.base])
-        let fill = if loc.latent { "latent" } else if model.bases[loc.base].fills { "existing" } else { "none" }
-        out.field_str("fill", fill)
-        out.end_object()
-        if out.len() > MANIFEST_LIMIT { fail limit("Expanded record set exceeds 16 MiB.") }
+        let fill = if latent { "latent" } else if model.bases[base_idx].fills { "existing" } else { "none" }
+        write_locator(mut out, steps, marker, model.ids[base_idx], fill)
+        if out.len() > changes.remaining { fail limit("Updated records exceed 16 MiB.") }
     }
     out.end_array()
-    if changed {
-        if out.len() > changes.remaining { fail limit("Updated records exceed 16 MiB.") }
-        changes.remaining -= out.len()
-        changes.records.insert(area.id.clone(), out.finish())
-    }
+    if out.len() > changes.remaining { fail limit("Updated records exceed 16 MiB.") }
+    changes.remaining -= out.len()
+    changes.records.insert(area.id.clone(), out.finish())
 }

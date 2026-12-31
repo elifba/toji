@@ -29,7 +29,7 @@ priv const FILL: str = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"
 priv const LAYOUT: str = r#"{"width":100,"height":100,"runs":[{"target":"","page":0},{"target":"g","page":1}]}"#
 
 test "capture skips background marks, normalizes F, aliases nested Forms and canonicalizes zero" {
-    let (source, _) = toji.read_declaration(FILL, .None)?
+    let (source, _) = read_declaration(FILL, .None)?
     let bytes = produce(move source, rendered("10 10 5 5 re F"), LAYOUT)?
     let doc = toji.open_pdf(bytes.view_of())?
     defer doc.close()
@@ -41,7 +41,7 @@ test "capture skips background marks, normalizes F, aliases nested Forms and can
 
 test "translated artwork keeps its stroke and shares identical row records" {
     let declaration = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"w":{"schema":{"type":"number","maximum":1},"binding":{"targets":["g"],"property":"stroke-width"}}}}"##
-    let (source, _) = toji.read_declaration(declaration, .None)?
+    let (source, _) = read_declaration(declaration, .None)?
     let run = r#"{"target":"g","placements":[{"page":1,"x":1e-19,"y":0,"clips":[[20,20,80,20,80,80,20,80]]},{"page":1,"x":40,"y":0,"clips":[[20,20,80,20,80,80,20,80]]}]}"#
     let layout = "{\"width\":100,\"height\":100,\"runs\":[$run,$run]}"
     let bytes = produce(move source, rendered("1 50 m 11 50 l S"), layout)?
@@ -54,17 +54,17 @@ test "translated artwork keeps its stroke and shares identical row records" {
 }
 
 test "imprint reports declaration and layout failures at the producer boundary" {
-    let (source, _) = toji.read_declaration(FILL, .None)?
+    let (source, _) = read_declaration(FILL, .None)?
     let .Err(error) = try produce(move source, rendered("10 10 5 5 re S"), LAYOUT) else { assert false; return }
     assert error.source == "declaration" && error.location == "/parameters/a"
     let mismatch = std.text.replace(FILL, r#""type":"number""#, r#""type":"number","default":0.5"#)
-    let (definition, _) = toji.read_declaration(mismatch, .None)?
+    let (definition, _) = read_declaration(mismatch, .None)?
     let .Err(schema) = try produce(move definition, rendered("10 10 5 5 re f"), LAYOUT) else { assert false; return }
     assert schema.source == "declaration" && schema.location == "/parameters/a/schema/default"
     let bad = r#"{"targets":{},"parameters":{},"page":{}}"#
-    let .Err(page) = try toji.read_declaration(bad, .None) else { assert false; return }
+    let .Err(page) = try read_declaration(bad, .None) else { assert false; return }
     assert page.source == "declaration" && page.location == "/page"
-    let (other, _) = toji.read_declaration(FILL, .None)?
+    let (other, _) = read_declaration(FILL, .None)?
     let .Err(size) = try produce(move other, "", r#"{"width":0,"height":10,"runs":[]}"#) else { assert false; return }
     assert size.code == "imprinter-error"
 }
@@ -76,9 +76,50 @@ test "excessive layer and placement counts use the resource limit diagnostic" {
     items.push_str("]")
     let list = items.finish()
     for runs in [list.clone(), "[{\"target\":\"g\",\"placements\":$list}]"] {
-        let (source, _) = toji.read_declaration(FILL, .None)?
+        let (source, _) = read_declaration(FILL, .None)?
         let layout = "{\"width\":10,\"height\":10,\"runs\":$runs}"
         let .Err(error) = try produce(move source, "", layout) else { assert false; return }
         assert error.code == "limit-exceeded"
     }
+}
+
+test "metadata needs a page annotation or a separate valid preview" {
+    let data = r#"{"targets":{},"parameters":{},"page":{"name":"One"}}"#
+    let (_, targets) = read_declaration(data, .None)?
+    assert std.bytes.eq(targets, "{}")
+    assert (try read_declaration(r#"{"targets":{},"parameters":{}}"#, .None)) is .Err(_)
+    assert (try read_declaration(data, .Some(""))) is .Err(_)
+}
+
+test "report declaration errors at the parameter that owns the binding" {
+    let data = r##"{"targets":{"t":{"selectors":["#Ink"]}},"parameters":{"a/b":{"schema":{"type":"number"},"binding":{"targets":["other"],"property":"stroke-width"}}}}"##
+    let .Err(error) = try read_declaration(data, .None) else { assert false; return }
+    assert error.source == "declaration" && error.location == "/parameters/a~1b"
+}
+
+test "maximum widths honors enum and exclusiveMaximum bounds" {
+    let enum_decl = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"w":{"schema":{"type":"number","enum":[0.2,0.5],"maximum":0.3},"binding":{"targets":["g"],"property":"stroke-width"}}}}"##
+    let .Ok((enum_source, _)) = try read_declaration(enum_decl, .None) else { assert false; return }
+    let .Some(enum_paint) = enum_source.targets.get_cloned("g") else { assert false; return }
+    assert enum_paint.width == .Some(0.2 * (72.0 / 25.4))
+    let .Ok(_) = try produce(move enum_source, rendered("0.2 w 10 50 m 20 50 l S"), LAYOUT) else { assert false; return }
+
+    let excl_decl = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"x":{"schema":{"type":"number","exclusiveMaximum":0.25},"binding":{"targets":["g"],"property":"stroke-width"}}}}"##
+    let .Ok((excl_source, _)) = try read_declaration(excl_decl, .None) else { assert false; return }
+    let .Some(excl_paint) = excl_source.targets.get_cloned("g") else { assert false; return }
+    let .Some(excl_w) = excl_paint.width else { assert false; return }
+    assert excl_w < 0.25 * (72.0 / 25.4) && excl_w > 0.24 * (72.0 / 25.4)
+    let .Ok(_) = try produce(move excl_source, rendered("0.2 w 10 50 m 20 50 l S"), LAYOUT) else { assert false; return }
+
+    let unbounded = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"w":{"schema":{"type":"number"},"binding":{"targets":["g"],"property":"stroke-width"}}}}"##
+    let .Err(error) = try read_declaration(unbounded, .None) else { assert false; return }
+    assert error.code == "imprinter-error"
+}
+
+test "imprint rejects overflowing placement coordinates as imprinter-error" {
+    let declaration = r##"{"targets":{"g":{"selectors":["#g"]}},"parameters":{"w":{"schema":{"type":"number","maximum":1},"binding":{"targets":["g"],"property":"stroke-width"}}}}"##
+    let (source, _) = read_declaration(declaration, .None)?
+    let layout = r#"{"width":100,"height":100,"runs":[{"target":"g","placements":[{"page":1,"x":1e308,"y":1e308}]}]}"#
+    let .Err(error) = try produce(move source, rendered("1 50 m 11 50 l S"), layout) else { assert false; return }
+    assert error.code == "imprinter-error"
 }

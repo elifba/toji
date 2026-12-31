@@ -249,56 +249,40 @@ test("Processor failures remain recoverable in Chromium and WebKit", { timeout: 
 })
 
 function wasm(instance) {
-  const heap = new Uint8Array(1024)
-  let size = 0,
-    status = 0,
-    opened = false,
-    failOperation = false
-  const record = (value, code = 0) => {
-    const bytes = new TextEncoder().encode(JSON.stringify(value))
-    heap.set(bytes)
-    size = bytes.length
-    status = code
+  let opened = false
+  let failOperation = false
+  const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
+  const fail = (status, failure) => {
+    const error = new Error(failure.kind === "processor" ? failure.record.message : failure.message)
+    error.name = "ProcessorError"
+    error.status = status
+    error.failure = failure
+    throw error
   }
   return {
-    HEAPU8: heap,
-    _malloc: () => 256,
-    _free() {},
-    _toji_result: () => 0,
-    _toji_size: () => size,
-    _toji_status: () => status,
-    _toji_read(pointer) {
-      if (opened) {
-        record({ hostError: "Document remains open." }, 2)
-        return 0
-      }
+    read(bytes) {
+      if (opened) fail(2, { kind: "host", message: "Document remains open." })
       opened = true
-      failOperation = heap[pointer] === 1
-      record({})
+      failOperation = bytes[0] === 1
       return 1
     },
-    _toji_describe() {
-      if (failOperation) record({ code: "pdf-syntax", message: "Processing failed." }, 1)
-      else record({ version: 1, pageCount: 1, pages: [{}], parameters: {} })
+    describe() {
+      if (failOperation) fail(1, { kind: "processor", record: { code: "pdf-syntax", message: "Processing failed." } })
+      return encode({ version: 1, pageCount: 1, pages: [{}], parameters: {} })
     },
-    _toji_preview() {
-      if (failOperation) record({ code: "pdf-syntax", message: "Processing failed." }, 1)
-      else {
-        heap[0] = 7
-        size = 1
-        status = 0
-      }
+    preview() {
+      if (failOperation) fail(1, { kind: "processor", record: { code: "pdf-syntax", message: "Processing failed." } })
+      return Uint8Array.of(7)
     },
-    _toji_reference() {
-      record({ sha256: "0".repeat(64), pageCount: 1 })
+    reference() {
+      return encode({ sha256: "0".repeat(64), pageCount: 1 })
     },
-    _toji_close() {
-      if (instance === 1) record({ hostError: "Close failed." }, 2)
-      else {
-        opened = false
-        record({})
-      }
+    close() {
+      if (instance === 1) fail(2, { kind: "host", message: "Close failed." })
+      opened = false
     },
+    clearInputs() {},
+    destroy() {},
   }
 }
 
@@ -873,6 +857,71 @@ test(
       assert.equal(result.partialCount, 1)
       assert.equal(result.fullCount, 3)
       assert.ok(result.thirdPreview > 0)
+    } finally {
+      await browser.close()
+    }
+  },
+)
+
+test(
+  "Kept-open Input handle supports repeated style edits and recentDescribe survives compose",
+  { timeout: 60000 },
+  async () => {
+    const server = await serve()
+    const browser = await launch(chromium)
+    try {
+      const page = await browser.newPage()
+      await page.goto(server.resolvedUrls.local[0])
+      const result = await page.evaluate(async () => {
+        const { Processor } = await import("/src/processor.ts")
+        const bytes = new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer())
+        const processor = new Processor()
+        try {
+          const opened = await processor.open(bytes, 1)
+          const allIds = Object.keys(opened.description.parameters)
+          const prof = opened.description.profileSets[0].profiles.find((p) => p.id === "inkjet")
+          const alt = opened.description.profileSets[0].profiles.find((p) => p.id !== "inkjet")
+          const [sampleKey] = Object.keys(prof.overrides)
+          const first = await processor.run(bytes, 2, {
+            overrides: prof.overrides,
+            reset: allIds,
+          })
+          const second = await processor.run(bytes, 3, {
+            overrides: alt.overrides,
+            reset: allIds,
+          })
+          const unchanged = await processor.run(bytes, 4, { overrides: {}, reset: [] })
+          const composed = await processor.compose(
+            {
+              version: 1,
+              sources: { book: { input: "input", overrides: prof.overrides } },
+              parts: [{ pages: [{ source: "book", page: 1 }], copies: 1, front: false }],
+            },
+            [{ id: "input", bytes }],
+            5,
+          )
+          return {
+            openedCount: opened.description.pageCount,
+            matchesFirst: first.description.parameters[sampleKey]?.parameter?.value === prof.overrides[sampleKey],
+            matchesSecond: second.description.parameters[sampleKey]?.parameter?.value === alt.overrides[sampleKey],
+            unchangedCount: unchanged.description.pageCount,
+            composedCount: composed.description.pageCount,
+            matchesComposed:
+              (composed.description.parameters[`s0:${sampleKey}`] ?? composed.description.parameters[sampleKey])
+                ?.parameter?.value === prof.overrides[sampleKey],
+          }
+        } finally {
+          processor.dispose()
+        }
+      })
+      assert.deepEqual(result, {
+        openedCount: 4,
+        matchesFirst: true,
+        matchesSecond: true,
+        unchangedCount: 4,
+        composedCount: 1,
+        matchesComposed: true,
+      })
     } finally {
       await browser.close()
     }

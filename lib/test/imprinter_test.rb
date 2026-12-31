@@ -744,6 +744,73 @@ module Toji
       assert_equal(expected, Preservation.read(restored), "clipped-grid-restored")
     end
 
+    def test_css_comments_combinators_unicode_inline_escapes_use_href_and_signed_translate
+      cases = [
+        [
+          "comment-brace-before-nth-child",
+          "<style>/* { */ use:nth-child(2) { stroke: red; }</style>" \
+          "<defs><rect id=\"r\" width=\"20\" height=\"20\" fill=\"none\"/></defs>" \
+          "<g id=\"Tiles\" stroke=\"black\"><use id=\"u1\" class=\"item\" href=\"#r\" x=\"10\" y=\"10\"/>" \
+          "<use id=\"u2\" class=\"item\" href=\"#r\" x=\"50\" y=\"10\"/></g>",
+          declaration({"items" => "#Tiles > use.item"})
+        ],
+        [
+          "adjacent-combinator",
+          "<style>.a + .b { stroke: red; }</style>" \
+          "<defs><rect id=\"r\" width=\"20\" height=\"20\" fill=\"none\"/></defs>" \
+          "<g id=\"Tiles\" stroke=\"black\"><use id=\"u1\" class=\"item a\" href=\"#r\" x=\"10\" y=\"10\"/>" \
+          "<use id=\"u2\" class=\"item b\" href=\"#r\" x=\"50\" y=\"10\"/></g>",
+          declaration({"items" => "#Tiles > use.item"})
+        ],
+        [
+          "unicode-css-selector",
+          "<style>#g_ü .çizgi { stroke: red; }</style>" \
+          "<defs><rect id=\"r\" width=\"20\" height=\"20\" fill=\"none\"/></defs>" \
+          "<g id=\"g_ü\"><g id=\"Tiles\" stroke=\"black\">" \
+          "<use id=\"u1\" class=\"item çizgi\" href=\"#r\" x=\"10\" y=\"10\"/>" \
+          "<use id=\"u2\" class=\"item\" href=\"#r\" x=\"50\" y=\"10\"/></g></g>",
+          declaration({"items" => "#Tiles > use.item"})
+        ],
+        [
+          "inline-style-escape",
+          "<defs><rect id=\"r\" width=\"20\" height=\"20\" fill=\"none\"/></defs>" \
+          "<g id=\"Tiles\" stroke=\"black\"><use id=\"u1\" class=\"item\" href=\"#r\" x=\"10\" y=\"10\"/>" \
+          "<use id=\"u2\" class=\"item\" href=\"#r\" x=\"10\" y=\"10\" style=\"tr\\61 nsform: translate(40px, 0px)\"/></g>",
+          declaration({"items" => "#Tiles > use.item"})
+        ],
+        [
+          "use-href-precedence",
+          "<defs><rect id=\"A\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"#f00\"/>" \
+          "<rect id=\"B\" width=\"30\" height=\"30\" fill=\"none\" stroke=\"#00f\"/></defs>" \
+          "<g id=\"Tiles\"><use id=\"u1\" class=\"item\" href=\"#A\" xlink:href=\"#B\" x=\"20\" y=\"20\"/></g>",
+          declaration({"items" => "#Tiles > use.item"})
+        ],
+        [
+          "authored-toji-source-id",
+          "<g id=\"TojiSource0\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00f\"/></g>" \
+          "<g id=\"Ink\" fill=\"none\" stroke=\"black\"><rect x=\"50\" y=\"10\" width=\"20\" height=\"20\"/></g>",
+          declaration({"ink" => "#Ink"})
+        ],
+        [
+          "signed-translate",
+          "<defs><rect id=\"r\" width=\"20\" height=\"20\" fill=\"none\"/></defs>" \
+          "<g id=\"Tiles\" stroke=\"black\">" \
+          "<use id=\"u1\" class=\"item\" href=\"#r\" transform=\"translate(+10, +20)\"/>" \
+          "<use id=\"u2\" class=\"item\" href=\"#r\" transform=\"translate(+50, +20)\"/></g>",
+          declaration({"items" => "#Tiles > use.item"})
+        ]
+      ]
+      cases.each do |name, body, decl|
+        source = @directory.join("#{name}.svg")
+        xmlns = name == "use-href-precedence" ? " xmlns:xlink=\"http://www.w3.org/1999/xlink\"" : ""
+        source.write("<svg xmlns=\"http://www.w3.org/2000/svg\"#{xmlns} width=\"160\" height=\"120\">#{body}</svg>")
+        output = pdf("imprint", "#{name}.pdf", source, "--declaration", write("#{name}.json", decl))
+        reference = @directory.join("#{name}-ref.pdf")
+        command("rsvg-convert", "--format=pdf", "--output", reference, source)
+        assert_equal(appearance(reference), appearance(output), name)
+      end
+    end
+
     private
 
     def png_chunk(type, bytes)

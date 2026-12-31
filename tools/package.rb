@@ -93,6 +93,16 @@ module Toji
       provenance
     end
 
+    def blood_distribution(compiler, version)
+      real_parent = Pathname(compiler).realpath.parent
+      candidates = [
+        real_parent.parent.parent.join("toolchains", "v#{version}"),
+        Pathname(compiler).expand_path.parent.parent.join("toolchains", "v#{version}"),
+        real_parent
+      ]
+      candidates.find { |dir| dir.join("LICENSE").file? && dir.join("THIRD-PARTY-NOTICES.md").file? } || real_parent
+    end
+
     def publish(kind, build, compiler)
       native = kind == "native"
       raise "Expected native or wasm" unless native || kind == "wasm"
@@ -110,7 +120,7 @@ module Toji
           info = JSON.parse(Toji.run(executable, "--version"))
           direct = Toji.run("readelf", "-d", executable)
           needed = direct.lines.grep(/\(NEEDED\)/).join
-          %w[libqpdf libz. libjpeg libstdc++ libgcc_s].each do |name|
+          %w[libz. libstdc++ libgcc_s].each do |name|
             raise "Unexpected dynamic dependency: #{name}" if needed.include?(name)
           end
           FileUtils.cp(executable, destination, preserve: true)
@@ -135,7 +145,7 @@ module Toji
 
         notices = destination.join("notices")
         notices.mkpath
-        distribution = Pathname(compiler).realpath.parent
+        distribution = blood_distribution(compiler, version)
         {
           "toji.txt" => ROOT.join("LICENSE"),
           "blood.txt" => distribution.join("LICENSE"),
@@ -144,15 +154,16 @@ module Toji
           "lexer.txt" => work.join("pdf/vendor/blood/LICENSE")
         }.each { |name, path| FileUtils.cp(path, notices.join(name)) }
         sources = [ROOT.join("Makefile"), ROOT.join("VERSION"), ROOT.join("tools/package.rb"),
+                   ROOT.join("tools/support.rb"),
                    *ROOT.glob("lib/{engine,imprint,toji}/**/*.{blood,mjs,sh}").sort]
         sources.concat(ROOT.glob("{lib,cli}/src/**/*.{cpp,hh}").sort) if native
         info.merge!(
           "version" => VERSION,
-          license: "GPL-3.0-only",
-          status: "development; platform evidence remains open",
-          revision: ENV.fetch("TOJI_REVISION", "uncommitted"),
-          lockSha256: Digest::SHA256.file(work.join("package.lock")).hexdigest,
-          sourceSha256: sources.to_h { |path| [path.relative_path_from(ROOT).to_s, Digest::SHA256.file(path).hexdigest] }
+          "license" => "GPL-3.0-only",
+          "status" => "development; platform evidence remains open",
+          "revision" => ENV.fetch("TOJI_REVISION", "uncommitted"),
+          "lockSha256" => Digest::SHA256.file(work.join("package.lock")).hexdigest,
+          "sourceSha256" => sources.to_h { |path| [path.relative_path_from(ROOT).to_s, Digest::SHA256.file(path).hexdigest] }
         )
         destination.join("provenance.json").write(JSON.pretty_generate(info) + "\n")
       end

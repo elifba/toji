@@ -7,6 +7,58 @@ import { join, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
 import test from "node:test"
 
+function uleb(value) {
+  const out = []
+  let n = value
+  do {
+    let byte = n & 0x7f
+    n >>>= 7
+    if (n) byte |= 0x80
+    out.push(byte)
+  } while (n)
+  return out
+}
+
+function section(id, body) {
+  return [id, ...uleb(body.length), ...body]
+}
+
+function nameBytes(text) {
+  const encoded = Buffer.from(text, "utf8")
+  return [...uleb(encoded.length), ...encoded]
+}
+
+function syntheticWasm(functions, tag = "") {
+  const typeSection = section(1, [1, 0x60, 0, 0])
+  const fnSection = section(3, [...uleb(functions.length), ...functions.map(() => 0)])
+  const memSection = section(5, [1, 0, 1])
+  const exports = [
+    ...nameBytes("memory"),
+    2,
+    0,
+    ...functions.flatMap((name, index) => [...nameBytes(name), 0, ...uleb(index)]),
+  ]
+  const exportSection = section(7, [...uleb(functions.length + 1), ...exports])
+  const codeSection = section(10, [...uleb(functions.length), ...functions.flatMap(() => [2, 0, 0x0b])])
+  const custom = tag ? section(0, [...nameBytes("tag"), ...Buffer.from(tag, "utf8")]) : []
+  return Buffer.from([
+    0,
+    0x61,
+    0x73,
+    0x6d,
+    1,
+    0,
+    0,
+    0,
+    ...typeSection,
+    ...fnSection,
+    ...memSection,
+    ...exportSection,
+    ...codeSection,
+    ...custom,
+  ])
+}
+
 test("Vite verifies Toji packages and publishes complete asset revisions", () => {
   const temporary = resolve("../.local/tmp/web")
   mkdirSync(temporary, { recursive: true })
@@ -41,40 +93,65 @@ test("Vite verifies Toji packages and publishes complete asset revisions", () =>
       writeFileSync(join(packagePath, "notices", name), "Test notice.")
     result = build()
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /Toji WASM package.*missing _toji_input/)
-    const writePackage = (loader) => {
-      writeFileSync(join(packagePath, "processor.mjs"), loader)
+    assert.match(result.stderr, /invalid processor\.wasm/)
+    const writePackage = (wasmBytes) => {
+      writeFileSync(join(packagePath, "processor.wasm"), wasmBytes)
       writeFileSync(
         join(packagePath, "provenance.json"),
         JSON.stringify({
           files: {
-            "processor.mjs": createHash("sha256").update(loader).digest("hex"),
-            "processor.wasm": digest,
+            "processor.mjs": digest,
+            "processor.wasm": createHash("sha256").update(wasmBytes).digest("hex"),
           },
         }),
       )
     }
-    const jobs =
-      "_toji_read _toji_describe _toji_reset _toji_extract _toji_close _toji_result _toji_size _toji_status _toji_input _toji_clear_inputs _toji_compose _toji_recipe_inputs _toji_reference _toji_check_recipe_input _toji_resolve_recipe _toji_provenance _toji_provenance_size"
-    writePackage(jobs)
+    const base = [
+      "blood_alloc",
+      "blood_free",
+      "toji_create",
+      "toji_destroy",
+      "toji_status",
+      "toji_copy",
+      "toji_read",
+      "toji_close",
+      "toji_describe",
+      "toji_recent_describe",
+      "toji_preview",
+      "toji_reset",
+      "toji_extract",
+      "toji_reference",
+      "toji_clear_inputs",
+      "toji_compose",
+      "toji_recipe_inputs",
+      "toji_check_recipe_input",
+      "toji_resolve_recipe",
+    ]
+    writePackage(syntheticWasm(base))
     result = build()
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /missing _toji_style/)
-    writePackage(`${jobs} _toji_style`)
+    assert.match(result.stderr, /Toji WASM package is missing toji_style/)
+    writePackage(syntheticWasm([...base, "toji_style"]))
     result = build()
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /missing _toji_fingerprint/)
-    const loader = `${jobs} _toji_style _toji_fingerprint _toji_preview`
-    writePackage(loader)
+    assert.match(result.stderr, /Toji WASM package is missing toji_fingerprint/)
+    writePackage(syntheticWasm([...base, "toji_style", "toji_fingerprint"]))
+    result = build()
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Toji WASM package is missing toji_input/)
+    const fullExports = [...base, "toji_style", "toji_fingerprint", "toji_input"]
+    const wasmMain = syntheticWasm(fullExports, "main")
+    const wasmAlternate = syntheticWasm(fullExports, "alternate")
+    writePackage(wasmMain)
     const alternate = `${packagePath}-alternate`
     cpSync(packagePath, alternate, { recursive: true })
-    writeFileSync(join(alternate, "processor.wasm"), "alternate")
+    writeFileSync(join(alternate, "processor.wasm"), wasmAlternate)
     writeFileSync(
       join(alternate, "provenance.json"),
       JSON.stringify({
         files: {
-          "processor.mjs": createHash("sha256").update(loader).digest("hex"),
-          "processor.wasm": createHash("sha256").update("alternate").digest("hex"),
+          "processor.mjs": digest,
+          "processor.wasm": createHash("sha256").update(wasmAlternate).digest("hex"),
         },
       }),
     )
@@ -107,6 +184,8 @@ test("Vite verifies Toji packages and publishes complete asset revisions", () =>
       import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
       import { spawn } from "node:child_process";
       import { createServer } from "vite";
+      const expectedMain = Buffer.from(${JSON.stringify(wasmMain.toString("base64"))}, "base64");
+      const expectedAlternate = Buffer.from(${JSON.stringify(wasmAlternate.toString("base64"))}, "base64");
       const server = await createServer();
       const assets = server.config.publicDir;
       await server.close();
@@ -116,7 +195,7 @@ test("Vite verifies Toji packages and publishes complete asset revisions", () =>
       await next.close();
       writeFileSync("public/revision.txt", "parallel");
       await Promise.all(Array.from({ length: 3 }, () => new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ["--input-type=module", "-e", 'import assert from "node:assert/strict"; import { readFileSync } from "node:fs"; import { createServer } from "vite"; const server = await createServer(); const assets = server.config.publicDir; await server.close(); assert.equal(JSON.parse(readFileSync(assets + "/manifest.webmanifest")).name, "Toji"); assert.equal(readFileSync(assets + "/processor.wasm", "utf8"), "test"); assert.equal(readFileSync(assets + "/revision.txt", "utf8"), "parallel");'], { stdio: ["ignore", "ignore", "pipe"] });
+        const child = spawn(process.execPath, ["--input-type=module", "-e", 'import assert from "node:assert/strict"; import { readFileSync } from "node:fs"; import { createServer } from "vite"; const expected = Buffer.from(' + JSON.stringify(expectedMain.toString("base64")) + ', "base64"); const server = await createServer(); const assets = server.config.publicDir; await server.close(); assert.equal(JSON.parse(readFileSync(assets + "/manifest.webmanifest")).name, "Toji"); assert.deepEqual(readFileSync(assets + "/processor.wasm"), expected); assert.equal(readFileSync(assets + "/revision.txt", "utf8"), "parallel");'], { stdio: ["ignore", "ignore", "pipe"] });
         let errors = "";
         child.stderr.on("data", (chunk) => errors += chunk);
         child.on("error", reject);
@@ -155,12 +234,12 @@ test("Vite verifies Toji packages and publishes complete asset revisions", () =>
       try {
         await first.listen();
         const url = first.resolvedUrls.local[0] + "processor.wasm";
-        assert.equal(await (await fetch(url)).text(), "test");
+        assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), expectedMain);
         process.env.TOJI_WASM_DIR += "-alternate";
         second = await createServer({ server: { host: "127.0.0.1", port: 0 } });
         await second.listen();
-        assert.equal(await (await fetch(second.resolvedUrls.local[0] + "processor.wasm")).text(), "alternate");
-        assert.equal(await (await fetch(url)).text(), "test", "A second package cannot replace a running server's WASM");
+        assert.deepEqual(Buffer.from(await (await fetch(second.resolvedUrls.local[0] + "processor.wasm")).arrayBuffer()), expectedAlternate);
+        assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), expectedMain, "A second package cannot replace a running server's WASM");
         process.env.TOJI_WASM_DIR = originalPackage;
         writeFileSync("public/revision.txt", "second");
         rmSync("public/retired.txt");

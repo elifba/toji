@@ -62,42 +62,60 @@ priv fn spelling(schema: std.json.DocNode, canonical: str) -> str fails { Error 
     canonical.clone()
 }
 
-priv fn candidate(sample: Sample, schema: std.json.DocNode) -> Option<str> fails { Error } {
-    match sample {
-        .Unscaled(_, _, _) => .None,
-        .Hidden(hidden) => .Some(if hidden { "\"none\"" } else { "\"inline\"" }),
-        .Scalar(n) => .Some(decimal(n)?),
-        .Color(r, g, b) => {
-            let out = std.bytes.Bytes.new()
-            out.push_byte('#')
-            for n in [r, g, b] {
-                let v = (n * 255.0 + 0.5).to_u64()
-                if v.to_f64() / 255.0 != n { return .None }
-                out.push_hex(v, 2, .Upper)
-            }
-            let hex = std.bytes.to_str(out.view_of()) catch { _ => fail invalid("Invalid color bytes.") }
-            .Some(std.json.encode(spelling(schema, hex)?))
-        },
+priv fn hex_color(r: f64, g: f64, b: f64) -> Option<str> fails { Error } {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('#')
+    for n in [r, g, b] {
+        let v = (n * 255.0 + 0.5).to_u64()
+        if v.to_f64() / 255.0 != n { return .None }
+        out.push_hex(v, 2, .Upper)
     }
+    let hex = std.bytes.to_str(out.view_of()) catch { _ => fail invalid("Invalid color bytes.") }
+    .Some(move hex)
 }
 
-priv fn summarize(definitions: std.json.DocNode, mut results: Vec<Summary>) fails { Error } {
+priv fn summarize(definitions: std.json.DocNode, schemas: [Schema], mut results: Vec<Summary>) fails { Error } {
     let it = definitions.fields()
     for i in 0..results.len() {
         let .Some(field) = it.next(definitions) else { fail invalid("Missing parameter.") }
-        let item = field.value
-        let definition = member(item, "schema")?
-        let p = property(text(member(member(item, "binding")?, "property")?)?)?
+        let definition = member(field.value, "schema")?
+        let schema = schemas[i]
         let .Some(first) = results[i].first else { fail invalid("Missing baseline.") }
-        if !results[i].mixed && candidate(first, definition)? is .Some(raw) {
-            let doc = std.json.Doc.parse(raw) catch { _ => fail invalid("Invalid baseline scalar.") }
-            let schema = read_schema(definition, p)?
-            if (try choice(schema, doc.root())) is .Ok(_) { results[i].value = .Some(raw.clone()) }
+        let matched_num: Option<f64> = .None
+        let matched_str: Option<str> = .None
+        if !results[i].mixed {
+            match first {
+                .Unscaled(_, _, _) => {},
+                .Hidden(hidden) => {
+                    let s = if hidden { "none" } else { "inline" }
+                    if accepts_str(schema, s) {
+                        matched_str = .Some(s)
+                        results[i].value = .Some(if hidden { "\"none\"" } else { "\"inline\"" })
+                    }
+                },
+                .Scalar(n) => {
+                    if accepts_f64(schema, n) {
+                        matched_num = .Some(n)
+                        results[i].value = .Some(decimal(n)?)
+                    }
+                },
+                .Color(r, g, b) => {
+                    if hex_color(r, g, b)? is .Some(canonical) {
+                        let chosen = spelling(definition, canonical)?
+                        if accepts_str(schema, chosen) {
+                            results[i].value = .Some(std.json.encode(chosen))
+                            matched_str = .Some(move chosen)
+                        }
+                    }
+                },
+            }
         }
         if definition.get("default") is .Some(expected) {
-            let valid = if results[i].value is .Some(raw) {
-                if numeric(p) { pdf_number(raw)? == real(expected)? } else { raw == std.json.encode(text(expected)?) }
-            } else { false }
+            let valid = if numeric(schema.property) {
+                if matched_num is .Some(n) { n == real(expected)? } else { false }
+            } else {
+                if matched_str is .Some(s) { s == text(expected)? } else { false }
+            }
             if !valid {
                 let id = pointer(field.key_str())
                 fail at_manifest(invalid("Schema default disagrees with baseline."), "/parameters/$id/schema/default")
