@@ -25,3 +25,14 @@ buffer ownership.
 
 Use the [CLI](../cli/README.md) for batch work. Follow the
 [root build and validation guide](../AGENTS.md#build-and-validation) for native, WASM, Imprinter, and sanitizer checks.
+
+## Optional Vein packager
+
+The default native Imprinter writes the PDF once with QPDF. To compare it with Vein, set the CMake cache entry
+`TOJI_VEIN_SOURCE` to an absolute path to a Vein checkout. Install the Blood version pinned in that checkout and make
+`blood` available on PATH. The [build](vein.cmake) creates a workspace inside the build directory and uses Vein's
+dependency lock. The option has no effect on the browser processor.
+
+The [Blood adapter](imprint/main.blood) takes the serialized page, manifest and optional PNG. It returns a complete PDF
+or fails the operation. Toji validates the result before publication. Compare both builds with the same Imprinter tests
+and include the intermediate write in performance measurements.

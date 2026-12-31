@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Native builds can select the Vein packager for SVG Imprinter comparisons with `TOJI_VEIN_SOURCE`.
+
 ### Changed
 
 - Prepare SVGs with initial style values and an optional PNG preview in a single PDF write.

@@ -1,0 +1,7 @@
+Package {
+    name: "imprint"
+    src: "."
+    caps: []
+    ffi: Ffi { symbols: ["toji_package"] }
+    deps: [Dep { name: "x.pdf" }]
+}

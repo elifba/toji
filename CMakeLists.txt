@@ -108,6 +108,10 @@ else()
   add_library(imprinter ${imprinter_sources})
   target_compile_features(imprinter PUBLIC cxx_std_20)
   target_link_libraries(imprinter PUBLIC processor PRIVATE qpdf::libqpdf PkgConfig::SVG)
+  set(TOJI_VEIN_SOURCE "" CACHE PATH "Optional Vein checkout for native PDF packaging")
+  if(TOJI_VEIN_SOURCE)
+    include(lib/vein.cmake)
+  endif()
   set(cli_sources cli/src/main.cpp cli/src/command.cpp cli/src/command/describe.cpp cli/src/command/profiles.cpp
     cli/src/command/verify.cpp
     cli/src/command/style.cpp cli/src/command/reset.cpp cli/src/command/extract.cpp cli/src/command/compose.cpp cli/src/command/recipe.cpp

@@ -592,6 +592,12 @@ follow [Style profiles](pdf.md#style-profiles) and do not apply automatically du
 The producer captures baselines and applies authored `value` overrides before it attaches the supplied PNG. The image
 represents that final saved appearance. The producer validates the completed PDF, including its preview, before success.
 
+The default native build attaches the manifest and optional PNG in QPDF before the single write. The
+[optional Vein build](../../lib/README.md#optional-vein-packager) passes the serialized page and attachment bytes to
+`x.pdf` through a native adapter. Both builds use the same declaration rules, preview checks, output limit and final
+Toji validation. The adapter reports the required capacity without writing a partial PDF. The host can retry once within
+the output limit. A packaging failure stops the operation.
+
 Declaration selectors support only `#id` and `#id > use.class`. Selector IDs/classes use `[A-Za-z_][A-Za-z0-9_-]*`. They
 select whole `g` elements or `use` placements, not content inside `defs` or `symbol`. Selected use placements need
 authored IDs. For an SVG group named Ink:
