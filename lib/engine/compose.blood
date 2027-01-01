@@ -31,7 +31,7 @@ priv fn provenance(plan: Plan, mut identities: std.json.Writer) -> std.bytes.Byt
     out.finish_bytes()
 }
 
-priv fn metadata(mut draft: x.pdf.Draft, title: str, cover: u64) fails { Error } {
+priv fn metadata(mut draft: goya.pdf.Draft, title: str, cover: u64) fails { Error } {
     let escaped = std.text.replace(std.text.replace(title, "&", "&amp;"), "\r", "&#13;")
     escaped = std.text.replace(std.text.replace(escaped, "<", "&lt;"), ">", "&gt;")
     let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
@@ -43,7 +43,7 @@ priv fn metadata(mut draft: x.pdf.Draft, title: str, cover: u64) fails { Error }
 }
 
 priv struct Assembly {
-    priv output: x.pdf.Draft,
+    priv output: goya.pdf.Draft,
     priv order: Vec<i64>,
     priv combined: Combined,
     priv outline: Outline,
@@ -55,11 +55,11 @@ priv struct Assembly {
 // File specifications belong to the Input. A preview stays live if any instance uses it.
 priv fn collect_files(
     mut result: Assembly, model: Manifest, binding: u64, multiple: bool,
-) -> Vec<x.pdf.FileCopy> fails { Error } {
+) -> Vec<goya.pdf.FileCopy> fails { Error } {
     if result.previews.contains(binding) { return [] }
     let prefix = if multiple { "i${result.previews.len()}:" } else { "" }
     let names = model.attachment_names
-    let copied: Vec<x.pdf.FileCopy> = []
+    let copied: Vec<goya.pdf.FileCopy> = []
     let previews: std.BTreeMap<str, str> = std.BTreeMap.new()
     let reserved: std.BTreeSet<str> = std.BTreeSet.new()
     for name in names { let _ = reserved.insert("$prefix$name") }
@@ -72,7 +72,7 @@ priv fn collect_files(
             previews.insert(name.clone(), key.clone())
             let _ = result.unused.insert(key.clone())
         }
-        copied.push(x.pdf.FileCopy { name: name.clone(), key: move key, rename: managed })
+        copied.push(goya.pdf.FileCopy { name: name.clone(), key: move key, rename: managed })
     }
     result.previews.insert(binding, move previews)
     move copied
@@ -85,10 +85,10 @@ priv struct Occurrences {
 }
 
 priv fn occurrences(
-    source: Source, doc: x.pdf.Document, mut pages: Vec<OutputPage>,
+    source: Source, doc: goya.pdf.Document, mut pages: Vec<OutputPage>,
 ) -> Occurrences fails { Error } {
     let count = doc.pages().len()
-    let size_cache: Vec<Option<x.pdf.Size>> = Vec.filled(count, .None)
+    let size_cache: Vec<Option<goya.pdf.Size>> = Vec.filled(count, .None)
     let selected = Selection { order: [], index: Vec.filled(count, .None), identity: source.positions.len() == count }
     let result = Occurrences { selected: move selected }
     for pos in source.positions {
@@ -131,7 +131,7 @@ priv fn merge_bindings(
     )?
 }
 
-priv fn add_blanks(mut output: x.pdf.Draft, mut order: Vec<i64>, mut pages: Vec<OutputPage>) fails { Error } {
+priv fn add_blanks(mut output: goya.pdf.Draft, mut order: Vec<i64>, mut pages: Vec<OutputPage>) fails { Error } {
     let tree = output.pages()
     for i in 0..pages.len() {
         if pages[i].content is .Some(_) { continue }
@@ -139,7 +139,7 @@ priv fn add_blanks(mut output: x.pdf.Draft, mut order: Vec<i64>, mut pages: Vec<
             pages[i].width = pages[i - 1].width
             pages[i].height = pages[i - 1].height
         }
-        let size = x.pdf.Size { width: pages[i].width * PT_PER_INCH / MM_PER_INCH, height: pages[i].height * PT_PER_INCH / MM_PER_INCH }
+        let size = goya.pdf.Size { width: pages[i].width * PT_PER_INCH / MM_PER_INCH, height: pages[i].height * PT_PER_INCH / MM_PER_INCH }
         order[i] = tree.len().to_i64()
         let _ = tree.add_blank(size) catch { e => fail pdf_error(e) }
     }
@@ -156,7 +156,7 @@ priv struct ComposeOptions {
 }
 
 priv fn retain_whole_noop(
-    doc: x.pdf.Document, manifest: std.json.Doc, model: Manifest, move summaries: Vec<Summary>,
+    doc: goya.pdf.Document, manifest: std.json.Doc, model: Manifest, move summaries: Vec<Summary>,
     load_cost: Budget, traverse_cost: Budget, move page_costs: Vec<(u64, u64)>,
 ) -> Validated fails { Error } {
     let has_manifest = !manifest.is_empty()
@@ -176,7 +176,7 @@ priv fn retain_whole_noop(
 }
 
 priv fn compose_whole(
-    mut result: Assembly, source: Source, doc: x.pdf.Document, manifest: std.json.Doc, model: Manifest,
+    mut result: Assembly, source: Source, doc: goya.pdf.Document, manifest: std.json.Doc, model: Manifest,
     has_manifest: bool,
 ) -> std.bytes.Bytes fails { Error } {
     if has_manifest && model.has_paint() {
@@ -191,7 +191,7 @@ priv fn compose_whole(
 }
 
 priv fn compose_merged(
-    mut result: Assembly, source: Source, number: u64, doc: x.pdf.Document, move draft: x.pdf.Draft,
+    mut result: Assembly, source: Source, number: u64, doc: goya.pdf.Document, move draft: goya.pdf.Draft,
     manifest: std.json.Doc, model: Manifest, has_manifest: bool, move changes: Changes, refs: Occurrences,
     pages: [OutputPage], multiple: bool,
 ) fails { Error } {
@@ -237,7 +237,7 @@ priv fn compose_source(
 }
 
 priv fn compose_document(
-    mut result: Assembly, source: Source, number: u64, doc: x.pdf.Document, manifest: std.json.Doc, model: Manifest,
+    mut result: Assembly, source: Source, number: u64, doc: goya.pdf.Document, manifest: std.json.Doc, model: Manifest,
     definitions: std.json.DocNode, mut pages: Vec<OutputPage>, opts: ComposeOptions,
     mut cached: Option<Validated>,
 ) -> Option<std.bytes.Bytes> fails { Error } {
@@ -340,7 +340,7 @@ pub fn compose_validated(
     let grouped = plan.sources.len() >= 2
     for source in plan.sources { if source.title.len() == 0 { grouped = false } }
     let result = Assembly {
-        output: x.pdf.new(true), order: Vec.filled(plan.pages.len(), 0i64),
+        output: goya.pdf.new(true), order: Vec.filled(plan.pages.len(), 0i64),
         combined: Combined { pages: Vec.filled(plan.pages.len(), "{}") },
         outline: Outline { grouped },
     }

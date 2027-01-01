@@ -42,7 +42,7 @@ pub fn page_metadata(page: std.json.DocNode) fails { Error } {
 }
 
 priv fn read_preview(
-    files: x.pdf.Attachments, name: str, mut remaining: u64,
+    files: goya.pdf.Attachments, name: str, mut remaining: u64,
 ) -> (Dimensions, std.bytes.Bytes) fails { Error } {
     if name == MANIFEST { fail invalid("Preview references the manifest.") }
     let image = checked_file(files, name, "image/png", std.num.min<u64>(remaining, PDF_LIMIT))?
@@ -51,7 +51,7 @@ priv fn read_preview(
 }
 
 priv fn validate_pages(
-    pages: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut remaining: u64,
+    pages: std.json.DocNode, files: goya.pdf.Attachments, count: u64, mut remaining: u64,
     mut model: Manifest, mut preview_out: Option<PreviewIndex>, cache_images: bool,
 ) -> bool fails { Error } {
     if !pages.is_array() || pages.len() != count { fail invalid("Wrong number of page records.") }
@@ -86,7 +86,7 @@ priv fn validate_pages(
 }
 
 priv fn check_manifest(
-    root: std.json.DocNode, files: x.pdf.Attachments, count: u64, mut budget: Budget, mut model: Manifest,
+    root: std.json.DocNode, files: goya.pdf.Attachments, count: u64, mut budget: Budget, mut model: Manifest,
     mut preview_out: Option<PreviewIndex>, cache_images: bool,
 ) fails { Error } {
     if !root.is_object() { fail invalid("Expected an object.") }

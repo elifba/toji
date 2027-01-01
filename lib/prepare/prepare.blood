@@ -3,7 +3,7 @@ namespace prepare
 priv struct Captured {
     priv bases: std.json.Writer = engine.object_writer(),
     priv ids: std.BTreeMap<str, str> = std.BTreeMap.new(),
-    priv paints: Vec<x.pdf.Paint> = [],
+    priv paints: Vec<goya.pdf.Paint> = [],
     priv records: Vec<PaintRecord> = [],
 }
 
@@ -45,13 +45,13 @@ priv fn remember(mut capture: Captured, base: engine.Baseline) -> str fails { en
     move id
 }
 
-priv fn original(move op: str, sample: x.pdf.Sample, hidden: bool) -> engine.Baseline fails { engine.Error } {
+priv fn original(move op: str, sample: goya.pdf.Sample, hidden: bool) -> engine.Baseline fails { engine.Error } {
     if op == "F" { op = "f" }
     let strokes = op != "f" && op != "f*"
     let fills = op != "s" && op != "S"
     let style = sample.style.clone()
     if !fills { style.fill_alpha = 0.0 }
-    let spelling = x.pdf.PaintOperands {
+    let spelling = goya.pdf.PaintOperands {
         width: engine.decimal(style.width)?, stroke: engine.components(style.stroke)?, fill: engine.components(style.fill)?,
         stroke_alpha: engine.decimal(style.stroke_alpha)?, fill_alpha: engine.decimal(style.fill_alpha)?,
     }
@@ -60,7 +60,7 @@ priv fn original(move op: str, sample: x.pdf.Sample, hidden: bool) -> engine.Bas
 }
 
 priv fn capture_paths(
-    page: x.pdf.EditPage, content: x.pdf.Content, source: Declaration, targets: [str], mut capture: Captured,
+    page: goya.pdf.EditPage, content: goya.pdf.Content, source: Declaration, targets: [str], mut capture: Captured,
 ) fails { engine.Error } {
     let filled: Map<Vec<u8>, ()> = Map.new()
     let geom_buf = std.bytes.Bytes.new()
@@ -98,7 +98,7 @@ priv fn capture_paths(
         }
         for i in outer.first_path..outer.end_path {
             let sample = page.sample(i, info.width) catch {
-                x.pdf.Error.Invalid { reason } => fail prepare_error(reason),
+                goya.pdf.Error.Invalid { reason } => fail prepare_error(reason),
                 e => fail engine.pdf_error(e),
             }
             let op = content.paths.operator(i) catch { e => fail engine.pdf_error(e) }
@@ -128,7 +128,7 @@ priv struct Metadata {
 }
 
 priv fn capture_metadata(
-    targets: [str], content: x.pdf.Content, capture: Captured, fixed: u64,
+    targets: [str], content: goya.pdf.Content, capture: Captured, fixed: u64,
 ) -> Metadata fails { engine.Error } {
     let data = Metadata {}
     let seen: std.BTreeSet<str> = std.BTreeSet.new()
@@ -198,7 +198,7 @@ priv fn capture_metadata(
 }
 
 /// Mark selected paint on one rendered page and attach metadata before the only PDF write.
-priv fn prepare(move draft: x.pdf.Draft, move source: Declaration, targets: [str]) -> std.bytes.Bytes fails { engine.Error } {
+priv fn prepare(move draft: goya.pdf.Draft, move source: Declaration, targets: [str]) -> std.bytes.Bytes fails { engine.Error } {
     let budget = engine.new_budget()
     let pages = draft.pages()
     if pages.len() != 1 { fail prepare_error("Expected one rendered page.") }

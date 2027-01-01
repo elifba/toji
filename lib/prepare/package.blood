@@ -2,5 +2,5 @@ Package {
     name: "prepare"
     src: "."
     caps: []
-    deps: [Dep { name: "x.pdf" }, Dep { name: "engine" }]
+    deps: [Dep { name: "goya.pdf" }, Dep { name: "engine" }]
 }

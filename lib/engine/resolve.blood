@@ -86,7 +86,7 @@ priv fn record_input_diagnostic(mut out: std.json.Writer, path: str, error: Erro
 }
 
 priv fn assess_loaded(
-    mut review: Review, root: std.json.DocNode, id: str, doc: x.pdf.Document, manifest: std.json.Doc,
+    mut review: Review, root: std.json.DocNode, id: str, doc: goya.pdf.Document, manifest: std.json.Doc,
     model: Manifest, total_cost: Budget, align: bool,
 ) -> Assessment fails { Error } {
     let path = "/inputs/${pointer(id)}"
@@ -124,7 +124,7 @@ priv fn assess_loaded(
 }
 
 priv fn assess(
-    mut review: Review, root: std.json.DocNode, id: str, doc: x.pdf.Document, mut manifest: std.json.Doc,
+    mut review: Review, root: std.json.DocNode, id: str, doc: goya.pdf.Document, mut manifest: std.json.Doc,
     mut model: Manifest, align: bool,
 ) -> (Assessment, Budget, Budget, Vec<(u64, u64)>) fails { Error } {
     let start = review.budget
@@ -148,7 +148,7 @@ priv fn assess(
 }
 
 pub fn check_recipe_input(
-    request: [u8], id: str, doc: x.pdf.Document,
+    request: [u8], id: str, doc: goya.pdf.Document,
 ) -> std.bytes.Bytes fails { Error } {
     validate_input_id(id)?
     let json = read_recipe(request)?
@@ -186,7 +186,7 @@ pub fn Validated.check_recipe_input(
 /// Validated input retained only until composition or a change to the bindings.
 pub linear struct Bound {
     priv input: u64,
-    priv doc: x.pdf.Document,
+    priv doc: goya.pdf.Document,
     priv manifest: std.bytes.Bytes,
     priv model: Manifest,
     priv load_cost: Budget,

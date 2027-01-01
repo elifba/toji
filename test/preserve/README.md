@@ -1,6 +1,6 @@
 # Preservation inspector
 
-Independent PDF content and geometry comparator built on Blood and `libqpdf` (separate from Vein). The CLI, C++ SVG
+Independent PDF content and geometry comparator built on Blood and `libqpdf` (separate from Goya). The CLI, C++ SVG
 producer, and WASM processor do not link to `libqpdf`.
 
 ## Build and run

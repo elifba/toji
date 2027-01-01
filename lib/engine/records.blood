@@ -1,11 +1,11 @@
 namespace engine
 
 pub struct Baseline {
-    pub spelling: x.pdf.PaintOperands,
+    pub spelling: goya.pdf.PaintOperands,
     pub strokes: bool,
     pub fills: bool,
     pub op: str,
-    pub style: x.pdf.PathStyle,
+    pub style: goya.pdf.PathStyle,
     pub hidden: bool,
     pub even_odd: bool,
 }
@@ -84,7 +84,7 @@ priv fn component(raw: str) -> f64 fails { Error } {
     n
 }
 
-priv fn color(item: std.json.DocNode, stroke: bool, mut spelling: Vec<str>) -> x.pdf.DeviceColor fails { Error } {
+priv fn color(item: std.json.DocNode, stroke: bool, mut spelling: Vec<str>) -> goya.pdf.DeviceColor fails { Error } {
     fields(item, ["operator", "operands"])?
     let op = text(member(item, "operator")?)?
     let valid = if stroke { op == "G" || op == "RG" } else { op == "g" || op == "rg" }
@@ -112,13 +112,13 @@ priv fn baseline(item: std.json.DocNode) -> Baseline fails { Error } {
         "B" | "B*" | "b" | "b*" => (true, true),
         _ => fail invalid("Invalid baseline operator."),
     }
-    let spelling = x.pdf.PaintOperands {
+    let spelling = goya.pdf.PaintOperands {
         width: text(member(item, "width")?)?, stroke: [], fill: [],
         stroke_alpha: text(member(item, "strokeOpacity")?)?, fill_alpha: text(member(item, "fillOpacity")?)?,
     }
     let width = pdf_number(spelling.width)?
     if width < 0.0 { fail invalid("Negative line width.") }
-    let style = x.pdf.PathStyle {
+    let style = goya.pdf.PathStyle {
         width, stroke: color(member(item, "stroke")?, true, mut spelling.stroke)?,
         fill: color(member(item, "fill")?, false, mut spelling.fill)?,
         stroke_alpha: component(spelling.stroke_alpha)?, fill_alpha: component(spelling.fill_alpha)?,
@@ -133,7 +133,7 @@ priv fn baseline(item: std.json.DocNode) -> Baseline fails { Error } {
 
 priv fn resource(node: std.json.DocNode) -> str fails { Error } {
     let name = text(node)?
-    if !x.pdf.portable_name(name) { fail invalid("Invalid resource name.") }
+    if !goya.pdf.portable_name(name) { fail invalid("Invalid resource name.") }
     move name
 }
 

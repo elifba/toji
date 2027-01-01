@@ -1,7 +1,7 @@
 ---
 state: active
 created: 2026-12-05
-updated: 2026-12-17
+updated: 2027-01-02
 ---
 
 # `toji` command contract
@@ -34,7 +34,7 @@ input. PDF output always requires an explicit destination. `style` and `reset` r
 paint. `verify` requires a Toji manifest and also accepts page metadata without editable paint. `describe`, `profiles`,
 `extract`, and `compose` also accept plain PDFs. An invalid embedded contract remains an error. It does not become a
 plain-PDF fallback. Version output includes software `version`, integer `contract`, and dependency versions. The `blood`
-field identifies the pinned toolchain. The `veinSha256` field identifies the Vein sources and dependency lock used for
+field identifies the pinned toolchain. The `goyaSha256` field identifies the Goya sources and dependency lock used for
 the build. Producer-enabled builds include `prepare` in help output and the SVG runtime library versions in version
 output. Builds configured with `TOJI_PREPARE=OFF` omit them and reject `prepare` with exit code 2.
 

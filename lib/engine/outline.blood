@@ -20,7 +20,7 @@ priv struct Outline {
 }
 
 priv fn sections(
-    entries: [x.pdf.Heading], count: u64, grouped: bool, mut visits: u64,
+    entries: [goya.pdf.Heading], count: u64, grouped: bool, mut visits: u64,
 ) -> Vec<Section> fails { Error } {
     if entries.len() > visits { fail limit("Outline traversal exceeds limit.") }
     visits -= entries.len()
@@ -80,7 +80,7 @@ priv fn bookmark(
 }
 
 priv fn outline_blocks(
-    mut outline: Outline, draft: x.pdf.Draft, source: Source, pages: [OutputPage], count: u64, mut visits: u64,
+    mut outline: Outline, draft: goya.pdf.Draft, source: Source, pages: [OutputPage], count: u64, mut visits: u64,
 ) fails { Error } {
     let entries = draft.source_outline() catch { e => fail pdf_error(e) }
     let items = sections(entries, count, outline.grouped, mut visits)?
@@ -136,13 +136,13 @@ priv fn outline_blocks(
     }
 }
 
-priv fn flatten(mut outline: Outline) -> Vec<x.pdf.Heading> {
-    let headings: Vec<x.pdf.Heading> = []
+priv fn flatten(mut outline: Outline) -> Vec<goya.pdf.Heading> {
+    let headings: Vec<goya.pdf.Heading> = []
     let pending: Vec<(u64, u64)> = [(0, 0)]
     while pending.try_pop() is .Some((index, depth)) {
         if index != 0 {
             let node = outline.nodes[index]
-            headings.push(x.pdf.Heading { title: node.title.clone(), page: .Some(node.position.to_i64()), depth: depth - 1 })
+            headings.push(goya.pdf.Heading { title: node.title.clone(), page: .Some(node.position.to_i64()), depth: depth - 1 })
         }
         let children = std.mem.take(mut outline.nodes[index].children)
         children.sort_unstable_by { a, b =>

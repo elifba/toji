@@ -3,14 +3,14 @@ namespace engine
 pub struct Choices {
     priv width_bound: bool = false,
     priv width: Option<f64> = .None,
-    priv stroke: Option<x.pdf.DeviceColor> = .None,
-    priv fill: Option<x.pdf.DeviceColor> = .None,
+    priv stroke: Option<goya.pdf.DeviceColor> = .None,
+    priv fill: Option<goya.pdf.DeviceColor> = .None,
     priv stroke_alpha: Option<f64> = .None,
     priv fill_alpha: Option<f64> = .None,
     priv hidden: Option<bool> = .None,
 }
 
-priv fn rgb(value: std.json.DocNode) -> x.pdf.DeviceColor fails { Error } {
+priv fn rgb(value: std.json.DocNode) -> goya.pdf.DeviceColor fails { Error } {
     let (r, g, b) = parse_hex_rgb(text(value)?)?
     .RGB(r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
 }
@@ -26,7 +26,7 @@ priv fn select(mut values: Choices, p: Property, item: std.json.DocNode) fails {
     }
 }
 
-priv fn uniform_scale(m: x.pdf.Matrix) -> f64 fails { Error } {
+priv fn uniform_scale(m: goya.pdf.Matrix) -> f64 fails { Error } {
     let x = std.f64.hypot(m.a, m.b)
     let y = std.f64.hypot(m.c, m.d)
     if !x.is_finite() || !y.is_finite() || x == 0.0 || y == 0.0 || (x / y - 1.0).abs() > 1e-9 ||
@@ -37,8 +37,8 @@ priv fn uniform_scale(m: x.pdf.Matrix) -> f64 fails { Error } {
 }
 
 pub fn effective(
-    base: Baseline, latent: bool, selected: Choices, unit: f64, matrix: x.pdf.Matrix,
-) -> (str, x.pdf.PathStyle) fails { Error } {
+    base: Baseline, latent: bool, selected: Choices, unit: f64, matrix: goya.pdf.Matrix,
+) -> (str, goya.pdf.PathStyle) fails { Error } {
     let style = base.style.clone()
     if base.strokes {
         if selected.width_bound {
@@ -73,22 +73,22 @@ pub fn effective(
 
 pub fn decimal(n: f64) -> str fails { Error } {
     if n < 0.0 { fail unsupported("Invalid paint operand.") }
-    let text = x.pdf.decimal(n) catch { e => fail pdf_error(e) }
+    let text = goya.pdf.decimal(n) catch { e => fail pdf_error(e) }
     if pdf_number(text)? != n { fail unsupported("Unrepresentable decimal.") }
     move text
 }
 
-pub fn components(color: x.pdf.DeviceColor) -> Vec<str> fails { Error } {
+pub fn components(color: goya.pdf.DeviceColor) -> Vec<str> fails { Error } {
     match color {
         .Gray(gray) => [decimal(gray)?],
         .RGB(r, g, b) => [decimal(r)?, decimal(g)?, decimal(b)?],
     }
 }
 
-pub fn operands(base: Baseline, style: x.pdf.PathStyle) -> x.pdf.PaintOperands fails { Error } {
+pub fn operands(base: Baseline, style: goya.pdf.PathStyle) -> goya.pdf.PaintOperands fails { Error } {
     let raw = base.spelling
     let old = base.style
-    x.pdf.PaintOperands {
+    goya.pdf.PaintOperands {
         width: if style.width == old.width { raw.width.clone() } else { decimal(style.width)? },
         stroke: if style.stroke == old.stroke { raw.stroke.clone() } else { components(style.stroke)? },
         fill: if style.fill == old.fill { raw.fill.clone() } else { components(style.fill)? },

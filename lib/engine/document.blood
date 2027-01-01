@@ -104,7 +104,7 @@ priv fn at_request(move e: Error, move location: str) -> Error {
     move error
 }
 
-pub fn pdf_error(e: x.pdf.Error) -> Error {
+pub fn pdf_error(e: goya.pdf.Error) -> Error {
     match e {
         .Limit { reason, .. } => limit(reason),
         .Unsupported { feature, .. } => Error { code: "unsupported-context", message: feature.clone() },
@@ -115,14 +115,14 @@ pub fn pdf_error(e: x.pdf.Error) -> Error {
     }
 }
 
-priv fn attachment_error(e: x.pdf.Error) -> Error {
+priv fn attachment_error(e: goya.pdf.Error) -> Error {
     let error = pdf_error(e)
     if error.code == "limit-exceeded" { return move error }
     invalid(error.message)
 }
 
 priv fn checked_file(
-    files: x.pdf.Attachments, name: str, mime: str, max_bytes: u64,
+    files: goya.pdf.Attachments, name: str, mime: str, max_bytes: u64,
 ) -> std.bytes.Bytes fails { Error } {
     let names = files.file_names(name) catch { e => fail attachment_error(e) }
     if names.file != .Some(name.clone()) || names.unicode != .Some(name.clone()) {
@@ -135,7 +135,7 @@ priv fn checked_file(
 }
 
 priv fn manifest_bytes(
-    files: x.pdf.Attachments, keys: [str], remaining: u64 = MANIFEST_LIMIT,
+    files: goya.pdf.Attachments, keys: [str], remaining: u64 = MANIFEST_LIMIT,
 ) -> Option<std.bytes.Bytes> fails { Error } {
     let found = false
     for key in keys {
@@ -149,7 +149,7 @@ priv fn manifest_bytes(
 }
 
 priv fn load_manifest(
-    doc: x.pdf.Document, mut json: std.json.Doc, mut model: Manifest, mut budget: Budget,
+    doc: goya.pdf.Document, mut json: std.json.Doc, mut model: Manifest, mut budget: Budget,
     mut preview_out: Option<PreviewIndex>, cache_images: bool = true,
 ) -> bool fails { Error } {
     json.reset()
@@ -174,19 +174,19 @@ priv fn load_manifest(
     true
 }
 
-pub fn read_manifest(doc: x.pdf.Document, mut json: std.json.Doc) -> bool fails { Error } {
+pub fn read_manifest(doc: goya.pdf.Document, mut json: std.json.Doc) -> bool fails { Error } {
     let budget = Budget {}
     validate(doc, mut json, mut budget)?
 }
 
-priv fn validate(doc: x.pdf.Document, mut json: std.json.Doc, mut budget: Budget) -> bool fails { Error } {
+priv fn validate(doc: goya.pdf.Document, mut json: std.json.Doc, mut budget: Budget) -> bool fails { Error } {
     let model = Manifest {}
     let preview_out: Option<PreviewIndex> = .None
     validate_model(doc, mut json, mut model, mut budget, mut preview_out)?
 }
 
 priv fn validate_model(
-    doc: x.pdf.Document, mut json: std.json.Doc, mut model: Manifest, mut budget: Budget,
+    doc: goya.pdf.Document, mut json: std.json.Doc, mut model: Manifest, mut budget: Budget,
     mut preview_out: Option<PreviewIndex>,
 ) -> bool fails { Error } {
     let _ = doc.labels(MANIFEST_LIMIT, TEXT_LIMIT) catch { e => fail pdf_error(e) }
@@ -199,9 +199,9 @@ priv fn validate_model(
     true
 }
 
-pub fn open_pdf(bytes: [u8], visits: u64 = VISIT_LIMIT) -> x.pdf.Document fails { Error } {
+pub fn open_pdf(bytes: [u8], visits: u64 = VISIT_LIMIT) -> goya.pdf.Document fails { Error } {
     if bytes.len() > PDF_LIMIT { fail limit("Input PDF exceeds 128 MiB.") }
-    x.pdf.open(std.bytes.Bytes.from_vec(bytes.to_vec()), visits) catch { e => fail pdf_error(e) }
+    goya.pdf.open(std.bytes.Bytes.from_vec(bytes.to_vec()), visits) catch { e => fail pdf_error(e) }
 }
 
 pub fn validate_input_id(id: str) fails { Error } {
@@ -221,7 +221,7 @@ pub struct PreviewIndex {
     priv images: std.BTreeMap<str, std.bytes.Bytes> = std.BTreeMap.new(),
 }
 
-pub fn preview(doc: x.pdf.Document, index: PreviewIndex, page: f64) -> std.bytes.Bytes fails { Error } {
+pub fn preview(doc: goya.pdf.Document, index: PreviewIndex, page: f64) -> std.bytes.Bytes fails { Error } {
     if !page.is_finite() || page < 0.0 || page >= doc.pages().len().to_f64() || page.floor() != page {
         fail request_error(invalid("Preview page must be a physical page index."))
     }

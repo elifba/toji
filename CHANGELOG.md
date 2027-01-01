@@ -14,7 +14,7 @@
 - Build the native CLI and browser processor with Blood and GNU Make. The CLI can omit the SVG producer.
 - Run `make test`, package WASM and generate browser Recipe cases without Ruby. The independent PDF comparison uses
   libqpdf. Use `make test-native` for the full native integration suite.
-- Use the Blood processor and Vein for CLI and browser PDF edits and Recipe operations. The reader rejects PDF arrays
+- Use the Blood processor and Goya for CLI and browser PDF edits and Recipe operations. The reader rejects PDF arrays
   and dictionaries with more than 1,048,576 entries.
 - Prepare SVGs with initial style values and an optional PNG preview in a single PDF write.
 - Speed up PDF validation, style editing, and SVG-to-PDF preparation, and reduce output PDF sizes with in-place Form

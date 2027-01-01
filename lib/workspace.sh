@@ -5,12 +5,12 @@ unset CDPATH
 export LC_ALL=C
 
 root=${1:?missing build root}
-vein=${2:?missing Vein checkout}
+goya=${2:?missing Goya checkout}
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo=$(cd -- "$script_dir/.." && pwd)
 mkdir -p "$root"
 root=$(cd "$root" && pwd)
-vein=$(cd "$vein" && pwd)
+goya=$(cd "$goya" && pwd)
 
 stage=$(mktemp -d "$root/stage.XXXXXXXX") || exit
 backup=$root/workspace.backup.$$
@@ -20,8 +20,8 @@ trap 'exit 130' INT
 trap 'exit 131' QUIT
 trap 'exit 143' TERM
 
-pin=$(sed -n 's/^ *toolchain: *"\([0-9.]*\)".*/\1/p' "$vein/workspace.blood")
-[ -n "$pin" ] || { printf 'Missing Blood version in %s/workspace.blood\n' "$vein" >&2; exit 1; }
+pin=$(sed -n 's/^ *toolchain: *"\([0-9.]*\)".*/\1/p' "$goya/workspace.blood")
+[ -n "$pin" ] || { printf 'Missing Blood version in %s/workspace.blood\n' "$goya" >&2; exit 1; }
 
 cat > "$stage/workspace.blood" <<EOF
 Workspace {
@@ -56,15 +56,15 @@ hash_list() {
 	)
 }
 
-# Keep the Vein fingerprint independent of checkout and build locations.
+# Keep the Goya fingerprint independent of checkout and build locations.
 (
-	cd "$vein"
-	find pdf -name '*.blood' -type f | LC_ALL=C sort > "$stage/vein.paths"
-	printf '%s\n' package.lock pdf/vendor/blood/LICENSE >> "$stage/vein.paths"
+	cd "$goya"
+	find pdf -name '*.blood' -type f | LC_ALL=C sort > "$stage/goya.paths"
+	printf '%s\n' package.lock pdf/vendor/blood/LICENSE >> "$stage/goya.paths"
 )
-hash_list "$vein" "$stage/vein.paths" "$stage/vein.hashes"
-awk '{line=$0; sub(/^[^ ]+  /, "", line); h=$1; print line ":" h}' "$stage/vein.hashes" > "$stage/vein.manifest"
-shasum -a 256 < "$stage/vein.manifest" | awk '{print $1}' > "$stage/vein.sha256"
+hash_list "$goya" "$stage/goya.paths" "$stage/goya.hashes"
+awk '{line=$0; sub(/^[^ ]+  /, "", line); h=$1; print line ":" h}' "$stage/goya.hashes" > "$stage/goya.manifest"
+shasum -a 256 < "$stage/goya.manifest" | awk '{print $1}' > "$stage/goya.sha256"
 
 version=$(tr -d '\r\n' < "$repo/VERSION")
 [ -n "$version" ] || { printf 'Missing version in %s/VERSION\n' "$repo" >&2; exit 1; }
@@ -90,11 +90,11 @@ hash_list "$repo/cli" "$stage/cli.paths" "$stage/cli.hashes"
 	)
 	(
 		cd "$stage"
-		shasum -a 256 -- workspace.blood package.blood vein.sha256
+		shasum -a 256 -- workspace.blood package.blood goya.sha256
 	)
 } >> "$stage/inputs"
 
-rm -f -- "$stage/vein.paths" "$stage/vein.hashes" "$stage/vein.manifest" "$stage/lib.paths" "$stage/cli.paths" "$stage/cli.hashes"
+rm -f -- "$stage/goya.paths" "$stage/goya.hashes" "$stage/goya.manifest" "$stage/lib.paths" "$stage/cli.paths" "$stage/cli.hashes"
 
 update_lock() {
 	if [ ! -f "$root/package.lock" ] || ! cmp -s "$1" "$root/package.lock"; then
@@ -105,14 +105,14 @@ update_lock() {
 }
 
 if cmp -s "$stage/inputs" "$root/workspace/inputs" &&
-	cmp -s "$vein/package.lock" "$root/workspace/package.lock"; then
+	cmp -s "$goya/package.lock" "$root/workspace/package.lock"; then
 	update_lock "$root/workspace/package.lock"
 	exit 0
 fi
 
-vein_sha=$(cat "$stage/vein.sha256")
-cp -- "$vein/package.lock" "$stage/"
-cp -R -- "$vein/pdf" "$repo/lib/engine" "$repo/lib/prepare" "$repo/lib/session" "$stage/"
+goya_sha=$(cat "$stage/goya.sha256")
+cp -- "$goya/package.lock" "$stage/"
+cp -R -- "$goya/pdf" "$repo/lib/engine" "$repo/lib/prepare" "$repo/lib/session" "$stage/"
 mkdir -p "$stage/cli" "$stage/cli/cmd" "$stage/cli_cpp"
 find "$repo/cli" -maxdepth 1 -name '*.blood' -type f -exec cp -- {} "$stage/cli/" \;
 find "$repo/cli/cmd" -maxdepth 1 -name '*.blood' -type f -exec cp -- {} "$stage/cli/cmd/" \;
@@ -122,7 +122,7 @@ namespace cli
 
 pub const VERSION: str = "$version"
 pub const BLOOD_VERSION: str = "$pin"
-pub const VEIN_SHA256: str = "$vein_sha"
+pub const GOYA_SHA256: str = "$goya_sha"
 EOF
 
 rm -rf -- "$backup"

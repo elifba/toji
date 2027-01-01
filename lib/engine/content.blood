@@ -8,16 +8,16 @@ priv struct BoundRegion {
 
 priv struct PageEdits {
     priv regions: Vec<BoundRegion> = [],
-    priv paints: Vec<x.pdf.Paint> = [],
+    priv paints: Vec<goya.pdf.Paint> = [],
     priv latent: Vec<u64> = [],
     priv latent_flags: Vec<bool> = [],
     priv invalidate_preview: bool = false,
 }
 
 priv fn check_scope(
-    page: x.pdf.EditPage, mark: x.pdf.Mark, base: Baseline,
+    page: goya.pdf.EditPage, mark: goya.pdf.Mark, base: Baseline,
     latent: bool, selected: Choices, unit: f64,
-) -> x.pdf.IsolatedPath fails { Error } {
+) -> goya.pdf.IsolatedPath fails { Error } {
     let g = mark.graphics
     if mark.optional || !g.normal_blend || g.masked || g.stroke_overprint || g.fill_overprint ||
         g.alpha_is_shape || !g.isolated_groups || !g.default_colors {
@@ -32,7 +32,7 @@ priv fn check_scope(
     move path
 }
 
-pub fn geometry_key_into(page: x.pdf.EditPage, index: u64, mut buffer: std.bytes.Bytes) fails { Error } {
+pub fn geometry_key_into(page: goya.pdf.EditPage, index: u64, mut buffer: std.bytes.Bytes) fails { Error } {
     buffer.clear()
     let matrix = page.geometry_bytes_into(index, mut buffer) catch { e => fail pdf_error(e) }
     for v in [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f] {
@@ -41,7 +41,7 @@ pub fn geometry_key_into(page: x.pdf.EditPage, index: u64, mut buffer: std.bytes
     }
 }
 
-priv fn check_fills(page: x.pdf.EditPage, paths: x.pdf.Paths, latent: [u64], latent_flags: [bool]) fails { Error } {
+priv fn check_fills(page: goya.pdf.EditPage, paths: goya.pdf.Paths, latent: [u64], latent_flags: [bool]) fails { Error } {
     if latent.len() == 0 { return }
     let strokes: Map<Vec<u8>, ()> = Map.with_capacity(latent.len())
     let buf = std.bytes.Bytes.new()
@@ -74,8 +74,8 @@ priv struct MemoKey {
 
 priv struct MemoPaint {
     priv op: str,
-    priv style: x.pdf.PathStyle,
-    priv compiled: x.pdf.CompiledPaint,
+    priv style: goya.pdf.PathStyle,
+    priv compiled: goya.pdf.CompiledPaint,
 }
 
 @derive(Copy)
@@ -104,7 +104,7 @@ priv struct RegionContext {
 }
 
 priv fn check_region(
-    page: x.pdf.EditPage, content: x.pdf.Content, reg: Region, model: Manifest,
+    page: goya.pdf.EditPage, content: goya.pdf.Content, reg: Region, model: Manifest,
     changes: Changes, ctx: RegionContext, changed_params: [bool],
     mut paint_memo: Map<MemoKey, MemoPaint>, mut edits: PageEdits, mut summaries: Vec<Summary>,
 ) fails { Error } {
@@ -203,7 +203,7 @@ priv fn check_region(
             } else {
                 let (op, style) = effective(base, latent, next, ctx.unit, mark.graphics.matrix)?
                 let values = operands(base, style)?
-                let compiled = x.pdf.Paint.compile(values, op) catch { e => fail pdf_error(e) }
+                let compiled = goya.pdf.Paint.compile(values, op) catch { e => fail pdf_error(e) }
                 if op != path.operator || style != path.style {
                     edits.paints.push(path.paint_compiled(compiled))
                 }
@@ -218,9 +218,9 @@ priv fn check_region(
     }
 }
 
-pub fn inspect_page(mut page: x.pdf.EditPage, mut budget: Budget, capture: bool = false) -> x.pdf.Content fails { Error } {
+pub fn inspect_page(mut page: goya.pdf.EditPage, mut budget: Budget, capture: bool = false) -> goya.pdf.Content fails { Error } {
     let bytes = if capture { std.num.min<u64>(budget.bytes, PDF_LIMIT) } else { budget.bytes }
-    let limits = x.pdf.ContentLimits { bytes, stream: STREAM_LIMIT, frames: budget.visits }
+    let limits = goya.pdf.ContentLimits { bytes, stream: STREAM_LIMIT, frames: budget.visits }
     let content = if capture {
         page.capture(limits) catch { e => fail pdf_error(e) }
     } else { page.content(limits) catch { e => fail pdf_error(e) } }
@@ -230,7 +230,7 @@ pub fn inspect_page(mut page: x.pdf.EditPage, mut budget: Budget, capture: bool 
 }
 
 priv fn traverse_opts(
-    doc: x.pdf.Document, mut draft: x.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
+    doc: goya.pdf.Document, mut draft: goya.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
     mut budget: Budget, config: TraverseConfig, retained: Option<[Option<u64>]>, prior_costs: [(u64, u64)],
     mut out_costs: Vec<(u64, u64)>,
 ) -> Vec<Summary> fails { Error } {
@@ -351,7 +351,7 @@ priv fn traverse_opts(
 }
 
 priv fn traverse(
-    doc: x.pdf.Document, mut draft: x.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
+    doc: goya.pdf.Document, mut draft: goya.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
     mut budget: Budget,
 ) -> Vec<Summary> fails { Error } {
     let costs: Vec<(u64, u64)> = []

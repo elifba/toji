@@ -1,6 +1,6 @@
 namespace engine
 
-pub fn fingerprint(doc: x.pdf.Document) -> str {
+pub fn fingerprint(doc: goya.pdf.Document) -> str {
     std.enc.hex_32(std.crypto.sha256(doc.bytes()))
 }
 
@@ -31,7 +31,7 @@ priv struct Reference {
 }
 
 priv fn reference(
-    doc: x.pdf.Document, manifest: std.json.Doc, mut index: PageIndex,
+    doc: goya.pdf.Document, manifest: std.json.Doc, mut index: PageIndex,
 ) -> Reference fails { Error } {
     let hash = fingerprint(doc)
     if manifest.is_empty() { index.unique = false; return Reference { hash: move hash, count: index.count } }

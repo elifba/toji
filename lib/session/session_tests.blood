@@ -1,9 +1,9 @@
 namespace session
 
 test "failed operations leave the active document open and retired handles stay invalid" {
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
     let doc = draft.finish()?
     defer doc.close()
     let session = create()
@@ -30,9 +30,9 @@ test "failed operations leave the active document open and retired handles stay 
 }
 
 test "copy streams across offsets and failure preserves session recovery" {
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
     let doc = draft.finish()?
     defer doc.close()
     let session = create()
@@ -79,10 +79,10 @@ test "copy streams across offsets and failure preserves session recovery" {
 }
 
 test "recent_describe reads derived descriptions without closing active and survives clear_inputs" {
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
     let doc = draft.finish()?
     defer doc.close()
     let session = create()
@@ -135,9 +135,9 @@ test "recent_describe reads derived descriptions without closing active and surv
 }
 
 test "check_recipe_input reuses validated active state and rejects invalid input ids" {
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
     let doc = draft.finish()?
     defer doc.close()
     let session = create()
@@ -161,12 +161,12 @@ test "check_recipe_input reuses validated active state and rejects invalid input
 }
 
 test "inspection reads display data without replacing the active document" {
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 360.0, height: 144.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 360.0, height: 144.0 })?
     draft.set_title("Book")?
     draft.add_xmp("<x/>")?
-    draft.set_outline([x.pdf.Heading { title: "Start", page: .Some(0) }])?
+    draft.set_outline([goya.pdf.Heading { title: "Start", page: .Some(0) }])?
     let doc = draft.finish()?
     defer doc.close()
     let session = create()

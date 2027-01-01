@@ -24,7 +24,7 @@ make package-wasm
 - `make native` builds `toji`, `libcli.a`/`cli.h`, `libprepare.a`, `libengine.a`/`engine.h`, and `include/*.hh`.
 - `make TOJI_PREPARE=OFF` builds the plain Blood CLI without C++ or graphics libraries.
 - `make test-blood` checks, lints, and tests the Blood workspace.
-- Set `TOJI_VEIN_SOURCE=../vein` before fetching to test local [Vein](https://github.com/elifba/vein) changes.
+- Set `TOJI_GOYA_SOURCE=../goya` before fetching to test local [Goya](https://github.com/elifba/goya) changes.
 
 The [library contract](../doc/spec/lib.md) owns operations, limits, and buffer ownership. The
 [PDF contract](../doc/spec/pdf.md) owns the file format. See [test/preserve/README.md](../test/preserve/README.md) for

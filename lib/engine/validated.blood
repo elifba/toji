@@ -1,7 +1,7 @@
 namespace engine
 
 pub linear struct Validated {
-    pub doc: x.pdf.Document,
+    pub doc: goya.pdf.Document,
     pub reference_cache: Option<std.bytes.Bytes>,
     pub has_manifest: bool,
     pub previews: PreviewIndex,
@@ -29,7 +29,7 @@ pub fn Validated.has_paint(active: Validated) -> bool {
     active.has_manifest && active.model.has_paint()
 }
 
-pub fn Validated.inspect(move doc: x.pdf.Document, retain_previews: bool) -> Validated fails { Error } {
+pub fn Validated.inspect(move doc: goya.pdf.Document, retain_previews: bool) -> Validated fails { Error } {
     let budget = Budget {}
     build_validated(move doc, retain_previews, retain_previews, .None, mut budget)?
 }
@@ -91,7 +91,7 @@ priv fn collect_preview_names(manifest: std.json.Doc) -> PreviewIndex fails { Er
 }
 
 priv fn build_validated(
-    move doc: x.pdf.Document, retain_previews: bool, cache_images: bool, expected_manifest: Option<bool>,
+    move doc: goya.pdf.Document, retain_previews: bool, cache_images: bool, expected_manifest: Option<bool>,
     mut budget: Budget,
 ) -> Validated fails { Error } {
     errdefer doc.close()

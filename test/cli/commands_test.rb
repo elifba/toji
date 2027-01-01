@@ -44,7 +44,7 @@ module Toji
       assert_equal(ROOT.join("VERSION").read.strip, version["version"])
       assert_equal(1, version["contract"])
       assert_match(/\A\d+\.\d+\.\d+\z/, version.fetch("blood"))
-      assert_match(/\A[0-9a-f]{64}\z/, version.fetch("veinSha256"))
+      assert_match(/\A[0-9a-f]{64}\z/, version.fetch("goyaSha256"))
       assert(JSON.parse(command("verify", @prepared).stdout)["valid"])
     end
 

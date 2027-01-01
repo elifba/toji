@@ -9,9 +9,9 @@ wasm := $(root)/wasm
 inspector := $(root)/preserve
 export TOJI_PRESERVE := $(abspath $(inspector)/preserve)
 export BUNDLE_GEMFILE := $(abspath test/Gemfile)
-vein_revision := 14d264c7ab1d122fcf38b128e5ff341917f04359
-pinned := .local/src/vein-$(vein_revision)
-TOJI_VEIN_SOURCE ?= $(pinned)
+goya_revision := f2337c4c5c15ec32834bfa617484d01d02cc12f1
+pinned := .local/src/goya-$(goya_revision)
+TOJI_GOYA_SOURCE ?= $(pinned)
 TOJI_PREPARE ?= ON
 BLOOD ?= blood
 blood_cmd = $(if $(filter /%,$(BLOOD)),$(BLOOD),$(if $(findstring /,$(BLOOD)),$(abspath $(BLOOD)),$(BLOOD)))
@@ -39,21 +39,21 @@ endif
 sanitize:
 	$(MAKE) mode=sanitize native
 
-ifeq ($(TOJI_VEIN_SOURCE),$(pinned))
-.PHONY: check-vein
-$(work)/inputs: check-vein
-check-vein:
+ifeq ($(TOJI_GOYA_SOURCE),$(pinned))
+.PHONY: check-goya
+$(work)/inputs: check-goya
+check-goya:
 	@if test ! -d $(pinned); then \
-		git clone --no-checkout https://github.com/elifba/vein.git $(pinned) && \
-		git -C $(pinned) checkout --detach $(vein_revision); \
+		git clone --no-checkout https://github.com/elifba/goya.git $(pinned) && \
+		git -C $(pinned) checkout --detach $(goya_revision); \
 	fi
-	@test "$$(git -C $(pinned) rev-parse HEAD)" = "$(vein_revision)" && \
+	@test "$$(git -C $(pinned) rev-parse HEAD)" = "$(goya_revision)" && \
 		test -z "$$(git -C $(pinned) status --porcelain)" || \
-		{ echo "Expected a clean checkout of Vein $(vein_revision) in $(pinned)." >&2; exit 1; }
+		{ echo "Expected a clean checkout of Goya $(goya_revision) in $(pinned)." >&2; exit 1; }
 endif
 
 $(work)/inputs: FORCE
-	@lib/workspace.sh "$(root)" "$(TOJI_VEIN_SOURCE)"
+	@lib/workspace.sh "$(root)" "$(TOJI_GOYA_SOURCE)"
 
 $(root)/package.lock: $(work)/inputs
 	@test -f $@ || cp "$(work)/package.lock" $@
@@ -61,7 +61,7 @@ $(root)/package.lock: $(work)/inputs
 fetch: $(root)/dependencies
 $(root)/dependencies: $(root)/package.lock $(if $(filter fetch,$(MAKECMDGOALS)),FORCE) | $(work)/inputs
 	cd $(work) && $(blood_cmd) pkg fetch
-	cmp "$(TOJI_VEIN_SOURCE)/package.lock" $(work)/package.lock
+	cmp "$(TOJI_GOYA_SOURCE)/package.lock" $(work)/package.lock
 	@touch $@
 
 test-blood: $(root)/dependencies
@@ -80,7 +80,7 @@ $(build)/engine.h: $(build)/libengine.a
 
 wasm: $(wasm)/processor-provenance.json
 
-blood_version = $(shell sed -n 's/^ *toolchain: *"\([0-9.]*\)".*/\1/p' "$(TOJI_VEIN_SOURCE)/workspace.blood")
+blood_version = $(shell sed -n 's/^ *toolchain: *"\([0-9.]*\)".*/\1/p' "$(TOJI_GOYA_SOURCE)/workspace.blood")
 
 $(wasm)/processor.wasm: $(work)/inputs Makefile | $(root)/dependencies
 	@set -e; mkdir -p "$(@D)"; tmp="$(abspath $@).tmp"; \
@@ -97,11 +97,11 @@ $(wasm)/processor.mjs: lib/wasm/processor.mjs
 $(wasm)/processor-provenance.json: $(wasm)/processor.wasm $(wasm)/processor.mjs $(work)/inputs
 	@set -e; mkdir -p "$(@D)"; tmp="$@.tmp"; \
 		trap 'rm -f "$$tmp"' EXIT; \
-		vein="$$(cat "$(work)/vein.sha256")"; \
+		goya="$$(cat "$(work)/goya.sha256")"; \
 		mjs="$$(shasum -a 256 "$(wasm)/processor.mjs" | awk '{print $$1}')"; \
 		bin="$$(shasum -a 256 "$(wasm)/processor.wasm" | awk '{print $$1}')"; \
-		printf '{"blood":"%s","veinSha256":"%s","files":{"processor.mjs":"%s","processor.wasm":"%s"}}\n' \
-			'$(blood_version)' "$$vein" "$$mjs" "$$bin" > "$$tmp"; \
+		printf '{"blood":"%s","goyaSha256":"%s","files":{"processor.mjs":"%s","processor.wasm":"%s"}}\n' \
+			'$(blood_version)' "$$goya" "$$mjs" "$$bin" > "$$tmp"; \
 		mv "$$tmp" "$@"
 
 host := lib/cpp/json.cpp lib/cpp/session.cpp

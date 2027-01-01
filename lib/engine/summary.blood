@@ -15,7 +15,7 @@ priv struct Summary {
     priv value: Option<str> = .None,
 }
 
-priv fn color_sample(value: x.pdf.DeviceColor) -> Sample {
+priv fn color_sample(value: goya.pdf.DeviceColor) -> Sample {
     match value {
         .Gray(n) => .Color(n, n, n),
         .RGB(r, g, b) => .Color(r, g, b),
@@ -23,7 +23,7 @@ priv fn color_sample(value: x.pdf.DeviceColor) -> Sample {
 }
 
 priv fn observe(
-    mut result: Summary, p: Property, base: Baseline, latent: bool, page: u64, unit: f64, matrix: x.pdf.Matrix,
+    mut result: Summary, p: Property, base: Baseline, latent: bool, page: u64, unit: f64, matrix: goya.pdf.Matrix,
 ) fails { Error } {
     if !eligible(p, Capability { stroke: base.strokes, fill: base.fills || latent }) { return }
     let count = result.pages.len()

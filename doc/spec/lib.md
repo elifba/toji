@@ -1,7 +1,7 @@
 ---
 state: active
 created: 2026-12-11
-updated: 2026-12-31
+updated: 2027-01-02
 ---
 
 # Toji library contract
@@ -23,7 +23,7 @@ owns operations, errors, resource limits, adapter ownership, Plans, Recipes, and
 
 ## Implementation boundaries
 
-Vein owns PDF objects and edits. The Blood processor owns the Toji contract and operations. Each host owns a session.
+Goya owns PDF objects and edits. The Blood processor owns the Toji contract and operations. Each host owns a session.
 Use scoped ownership in the native host and close each document before opening another. Retain structured errors at both
 host boundaries. Hosts copy module results before another call or cleanup.
 
@@ -380,7 +380,7 @@ opening another. Callers own input buffers, borrowed only during synchronous cal
 
 `toji_inspect(session, handle)` reads display data from the active document. The JSON result has `sizes` in physical
 page order (visible width and height in millimetres) and an `outline` in preorder. Each heading has a title, depth and
-an optional zero-based page index. Vein resolves local GoTo actions and named destinations. Display and composition
+an optional zero-based page index. Goya resolves local GoTo actions and named destinations. Display and composition
 accept local page indexes as well as page references. For display, the processor reads up to 10000 entries and retains
 up to 64 levels within a 16 MiB response. Invalid titles and targets can still have usable children. A failed outline
 read returns an empty list.

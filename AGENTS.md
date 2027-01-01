@@ -45,8 +45,8 @@ Run commands from the repository root. Use the pinned Node version and CI tool v
 - For `make test`, install Node.js, pkg-config, QPDF and its development files (`libqpdf-dev` on Ubuntu). Only the
   independent test inspector links to libqpdf.
 
-Run `make fetch` to get the pinned [Vein](https://github.com/elifba/vein) checkout and verify the locked packages. For
-development with a different checkout, export `TOJI_VEIN_SOURCE` before fetching and building. Run `make` for the native
+Run `make fetch` to get the pinned [Goya](https://github.com/elifba/goya) checkout and verify the locked packages. For
+development with a different checkout, export `TOJI_GOYA_SOURCE` before fetching and building. Run `make` for the native
 CLI. The build directory is `.local/var/<os>-<arch>/cpp/build/`. The `native` and `native-plain` directories keep the
 two `TOJI_PREPARE` settings separate. Set `TOJI_CLI` to run native tests against another executable. Sanitizer and
 package tests always use their own builds.
@@ -157,7 +157,7 @@ repo_root=$(git rev-parse --show-toplevel) &&
 ## Packaging and releases
 
 Run `make package-wasm` to build and install the verified browser package in `.local/var/package/wasm/`. The package
-step checks the Blood version, Vein digest and both WASM file digests. If a file differs from its record, rebuild with
+step checks the Blood version, Goya digest and both WASM file digests. If a file differs from its record, rebuild with
 `make -B wasm` before packaging. Use the complete Blood distribution so the package contains its notices.
 
 On Linux x86_64, `make package-native` builds the CLI, runs native tests and writes the development archive to

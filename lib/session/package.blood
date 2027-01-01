@@ -29,5 +29,5 @@ Package {
             "toji_status",
         ]
     }
-    deps: [Dep { name: "x.pdf" }, Dep { name: "engine" }, Dep { name: "prepare" }]
+    deps: [Dep { name: "goya.pdf" }, Dep { name: "engine" }, Dep { name: "prepare" }]
 }

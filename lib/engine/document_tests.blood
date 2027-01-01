@@ -1,9 +1,9 @@
 namespace engine
 
-priv fn sheet(name: str, mime: str, json: str) -> x.pdf.Document fails { x.pdf.Error } {
-    let draft = x.pdf.new()
+priv fn sheet(name: str, mime: str, json: str) -> goya.pdf.Document fails { goya.pdf.Error } {
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
     if name.len() != 0 {
         let files = draft.attachments()
         files.add(name, mime, std.bytes.Bytes.from_vec(std.bytes.of_str(json)))?
@@ -47,10 +47,10 @@ test "repeated preview references, PNG checksums and missing files" {
     let bytes = std.enc.base64_decode_vec(encoded, .Standard)?
     assert png(bytes)? == Dimensions { width: 1, height: 1 }
     let body = "{\"version\":1,\"pages\":[{\"preview\":\"p.png\"},{\"preview\":\"p.png\"}],\"parameters\":{},\"baselines\":{},\"regions\":{},\"targets\":{}}"
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
     for _ in 0..2 {
-        let _ = pages.add_blank(x.pdf.Size { width: 200.0, height: 200.0 })?
+        let _ = pages.add_blank(goya.pdf.Size { width: 200.0, height: 200.0 })?
     }
     let files = draft.attachments()
     files.add("toji.json", "application/json", std.bytes.Bytes.from_vec(std.bytes.of_str(body)))?
@@ -116,13 +116,13 @@ test "physical widths use the page unit and local transform" {
     parse(mut json, source, "manifest", 4096)?
     let base = baseline(json.root())?
     let choices = Choices { width_bound: true, width: .Some(25.4), fill_alpha: .Some(0.5) }
-    let rotated = x.pdf.Matrix { a: 0.0, b: -2.0, c: 2.0, d: 0.0 }
+    let rotated = goya.pdf.Matrix { a: 0.0, b: -2.0, c: 2.0, d: 0.0 }
     let (paint, hidden) = effective(base, true, choices, 3.0, rotated)?
     assert paint == "b*" && hidden.width == 12.0 && hidden.stroke_alpha == 0.0 && hidden.fill_alpha == 0.0
     choices.hidden = .Some(false)
     let (stroke, shown) = effective(base, false, choices, 1.0, rotated)?
     assert stroke == "s" && shown.width == 36.0 && shown.stroke_alpha == 1.0 && shown.fill_alpha == 0.0
-    let shear = x.pdf.Matrix { b: 0.25 }
+    let shear = goya.pdf.Matrix { b: 0.25 }
     assert (try effective(base, true, choices, 1.0, shear)) is .Err(_)
     let (original, reset) = effective(base, true, Choices {}, 1.0, shear)?
     assert original == "s" && reset.width == 0.2
@@ -159,7 +159,7 @@ test "paint decimals retain precision without PDF exponent notation" {
     assert pdf_number(decimal(1.234567890123456e-10)?)? == 1.234567890123456e-10
 }
 
-priv fn prepared_sheet() -> x.pdf.Document fails { x.pdf.Error } {
+priv fn prepared_sheet() -> goya.pdf.Document fails { goya.pdf.Error } {
     let source = "%PDF-1.7\n"
     let xref = "xref\n0 6\n0000000000 65535 f \n"
     let commands = "/Figure /Row BDC /Figure /Ink BDC q +.2 w 0 G 0 g /A gs 1 1 5 5 re S Q EMC EMC"
@@ -177,7 +177,7 @@ priv fn prepared_sheet() -> x.pdf.Document fails { x.pdf.Error } {
     }
     let start = source.len()
     source.push("${xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n$start\n%%EOF\n")
-    let input = x.pdf.open(std.bytes.Bytes.from_vec(std.bytes.of_str(source)))?
+    let input = goya.pdf.open(std.bytes.Bytes.from_vec(std.bytes.of_str(source)))?
     defer input.close()
     let draft = input.draft()?
     let files = draft.attachments()
@@ -206,7 +206,7 @@ test "latent fill and selective reset survive a round trip through the public pr
     let original = prepared_sheet()?
     defer original.close()
     let bytes = style(original, r#"{"width":0.5,"alpha":0.8}"#, .Some(r#"["alpha"]"#))?
-    let painted = x.pdf.open(move bytes)?
+    let painted = goya.pdf.open(move bytes)?
     defer painted.close()
     let draft = painted.draft()?
     let pages = draft.pages()
@@ -219,7 +219,7 @@ test "latent fill and selective reset survive a round trip through the public pr
     let alpha = member(params, "alpha")?
     assert real(member(member(alpha, "baseline")?, "value")?)? == 0.0
     assert real(member(member(alpha, "parameter")?, "value")?)? == 0.8
-    let restored = x.pdf.open(style(painted, "{}", .Some(r#"["alpha"]"#))?)?
+    let restored = goya.pdf.open(style(painted, "{}", .Some(r#"["alpha"]"#))?)?
     defer restored.close()
     assert read_manifest(restored, mut json)?
     let items = member(json.root(), "parameters")?
@@ -231,13 +231,13 @@ test "page extraction remaps records and drops a manifest with no retained data"
     let source = prepared_sheet()?
     defer source.close()
     assert std.bytes.eq(extract(source, "[0,1]")?.view_of(), source.bytes())
-    let reverse = x.pdf.open(extract(source, "[1,0]")?)?
+    let reverse = goya.pdf.open(extract(source, "[1,0]")?)?
     defer reverse.close()
     let json = std.json.Doc.new()
     assert read_manifest(reverse, mut json)?
     let row = member(member(json.root(), "regions")?, "r")?
     assert member(row, "page")?.as_u64() == .Some(1)
-    let plain = x.pdf.open(extract(source, "[1]")?)?
+    let plain = goya.pdf.open(extract(source, "[1]")?)?
     defer plain.close()
     assert plain.pages().len() == 1 && !read_manifest(plain, mut json)?
     for bad in ["[]", "[0,0]", "[-1]", "[2]", "null"] {
@@ -263,7 +263,7 @@ test "composition keeps whole inputs and scopes repeated pages by instance" {
     let .Some(end) = pages.at(7) else { assert false; return }
     assert member(end, "padding")?.as_bool() == .Some(true)
     assert real(member(member(end, "blank")?, "height")?)? == 297.0
-    let output = x.pdf.open(artifact.document.clone())?
+    let output = goya.pdf.open(artifact.document.clone())?
     defer output.close()
     assert output.pages().len() == 8
     assert read_manifest(output, mut json)?
@@ -271,7 +271,7 @@ test "composition keeps whole inputs and scopes repeated pages by instance" {
     let parameters = member(json.root(), "parameters")?
     assert member(parameters, "s0:alpha")?.get("value") is .None
     assert real(member(member(parameters, "s1:alpha")?, "value")?)? == 0.8
-    let restored = x.pdf.open(style(output, "{}", .None)?)?
+    let restored = goya.pdf.open(style(output, "{}", .None)?)?
     defer restored.close()
     assert read_manifest(restored, mut json)?
     assert member(member(json.root(), "parameters")?, "s1:alpha")?.get("value") is .None
@@ -304,7 +304,7 @@ test "Recipe alignment preserves selector intent and rechecks every binding" {
     assert std.bytes.eq(artifact.provenance.view_of(), direct.provenance.view_of())
     let wrong = [Input { id: "book", bytes: std.bytes.Bytes.new() }]
     assert (try compose_bound(replay.plan.view_of(), wrong, bound)) is .Err(_)
-    let result = x.pdf.open(artifact.document.clone())?
+    let result = goya.pdf.open(artifact.document.clone())?
     defer result.close()
     assert result.pages().len() == 4
     let bad = std.text.replace(request, "Practice", "Missing")
@@ -313,19 +313,19 @@ test "Recipe alignment preserves selector intent and rechecks every binding" {
 }
 
 test "composition promotes a navigable child past a grouping sibling" {
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    for _ in 0..3 { let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })? }
+    for _ in 0..3 { let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })? }
     draft.set_outline([
-        x.pdf.Heading { title: "A", depth: 0, page: .Some(0) },
-        x.pdf.Heading { title: "Group", depth: 0, page: .None },
-        x.pdf.Heading { title: "B", depth: 1, page: .Some(2) },
+        goya.pdf.Heading { title: "A", depth: 0, page: .Some(0) },
+        goya.pdf.Heading { title: "Group", depth: 0, page: .None },
+        goya.pdf.Heading { title: "B", depth: 1, page: .Some(2) },
     ])?
     let source = draft.finish()?
     let inputs = [Input { id: "in", bytes: source.into_bytes() }]
     let request = r#"{"version":1,"sources":{"a":{"input":"in","overrides":{}}},"parts":[{"pages":[{"source":"a","page":2}]}]}"#
     let artifact = compose(request, inputs)?
-    let result = x.pdf.open(artifact.document.clone())?
+    let result = goya.pdf.open(artifact.document.clone())?
     defer result.close()
     let outline = result.outline()?
     assert outline.len() == 1 && outline[0].title == "B" && outline[0].depth == 0 && outline[0].page == .Some(0)
@@ -410,7 +410,7 @@ test "compose_bound charges validation once per input instance and lost publicat
 }
 
 test "manifest rejects preview path error at /pages/0/preview and control chars in family profile name" {
-    let input = x.pdf.open(prepared_sheet()?.into_bytes())?
+    let input = goya.pdf.open(prepared_sheet()?.into_bytes())?
     defer input.close()
     let draft = input.draft()?
     let bad_preview = r#"{"version":1,"pages":[{"preview":123},{}],"targets":{"t":["r"]},"regions":{"r":{"page":0,"marker":"Row","records":[{"path":[],"marker":"Ink","baseline":"b","fill":"latent"}]}},"baselines":{"b":{"paint":"S","width":"+.2","stroke":{"operator":"G","operands":["0"]},"fill":{"operator":"g","operands":["0"]},"strokeOpacity":"1","fillOpacity":"0","display":"inline","fillRule":"evenodd"}},"parameters":{"width":{"binding":{"property":"stroke-width","targets":["t"]},"schema":{"type":"number"}}}}"#
@@ -421,7 +421,7 @@ test "manifest rejects preview path error at /pages/0/preview and control chars 
     let .Err(perr) = try describe(p_doc) else { assert false; return }
     assert perr.location == "/pages/0/preview"
 
-    let input2 = x.pdf.open(prepared_sheet()?.into_bytes())?
+    let input2 = goya.pdf.open(prepared_sheet()?.into_bytes())?
     defer input2.close()
     let draft2 = input2.draft()?
     let bad_profile = r#"{"version":1,"pages":[{"name":"Practice"},{}],"targets":{"t":["r"]},"regions":{"r":{"page":0,"marker":"Row","records":[{"path":[],"marker":"Ink","baseline":"b","fill":"latent"}]}},"baselines":{"b":{"paint":"S","width":"+.2","stroke":{"operator":"G","operands":["0"]},"fill":{"operator":"g","operands":["0"]},"strokeOpacity":"1","fillOpacity":"0","display":"inline","fillRule":"evenodd"}},"parameters":{"width":{"binding":{"property":"stroke-width","targets":["t"]},"schema":{"type":"number"}}},"profileSets":[{"id":"s","name":"Set","family":"fam","parameters":["width"],"profiles":[{"id":"p","name":"bad\u0007name","overrides":{}}]}]}"#
@@ -542,7 +542,7 @@ test "preview PNG validation rejects corrupt signatures, zero dimensions, and no
 }
 
 test "physical width tolerance handles large finite dimensions without rejecting uniform scale" {
-    let style = x.pdf.PathStyle {
+    let style = goya.pdf.PathStyle {
         width: 1.0,
         stroke: .Gray(0.0),
         fill: .Gray(0.0),
@@ -550,7 +550,7 @@ test "physical width tolerance handles large finite dimensions without rejecting
         fill_alpha: 0.0,
     }
     let base = Baseline {
-        spelling: x.pdf.PaintOperands {
+        spelling: goya.pdf.PaintOperands {
             width: "1", stroke: ["0"], fill: ["0"], stroke_alpha: "1", fill_alpha: "0",
         },
         op: "S",
@@ -561,27 +561,27 @@ test "physical width tolerance handles large finite dimensions without rejecting
         hidden: false,
     }
     let selected = Choices { width_bound: true, width: .Some(100_000_000.0) }
-    let unit_m = x.pdf.Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+    let unit_m = goya.pdf.Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
     let .Ok((_, next)) = try effective(base, false, selected, 1.0, unit_m) else { assert false; return }
     assert next.width > 0.0 && next.width.is_finite()
-    let skewed = x.pdf.Matrix { a: 1.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 }
+    let skewed = goya.pdf.Matrix { a: 1.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 }
     assert (try effective(base, false, selected, 1.0, skewed)) is .Err(_)
 }
 
 test "outline sections skip unusable headings while keeping children and reject >64 depth" {
     let headings = [
-        x.pdf.Heading { title: "   ", depth: 0, page: .Some(0) },
-        x.pdf.Heading { title: "Chapter", depth: 1, page: .Some(0) },
-        x.pdf.Heading { title: "Sub", depth: 2, page: .Some(1) },
+        goya.pdf.Heading { title: "   ", depth: 0, page: .Some(0) },
+        goya.pdf.Heading { title: "Chapter", depth: 1, page: .Some(0) },
+        goya.pdf.Heading { title: "Sub", depth: 2, page: .Some(1) },
     ]
     let visits = 100u64
     let built = sections(headings, 3, false, mut visits)?
     assert built.len() == 2
     assert built[0].title == "Chapter" && built[0].parent is .None
     assert built[1].title == "Sub" && built[1].parent == .Some(0)
-    let deep: Vec<x.pdf.Heading> = []
+    let deep: Vec<goya.pdf.Heading> = []
     for d in 0..65 {
-        deep.push(x.pdf.Heading { title: "L$d", depth: d, page: .Some(0) })
+        deep.push(goya.pdf.Heading { title: "L$d", depth: d, page: .Some(0) })
     }
     let deep_visits = 1000u64
     let .Err(err) = try sections(deep, 1, false, mut deep_visits) else { assert false; return }
@@ -608,7 +608,7 @@ test "exceeds_depth rejects invalid syntax, lone surrogates, and control bytes w
 }
 
 test "physical width tolerance rejects severe subnormal distortion on tiny positive widths" {
-    let style = x.pdf.PathStyle {
+    let style = goya.pdf.PathStyle {
         width: 1.0,
         stroke: .Gray(0.0),
         fill: .Gray(0.0),
@@ -616,7 +616,7 @@ test "physical width tolerance rejects severe subnormal distortion on tiny posit
         fill_alpha: 0.0,
     }
     let base = Baseline {
-        spelling: x.pdf.PaintOperands {
+        spelling: goya.pdf.PaintOperands {
             width: "1", stroke: ["0"], fill: ["0"], stroke_alpha: "1", fill_alpha: "0",
         },
         op: "S",
@@ -627,7 +627,7 @@ test "physical width tolerance rejects severe subnormal distortion on tiny posit
         hidden: false,
     }
     let selected = Choices { width_bound: true, width: .Some(1e-10) }
-    let huge = x.pdf.Matrix { a: 1e308, b: 0.0, c: 0.0, d: 1e308, e: 0.0, f: 0.0 }
+    let huge = goya.pdf.Matrix { a: 1e308, b: 0.0, c: 0.0, d: 1e308, e: 0.0, f: 0.0 }
     assert (try effective(base, false, selected, 1.0, huge)) is .Err(_)
 }
 
@@ -667,10 +667,10 @@ test "Validated.inspect rejects oversized PageLabels even before describe is cal
 }
 
 test "check_inputs restores budget on choice error" {
-    let draft = x.pdf.new()
+    let draft = goya.pdf.new()
     let pages = draft.pages()
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
-    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(goya.pdf.Size { width: 100.0, height: 100.0 })?
     let plain = draft.finish()?
     defer plain.close()
     // Verify check_inputs restores budget when check_choices fails on an input.

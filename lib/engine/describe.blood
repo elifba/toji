@@ -70,7 +70,7 @@ priv fn describe_parameters(mut out: std.json.Writer, items: std.json.DocNode, s
 }
 
 priv fn encode_description(
-    doc: x.pdf.Document, manifest: std.json.Doc, model: Manifest, labels: [Option<str>], summaries: [Summary],
+    doc: goya.pdf.Document, manifest: std.json.Doc, model: Manifest, labels: [Option<str>], summaries: [Summary],
 ) -> std.bytes.Bytes fails { Error } {
     let has_manifest = !manifest.is_empty()
     let count = doc.pages().len()
@@ -101,7 +101,7 @@ priv fn encode_description(
     out.finish_bytes()
 }
 
-pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
+pub fn describe(doc: goya.pdf.Document) -> std.bytes.Bytes fails { Error } {
     let labels = doc.labels(MANIFEST_LIMIT, TEXT_LIMIT) catch { e => fail pdf_error(e) }
     let budget = Budget {}
     let manifest = std.json.Doc.new()
@@ -121,7 +121,7 @@ pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
 }
 
 /// Read display data separately from the versioned description. Navigation and metadata are optional.
-pub fn inspection(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
+pub fn inspection(doc: goya.pdf.Document) -> std.bytes.Bytes fails { Error } {
     let out = std.json.Writer.new()
     out.begin_object()
     out.key("sizes")

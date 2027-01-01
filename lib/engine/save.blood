@@ -131,7 +131,7 @@ priv fn encode_manifest(
     out.finish_bytes()
 }
 
-priv fn update_manifest(mut draft: x.pdf.Draft, root: std.json.DocNode, model: Manifest, changes: Changes) fails { Error } {
+priv fn update_manifest(mut draft: goya.pdf.Draft, root: std.json.DocNode, model: Manifest, changes: Changes) fails { Error } {
     let unused: std.BTreeSet<str> = std.BTreeSet.new()
     let encoded = encode_manifest(root, model, changes, mut unused)?
     let files = draft.attachments()
@@ -140,7 +140,7 @@ priv fn update_manifest(mut draft: x.pdf.Draft, root: std.json.DocNode, model: M
 }
 
 priv fn finalize_output(
-    move draft: x.pdf.Draft, has_manifest: bool, retain: bool, mut budget: Budget,
+    move draft: goya.pdf.Draft, has_manifest: bool, retain: bool, mut budget: Budget,
 ) -> (std.bytes.Bytes, Option<Validated>) fails { Error } {
     if retain {
         let next = finish_validated(move draft, has_manifest, mut budget)?
@@ -152,7 +152,7 @@ priv fn finalize_output(
 
 /// Combine a patch and a reset. Omit the reset list to restore all unpatched parameters.
 pub fn style(
-    doc: x.pdf.Document, overrides: [u8], reset: Option<[u8]>,
+    doc: goya.pdf.Document, overrides: [u8], reset: Option<[u8]>,
 ) -> std.bytes.Bytes fails { Error } {
     let model = Manifest {}
     let manifest = std.json.Doc.new()
@@ -210,8 +210,8 @@ pub fn Validated.style(
     finalize_output(move draft, true, retain, mut budget)?
 }
 
-priv fn finish_validated(move draft: x.pdf.Draft, has_manifest: bool, mut budget: Budget) -> Validated fails { Error } {
-    if has_manifest { draft.require_version(x.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
+priv fn finish_validated(move draft: goya.pdf.Draft, has_manifest: bool, mut budget: Budget) -> Validated fails { Error } {
+    if has_manifest { draft.require_version(goya.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
     let result = draft.finish(budget.visits) catch { e => fail pdf_error(e) }
     let size = result.bytes().len()
     if size > PDF_LIMIT {
@@ -226,8 +226,8 @@ priv fn finish_validated(move draft: x.pdf.Draft, has_manifest: bool, mut budget
     build_validated(move result, true, false, .Some(has_manifest), mut budget)?
 }
 
-pub fn finish(move draft: x.pdf.Draft, has_manifest: bool, mut budget: Budget) -> std.bytes.Bytes fails { Error } {
-    if has_manifest { draft.require_version(x.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
+pub fn finish(move draft: goya.pdf.Draft, has_manifest: bool, mut budget: Budget) -> std.bytes.Bytes fails { Error } {
+    if has_manifest { draft.require_version(goya.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
     let result = draft.finish(budget.visits) catch { e => fail pdf_error(e) }
     errdefer result.close()
     if result.bytes().len() > PDF_LIMIT { fail limit("Output PDF exceeds 128 MiB.") }

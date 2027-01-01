@@ -2,7 +2,7 @@ namespace engine
 
 // Edits preserve execution order, but splitting one shared Form can renumber later calls.
 priv fn rebind(
-    content: x.pdf.Content, binding: BoundRegion, reg: Region, model: Manifest, mut changes: Changes,
+    content: goya.pdf.Content, binding: BoundRegion, reg: Region, model: Manifest, mut changes: Changes,
 ) fails { Error } {
     let outer = content.marks[binding.outer]
     let counts: Map<(u64, str), u64> = Map.new()

@@ -11,15 +11,15 @@ priv fn number(value: std.json.DocNode, key: str) -> f64 fails { engine.Error } 
     n
 }
 
-priv fn artwork(forms: [x.pdf.Form], item: std.json.DocNode) -> u64 fails { engine.Error } {
+priv fn artwork(forms: [goya.pdf.Form], item: std.json.DocNode) -> u64 fails { engine.Error } {
     let .Some(index) = item.get("page") else { fail prepare_error("Missing rendered page.") }
     let page = index.as_u64() ?? std.u64.MAX
     if page >= forms.len() { fail prepare_error("Invalid rendered page.") }
     page
 }
 
-priv fn place(form: x.pdf.Form, item: std.json.DocNode) -> x.pdf.Layer fails { engine.Error } {
-    let m = x.pdf.Matrix { e: number(item, "x")?, f: number(item, "y")? }
+priv fn place(form: goya.pdf.Form, item: std.json.DocNode) -> goya.pdf.Layer fails { engine.Error } {
+    let m = goya.pdf.Matrix { e: number(item, "x")?, f: number(item, "y")? }
     let .Some(clips) = item.get("clips") else { fail prepare_error("Missing clip list.") }
     if !clips.is_array() || clips.len() > engine.CLIP_LIMIT { fail prepare_error("Invalid clip list.") }
     let boxes: Vec<[f64; 8]> = Vec.with_capacity(clips.len())
@@ -36,17 +36,17 @@ priv fn place(form: x.pdf.Form, item: std.json.DocNode) -> x.pdf.Layer fails { e
         }
         boxes.push(points)
     }
-    x.pdf.Layer { form, transform: m, clips: move boxes }
+    goya.pdf.Layer { form, transform: m, clips: move boxes }
 }
 
 priv struct Rows {
-    priv area: x.pdf.Rect,
-    priv shared: std.BTreeMap<str, x.pdf.Form> = std.BTreeMap.new(),
+    priv area: goya.pdf.Rect,
+    priv shared: std.BTreeMap<str, goya.pdf.Form> = std.BTreeMap.new(),
     priv remaining: u64 = engine.PDF_LIMIT,
 }
 
 // Cover the inverse image of the whole output page at every possible row origin.
-priv fn row_bounds(runs: std.json.DocNode, bounds: x.pdf.Rect) -> x.pdf.Rect fails { engine.Error } {
+priv fn row_bounds(runs: std.json.DocNode, bounds: goya.pdf.Rect) -> goya.pdf.Rect fails { engine.Error } {
     let area = bounds
     let total = 0u64
     let it = runs.elems()
@@ -79,9 +79,9 @@ priv fn row_bounds(runs: std.json.DocNode, bounds: x.pdf.Rect) -> x.pdf.Rect fai
 // A row owns the template stream and its resources. Each placement of the row
 // has its own clip and translation, so the template page cannot crop a tile.
 priv fn rows(
-    mut draft: x.pdf.Draft, forms: [x.pdf.Form], target: str, list: std.json.DocNode, mut cache: Rows,
-) -> Vec<x.pdf.Layer> fails { engine.Error } {
-    let parts: Vec<x.pdf.Layer> = Vec.with_capacity(list.len())
+    mut draft: goya.pdf.Draft, forms: [goya.pdf.Form], target: str, list: std.json.DocNode, mut cache: Rows,
+) -> Vec<goya.pdf.Layer> fails { engine.Error } {
+    let parts: Vec<goya.pdf.Layer> = Vec.with_capacity(list.len())
     let pages: Vec<u64> = Vec.with_capacity(list.len())
     let uses = list.elems()
     while uses.next(list) is .Some(item) {
@@ -90,12 +90,12 @@ priv fn rows(
         parts.push(move part)
         pages.push(page)
     }
-    let layers: Vec<x.pdf.Layer> = []
+    let layers: Vec<goya.pdf.Layer> = []
     let i = 0u64
     while i < parts.len() {
         let start = i
         let origin = parts[start].transform
-        let tiles: Vec<x.pdf.Matrix> = []
+        let tiles: Vec<goya.pdf.Matrix> = []
         let key = "${target.len()}:$target:${pages[start]}"
         while i < parts.len() && pages[i] == pages[start] && parts[i].transform.f == origin.f && parts[i].clips == parts[start].clips {
             let raw_dx = parts[i].transform.e - origin.e
@@ -103,7 +103,7 @@ priv fn rows(
             let dx = if raw_dx == 0.0 { 0.0 } else { raw_dx }
             key.push(" ")
             std.text.push_f64_shortest_compact(mut key, dx)
-            tiles.push(x.pdf.Matrix { e: dx })
+            tiles.push(goya.pdf.Matrix { e: dx })
             i += 1
         }
         let form = if cache.shared.get_cloned(key) is .Some(row) { row } else {
@@ -111,24 +111,24 @@ priv fn rows(
             cache.shared.insert(move key, row)
             row
         }
-        layers.push(x.pdf.Layer { form, transform: origin, clips: std.mem.take(mut parts[start].clips) })
+        layers.push(goya.pdf.Layer { form, transform: origin, clips: std.mem.take(mut parts[start].clips) })
     }
     move layers
 }
 
 priv fn assemble(
-    mut draft: x.pdf.Draft, forms: [x.pdf.Form], layout: std.json.DocNode,
+    mut draft: goya.pdf.Draft, forms: [goya.pdf.Form], layout: std.json.DocNode,
 ) -> Vec<str> fails { engine.Error } {
     let width = number(layout, "width")?
     let height = number(layout, "height")?
     if width <= 0.0 || height <= 0.0 { fail prepare_error("Invalid page size.") }
-    let bounds = x.pdf.Rect { x0: 0.0, y0: 0.0, x1: width, y1: height }
+    let bounds = goya.pdf.Rect { x0: 0.0, y0: 0.0, x1: width, y1: height }
     let .Some(runs) = layout.get("runs") else { fail prepare_error("Missing layer layout.") }
     if !runs.is_array() { fail prepare_error("Invalid layer list.") }
     if runs.len() > engine.VISIT_LIMIT { fail engine.limit("Too many layers.") }
     let ids: Vec<str> = []
     let cache = Rows { area: row_bounds(runs, bounds)? }
-    let layers: Vec<x.pdf.Layer> = []
+    let layers: Vec<goya.pdf.Layer> = []
     let it = runs.elems()
     while it.next(runs) is .Some(run) {
         let .Some(name) = run.get("target") else { fail prepare_error("Missing layer target.") }
@@ -142,7 +142,7 @@ priv fn assemble(
             cache.remaining -= expanded.len() * engine.CLIP_LIMIT
             for i in 0..expanded.len() {
                 let marker = "R${ids.len()}"
-                layers.push(x.pdf.Layer {
+                layers.push(goya.pdf.Layer {
                     form: expanded[i].form,
                     transform: expanded[i].transform,
                     clips: std.mem.take(mut expanded[i].clips),
@@ -152,14 +152,14 @@ priv fn assemble(
             }
         } else {
             if layers.len() >= engine.VISIT_LIMIT { fail engine.limit("Too many layers.") }
-            let layer = x.pdf.Layer { form: forms[artwork(forms, run)?] }
+            let layer = goya.pdf.Layer { form: forms[artwork(forms, run)?] }
             if id != "" { layer.marker = "R${ids.len()}" }
             layers.push(move layer)
             ids.push(move id)
         }
     }
     let pages = draft.pages()
-    let _ = pages.add_layers(x.pdf.Size { width, height }, layers) catch { e => fail engine.pdf_error(e) }
+    let _ = pages.add_layers(goya.pdf.Size { width, height }, layers) catch { e => fail engine.pdf_error(e) }
     move ids
 }
 
@@ -167,8 +167,8 @@ pub fn produce(move source: Declaration, pdf: [u8], layout: [u8]) -> std.bytes.B
     if layout.len() > engine.PDF_LIMIT { fail engine.limit("Layer layout exceeds 128 MiB.") }
     let json = std.json.Doc.new()
     json.parse_bytes_into_with(layout, std.json.ParseOptions { max_depth: engine.MAX_DEPTH, surrogates: .Reject }) catch { _ => fail prepare_error("Invalid layer layout.") }
-    let draft = x.pdf.new()
-    let forms: Vec<x.pdf.Form> = if pdf.len() == 0 { [] } else {
+    let draft = goya.pdf.new()
+    let forms: Vec<goya.pdf.Form> = if pdf.len() == 0 { [] } else {
         let layers = engine.open_pdf(pdf)?
         defer layers.close()
         draft.import_forms(layers, true) catch { e => fail engine.pdf_error(e) }
