@@ -707,7 +707,7 @@ test("Print receives the generated Output PDF and its selected filename", { time
       await page.getByRole("button", { name: "Cancel style processing", exact: true }).waitFor({ state: "hidden" })
       const trigger = page.locator(".composer").getByRole("button", { name: "Set Output filename", exact: true })
       await trigger.click()
-      const editor = page.locator(".filename-panel"),
+      const editor = page.locator(".filename-panel:popover-open"),
         field = editor.getByLabel("Filename", { exact: true })
       assert.ok(await editor.getByRole("button", { name: "Save", exact: true }).isEnabled())
       assert.ok((await field.boundingBox()).height >= 44)
@@ -766,9 +766,12 @@ test("Print receives the generated Output PDF and its selected filename", { time
         url,
       )
       assert.equal(Buffer.from(bytes).subarray(0, 5).toString(), "%PDF-")
-      const pending = page.waitForEvent("download")
-      await page.locator(".composer").getByRole("button", { name: "Download", exact: true }).click()
-      const saved = await pending
+      const download = async () => {
+        const pending = page.waitForEvent("download")
+        await page.locator(".composer").getByRole("button", { name: "Download", exact: true }).click()
+        return pending
+      }
+      const saved = await download()
       assert.equal(saved.suggestedFilename(), "Practice.pdf")
       assert.ok((await readFile(await saved.path())).equals(Buffer.from(bytes)), "Downloaded bytes match the print PDF")
       const description = await page.evaluate(async (buffer) => {
@@ -795,8 +798,11 @@ test("Print receives the generated Output PDF and its selected filename", { time
       await trigger.click()
       assert.equal(await field.inputValue(), "Practice.pdf")
       await editor.getByRole("button", { name: "Use default", exact: true }).click()
+      await editor.waitFor({ state: "hidden" })
+      const defaultName = /^Export_\d{4}-\d{4}-\d{4}-\d{4}\.pdf$/
+      assert.match((await download()).suggestedFilename(), defaultName)
       await trigger.click()
-      assert.match(await field.inputValue(), /^Export_\d{4}-\d{4}-\d{4}-\d{4}\.pdf$/)
+      assert.match(await field.inputValue(), defaultName)
       await mkdir("../.local/var/printing", { recursive: true })
       await writeFile(
         `../.local/var/printing/chromium-${touch ? "touch" : "desktop"}.json`,
