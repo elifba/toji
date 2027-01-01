@@ -520,7 +520,7 @@ test("A delayed demo cannot replace local pages or report obsolete failures", { 
         await response.promise
         await route.fulfill({ status, contentType: "application/pdf", body: fixture() })
       })
-      await page.route(/\/src\/workspace\/Composer\.svelte(?:\?|$)/, async (route) => {
+      await page.route(/\/src\/Composer\.svelte(?:\?|$)/, async (route) => {
         await workspace.promise
         await route.continue()
       })
