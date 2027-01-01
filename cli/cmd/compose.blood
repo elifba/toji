@@ -1,0 +1,20 @@
+namespace cli.cmd
+
+pub fn compose(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    cli.validate_args(args, ["--inputs", "--output"])?
+    let plan = cli.read_input(args.input.view_of(), engine.REQUEST_LIMIT, mut cancel)?
+    let paths = cli.parse_bindings(cli.option_bytes(args, "--inputs")?, mut cancel)?
+    let inputs: Vec<engine.Input> = []
+    let remaining = engine.PDF_LIMIT
+    for id in paths.keys_view() {
+        let .Some(file_view) = paths.get_view(id) else { continue }
+        let bytes = cli.read_input(file_view.view_of(), remaining, mut cancel)?
+        remaining -= bytes.len()
+        inputs.push(engine.Input { id: id.clone(), bytes: move bytes })
+    }
+    let artifact = engine.compose(plan.view_of(), inputs.view_of())?
+    cli.install_output(cli.option_bytes(args, "--output")?, artifact.document.view_of(), [], mut cancel)?
+    cli.write_json_line(artifact.provenance.view_of())?
+}

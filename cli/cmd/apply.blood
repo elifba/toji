@@ -1,0 +1,12 @@
+namespace cli.cmd
+
+pub fn apply(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    let bound: Vec<engine.Bound> = []
+    defer engine.release_bound(move bound)
+    let state = cli.resolve_recipe(args, true, mut bound, mut cancel)?
+    let artifact = engine.compose_bound(state.resolved.plan.view_of(), state.inputs.view_of(), bound.view_of())?
+    cli.install_output(cli.option_bytes(args, "--output")?, artifact.document.view_of(), [], mut cancel)?
+    cli.emit_recipe_result("apply", artifact.provenance.view_of(), state.jsonl)?
+}

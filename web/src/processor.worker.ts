@@ -1,7 +1,7 @@
 // Runs WASM requests, captures Input references, and bounds reusable page and style results.
 
 /// <reference lib="webworker" />
-import type { Failure, Success, Request, Reply, Result, Provenance } from "./runtime/protocol.ts"
+import type { Failure, Success, Request, Reply, Result, Provenance } from "./protocol.ts"
 import type { Reference } from "./model/types.ts"
 
 type ProcessorModule = {

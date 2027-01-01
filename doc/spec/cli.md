@@ -15,8 +15,7 @@ and validation commands.
 
 | Command                    | Required options                                            | Optional options                                        | Success on stdout                                           |
 | -------------------------- | ----------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------- |
-| `toji describe input.pdf`  | None                                                        | None                                                    | Processor description                                       |
-| `toji profiles input.pdf`  | None                                                        | None                                                    | Ordered profile-set array                                   |
+| `toji describe input.pdf`  | None                                                        | `--profiles`                                            | Processor description or profile-set array                  |
 | `toji verify input.pdf`    | None                                                        | None                                                    | `{"valid":true,"version":1}`                                |
 | `toji style input.pdf`     | `--output edited.pdf` and one of `--overrides`, `--profile` | `--set` with `--profile`                                | `{"ok":true}`                                               |
 | `toji reset input.pdf`     | `--output reset.pdf`                                        | `--ids parameters.json`                                 | `{"ok":true}`                                               |
@@ -24,7 +23,7 @@ and validation commands.
 | `toji compose plan.json`   | `--inputs inputs.json --output composed.pdf`                | None                                                    | Provenance                                                  |
 | `toji apply recipe.json`   | `--output composed.pdf`                                     | `--inputs`, `--root`, `--force`, `--verbose`, `--jsonl` | Provenance                                                  |
 | `toji align recipe.json`   | `--output aligned.json`                                     | `--inputs`, `--root`, `--force`, `--verbose`, `--jsonl` | Alignment result                                            |
-| `toji imprint source.svg`  | `--declaration parameters.json --output prepared.pdf`       | `--width`, `--height`, `--dpi`, `--preview`             | `{"ok":true}`                                               |
+| `toji prepare source.svg`  | `--declaration parameters.json --output prepared.pdf`       | `--width`, `--height`, `--dpi`, `--preview`             | `{"ok":true}`                                               |
 | `toji resolve recipe.json` | None                                                        | `--inputs`, `--root`, `--force`, `--verbose`, `--jsonl` | Plan                                                        |
 | `toji --help`              | None                                                        | None                                                    | Human-readable usage                                        |
 | `toji --version`           | None                                                        | None                                                    | Software version, contract version, and dependency versions |
@@ -33,11 +32,11 @@ Options follow the positional input. Recipe `--force`, `--verbose`, and `--jsonl
 each take one value. Missing, unknown, or duplicate options fail with exit code 2. Commands never request interactive
 input. PDF output always requires an explicit destination. `style` and `reset` require prepared PDFs with editable
 paint. `verify` requires a Toji manifest and also accepts page metadata without editable paint. `describe`, `profiles`,
-`extract`, and `compose` also accept ordinary PDFs. An invalid embedded contract remains an error. It does not become an
-ordinary-PDF fallback. Version output includes software `version`, integer `contract`, and dependency versions. The
-`blood` field identifies the pinned toolchain. The `veinSha256` field identifies the Vein sources and dependency lock
-used for the build. Imprinter-enabled builds include `imprint` in help output and the SVG runtime library versions in
-version output. Builds configured with `TOJI_IMPRINTER=OFF` omit them and reject `imprint` with exit code 2.
+`extract`, and `compose` also accept plain PDFs. An invalid embedded contract remains an error. It does not become a
+plain-PDF fallback. Version output includes software `version`, integer `contract`, and dependency versions. The `blood`
+field identifies the pinned toolchain. The `veinSha256` field identifies the Vein sources and dependency lock used for
+the build. Producer-enabled builds include `prepare` in help output and the SVG runtime library versions in version
+output. Builds configured with `TOJI_PREPARE=OFF` omit them and reject `prepare` with exit code 2.
 
 `verify` assesses one PDF's contract and supported contexts without changing it. It does not establish preservation
 against an earlier PDF. Independent input/output comparisons establish preservation. A processor failure produces
@@ -57,19 +56,19 @@ JSON follows the shared [encoding and identifier rules](pdf.md#encoding-and-iden
 | `compose plan.json`     | Complete version 1 [Plan](lib.md#plans-and-composition). Input instance overrides replace saved state rather than patch it. |
 | `compose --inputs`      | Input-ID-to-PDF-path object, `{}` for a Blank-only Plan.                                                                    |
 | `apply --inputs`        | Exact Recipe-Input-ID-to-PDF-path object, `{}` for a Blank-only Recipe.                                                     |
-| `imprint --declaration` | [SVG targets, scalar parameters, page annotations, and optional presentation](lib.md#svg-declarations).                     |
-| `imprint --preview`     | PNG file whose bytes become the produced page's optional thumbnail.                                                         |
+| `prepare --declaration` | [SVG targets, scalar parameters, page annotations, and optional presentation](lib.md#svg-declarations).                     |
+| `prepare --preview`     | PNG file whose bytes become the produced page's optional thumbnail.                                                         |
 
 The positional input and `--overrides`, `--ids`, `--pages`, `--inputs`, `--declaration`, or `--preview` accept `-` for
 stdin. At most one input can use stdin.
 
-`imprint --preview image.png` reads the PNG through the ordinary input file policy. The CLI passes owned image bytes to
-the native Imprinter. The declaration contains no image filesystem path or URL. The library owns PNG structure, size
+`prepare --preview image.png` reads the PNG through the ordinary input file policy. The CLI passes owned image bytes to
+the native SVG producer. The declaration contains no image filesystem path or URL. The library owns PNG structure, size
 limits, and embedded-file references under its [preview contract](pdf.md#preview-images).
 
-SVG declaration `page` can supply independent `name` and `tags`. The Imprinter writes page annotations into the emitted
-page's array entry. Document-wide title, description, author, and copyright belong in standard PDF XMP metadata supplied
-by the producing application, not a duplicate Toji JSON record.
+SVG declaration `page` can supply independent `name` and `tags`. The SVG producer writes page annotations into the
+emitted page's array entry. Document-wide title, description, author, and copyright belong in standard PDF XMP metadata
+supplied by the producing application, not a duplicate Toji JSON record.
 
 Composition and explicit Recipe bindings supply Inputs separately from the record. Bound PDF paths cannot use stdin.
 Relative paths resolve from the current working directory, including paths inside `inputs.json`. Paths cannot contain
@@ -78,8 +77,8 @@ file names with U+FFFD. It uses the original bytes to open the file.
 
 ### Profile selection
 
-`profiles` returns the description's `profileSets` array without changing its records or authored order. An ordinary PDF
-or a prepared PDF without profile sets returns `[]`. Invalid embedded contracts remain errors.
+`describe --profiles` returns the description's `profileSets` array without changing its records or authored order. A
+plain PDF or a prepared PDF without profile sets returns `[]`. Invalid embedded contracts remain errors.
 
 `style` requires exactly one of `--overrides changes.json` and `--profile ID`. `--set ID` is permitted only with
 `--profile`. Profile and set selectors use exact, case-sensitive IDs, not display names. IDs remain opaque strings.
@@ -87,8 +86,8 @@ Colons, slashes, spaces, and Unicode have no selector syntax. The literal `-` in
 
 Without `--set`, the profile ID must match exactly one set in the PDF. With `--set`, the profile must belong to that
 set. Unknown or ambiguous selections fail with exit code 2. Diagnostics list the available set and profile IDs.
-Ambiguous selections require `--set`; the CLI never chooses the first match or applies all matches. An ordinary PDF
-still fails with `missing-contract` and exit code 1 when applying a profile.
+Ambiguous selections require `--set`; the CLI never chooses the first match or applies all matches. A plain PDF still
+fails with `missing-contract` and exit code 1 when applying a profile.
 
 Profile selection resets all parameters in the selected set and applies that profile's overrides in one processor call.
 Other parameters and sets retain their saved overrides. The first profile's empty overrides restore only its set's
@@ -161,12 +160,12 @@ covers, and XMP fields do not affect CLI resolution. Optional Output metadata pa
 by `apply`. The library's editing-intent result is not part of CLI stdout.
 
 Global `--help` succeeds only as `toji --help`, without an input or additional arguments. It writes usage to stdout and
-exits with code 0. It lists each command's required options and the Recipe and Imprint options. Invalid invocations
+exits with code 0. It lists each command's required options and the Recipe and Prepare options. Invalid invocations
 return exit code 2. Only Recipe commands can route their diagnostics through `--jsonl`.
 
 ## SVG viewport
 
-`imprint` accepts finite positive `--width`, `--height`, and `--dpi` values. Width and height bound the viewport in
+`prepare` accepts finite positive `--width`, `--height`, and `--dpi` values. Width and height bound the viewport in
 pixels, preserving uniform scale. Supplying both fits the drawing within both bounds. DPI defaults to 96. Physical SVG
 units resolve at 96 DPI. Invalid dimension arguments fail with exit code 2 before the CLI reads input files. The library
 [producer contract](lib.md#svg-declarations) owns selection, eligibility, and resource limits.
@@ -183,7 +182,7 @@ description under the library contract. Invalid annotation dependencies use the 
 
 PDF operations and resolution use stdout JSON. Global help uses plain text. Diagnostics use stderr. Machine output
 contains no terminal controls. Document-supplied text in human-readable diagnostics escapes control characters.
-Processor errors retain the library's structured error record. Producer-specific failures can use `imprinter-error`.
+Processor errors retain the library's structured error record. Producer-specific failures can use `prepare-error`.
 Declaration parse errors retain the library's [source and location fields](lib.md#errors-and-limits). Without `--jsonl`,
 validation failures produce no stdout result except for the `verify` wrapper. Usage and file failures use stderr. Recipe
 JSONL failures emit a final error record on stdout instead.

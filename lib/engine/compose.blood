@@ -255,7 +255,7 @@ priv fn compose_document(
                 fail at_request(move e, move path)
             }
         }
-    } else if overrides.len() != 0 { fail at_request(invalid("Ordinary PDF has no parameters."), location) }
+    } else if overrides.len() != 0 { fail at_request(invalid("Plain PDF has no parameters."), location) }
     let whole = opts.single && refs.selected.identity && refs.indices.len() == pages.len()
     let already_valid = opts.traverse_cost.is_some()
     let no_changes = changes.values.is_empty()

@@ -1,0 +1,13 @@
+namespace cli.cmd
+
+pub fn extract(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    cli.validate_args(args, ["--pages", "--output"])?
+    let pages = cli.read_input(cli.option_bytes(args, "--pages")?, engine.REQUEST_LIMIT, mut cancel)?
+    let active = cli.open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    let (pdf, next) = active.extract(pages.view_of(), false)?
+    engine.Validated.release(move next)
+    cli.finish_changed(args, pdf.view_of(), mut cancel)?
+}

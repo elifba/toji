@@ -9,7 +9,7 @@ Package {
             "toji_copy",
             "toji_read",
             "toji_declaration",
-            "toji_imprint",
+            "toji_prepare",
             "toji_close",
             "toji_style",
             "toji_reset",
@@ -28,5 +28,5 @@ Package {
             "toji_status",
         ]
     }
-    deps: [Dep { name: "x.pdf" }, Dep { name: "engine" }, Dep { name: "imprint" }]
+    deps: [Dep { name: "x.pdf" }, Dep { name: "engine" }, Dep { name: "prepare" }]
 }

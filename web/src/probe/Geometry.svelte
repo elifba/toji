@@ -4,8 +4,8 @@
   import "./geometry.css"
   import { capture, csv, stable, view } from "./measure.ts"
   import type { Geometry } from "./measure.ts"
-  import Dialog from "../ui/Dialog.svelte"
-  import Feedback from "../ui/Feedback.svelte"
+  import Dialog from "../Dialog.svelte"
+  import Feedback from "../Feedback.svelte"
 
   let dialog = $state<HTMLDialogElement>()
   let chooser: HTMLDetailsElement

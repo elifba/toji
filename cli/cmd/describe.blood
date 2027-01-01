@@ -1,0 +1,16 @@
+namespace cli.cmd
+
+pub fn describe(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    cli.validate_args(args, [], ["--profiles"])?
+    let active = cli.open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    let output = if args.options.contains("--profiles") {
+        active.profile_sets()?
+    } else {
+        active.describe()?
+    }
+    cli.check_cancel(mut cancel)?
+    cli.write_json_line(output.view_of())?
+}

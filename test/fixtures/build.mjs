@@ -25,7 +25,7 @@ install(output, (directory, temp) => {
     const source = String(index)
     const page = path(`page-${index}.pdf`)
     command(
-      "imprint",
+      "prepare",
       join(import.meta.dirname, "source.svg"),
       "--declaration",
       save(path("declaration.json"), { ...declaration, page: { name } }),

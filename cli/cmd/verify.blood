@@ -1,0 +1,13 @@
+namespace cli.cmd
+
+pub fn verify(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    cli.validate_args(args, [])?
+    let active = cli.open_validated(args.input.view_of(), mut cancel)?
+    let has_manifest = active.has_manifest
+    engine.Validated.release(.Some(move active))
+    cli.check_cancel(mut cancel)?
+    if !has_manifest { fail engine.Error { code: "missing-contract", message: "PDF has no toji.json attachment." } }
+    cli.write_stdout("{\"valid\":true,\"version\":1}\n")?
+}

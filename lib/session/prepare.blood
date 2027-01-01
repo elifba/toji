@@ -1,0 +1,55 @@
+namespace session
+
+priv fn drop_declaration(id: u64) {
+    if std.os.target() is .Wasm { return }
+    if id != 0 {
+        let _ = std.hot.try_box_into_inner<prepare.Declaration>(id)
+    }
+}
+
+@target(os: "linux", os: "macos")
+@export("toji_declaration")
+pub fn declaration(handle: u64, bytes: [u8], preview: [u8], supplied: bool) {
+    let _ = std.hot.try_with_box_mut<Session, u32>(handle, |mut s: Session| -> u32 {
+        reset_result(mut s)
+        drop_declaration(std.mem.replace(mut s.declaration, 0))
+        let preview_opt: Option<[u8]> = if supplied {
+            .Some(preview)
+        } else if preview.len() == 0 {
+            .None
+        } else {
+            fail_session(mut s, request("Invalid preview arguments."))
+            return 0
+        }
+        let (source, targets) = prepare.read_declaration(bytes, preview_opt) catch {
+            e => { fail_session(mut s, e); return 0 }
+        }
+        match std.hot.try_box_new(move source) {
+            .Ok(id) => {
+                s.declaration = id
+                s.result = move targets
+            },
+            .Err(_) => { fail_session(mut s, host("Cannot store SVG declaration.")); return 0 },
+        }
+        s.serial
+    })
+}
+
+@target(os: "linux", os: "macos")
+@export("toji_prepare")
+pub fn produce(handle: u64, pdf: [u8], layout: [u8]) {
+    let _ = std.hot.try_with_box_mut<Session, u32>(handle, |mut s: Session| -> u32 {
+        reset_result(mut s)
+        let id = std.mem.replace(mut s.declaration, 0)
+        if id == 0 { fail_session(mut s, host("Missing SVG declaration.")); return 0 }
+        let .Some(source) = std.hot.try_box_into_inner<prepare.Declaration>(id) else {
+            fail_session(mut s, host("Missing SVG declaration."))
+            return 0
+        }
+        let bytes = prepare.produce(move source, pdf, layout) catch {
+            e => { fail_session(mut s, e); return 0 }
+        }
+        s.result = move bytes
+        s.serial
+    })
+}

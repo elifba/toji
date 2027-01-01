@@ -80,16 +80,6 @@ representative frames and playback after each new capture. Assertions do not pro
 
 ## Application access
 
-`/help/` opens the screencast menu. `/help/booklet/` and `/help/recipe/` open the named screencasts. All paths remain
-within the application's deployment base. The landing page and Help dialog link to the menu.
-
-The menu shows PNG posters and loading feedback while the 960 × 540 WebP previews load. Reduced motion uses static PNG
-posters. Open a preview to watch at full resolution and choose a format. The player has native video controls and format
-tabs, with WebP first. The browser chooses a supported video source, with MP4 after WebM. Video playback requires a user
-action. The WebP tab starts the animation after an explicit choice. The help page does not load the PDF workspace or its
-processor.
-
-Offline installation excludes screencast media. Opening a screencast requires network access or the browser's existing
-HTTP cache. This keeps application installation independent of the media size.
-
-Restart the development server after publishing media because Vite retains an immutable public-asset snapshot.
+Published screencasts are served under `/help/`, `/help/booklet/`, and `/help/recipe/` within the deployment base and
+excluded from offline installation. See the [web contract](../spec/web.md) for player, preview, and reduced-motion
+behavior. Restart the development server after publishing media because Vite retains an immutable public-asset snapshot.

@@ -11,13 +11,13 @@ files. The `toji` command provides batch operations. Both use the same library c
 
 Read this document for the design boundaries. Then read the owner of the affected behavior:
 
-| Document               | Owns                                                                                   |
-| ---------------------- | -------------------------------------------------------------------------------------- |
-| [PDF](spec/pdf.md)     | Embedded manifest, page metadata, editable paint, baselines, and file representation   |
-| [Library](spec/lib.md) | Operations, errors, resource limits, native/WASM adapters, Plan, Recipe, and Imprinter |
-| [CLI](spec/cli.md)     | Commands, filesystem policy, diagnostics, cancellation, and output installation        |
-| [Web](spec/web.md)     | Workspace behavior, local processing, recovery, and product vocabulary                 |
-| [GUI](spec/gui.md)     | Appearance, layout references, focus presentation, motion, and UI anatomy              |
+| Document               | Owns                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| [PDF](spec/pdf.md)     | Embedded manifest, page metadata, editable paint, baselines, and file representation      |
+| [Library](spec/lib.md) | Operations, errors, resource limits, native/WASM adapters, Plan, Recipe, and SVG producer |
+| [CLI](spec/cli.md)     | Commands, filesystem policy, diagnostics, cancellation, and output installation           |
+| [Web](spec/web.md)     | Workspace behavior, local processing, recovery, and product vocabulary                    |
+| [GUI](spec/gui.md)     | Appearance, layout references, focus presentation, motion, and UI anatomy                 |
 
 [AGENTS.md](../AGENTS.md) owns repository workflows and build gates. The [test guide](test.md) owns browser setup,
 native measurement, calibration, and evidence handling. Each detailed specification defines its own terms. A reference
@@ -25,7 +25,7 @@ to another owner does not create a second definition.
 
 ## PDF and styling
 
-Ordinary PDFs support page composition. A prepared PDF also contains explicit editable painting choices and immutable
+Plain PDFs support page composition. A prepared PDF also contains explicit editable painting choices and immutable
 baselines. Page names, tags, and PNG thumbnails are independent metadata; they do not create Style controls.
 
 Styling changes only declared paint. It preserves path geometry, text, layout, and other protected content. The saved
@@ -41,12 +41,12 @@ It does not interpret source selectors or regenerate pages from SVG or rasters. 
 | Owner                 | Responsibility                                                                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------- |
 | Processor             | Validate, describe, style, reset, extract, compose, and serialize PDF results                       |
-| Native Imprinter      | Resolve SVG selection, render occurrences, capture baselines, and publish prepared PDFs             |
+| Native SVG producer   | Resolve SVG selection, render occurrences, capture baselines, and publish prepared PDFs             |
 | Host                  | Bind files or bytes, schedule calls, handle cancellation, and install or hand off completed results |
 | Consuming application | Define parameter meaning, publication defaults, page choices, repetition, layout, and imposition    |
 
-One Blood processor serves native and WASM hosts. It imports no producer or application code. The native Imprinter and
-other producers publish the same file contract. The processor requires no producer installation.
+One Blood processor serves native and WASM hosts. It imports no producer or application code. The native SVG producer
+and other producers publish the same file contract. The processor requires no producer installation.
 
 Toji imports neither Onyx nor Kata. Onyx owns the generic Imprint DSL and its export integration. Kata owns publication
 policy and parameter semantics. Their real integrations remain in those repositories.

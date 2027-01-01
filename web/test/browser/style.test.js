@@ -352,7 +352,7 @@ test(
         const downloaded = await completed
         const bytes = [...(await readFile(await downloaded.path()))]
         const description = await page.evaluate(async (pdfBytes) => {
-          const { Processor } = await import("/src/runtime/processor.ts")
+          const { Processor } = await import("/src/processor.ts")
           const processor = new Processor()
           try {
             return (await processor.run(new Uint8Array(pdfBytes), 1)).description
@@ -978,7 +978,7 @@ test(
       const downloaded = await pending
       const bytes = await readFile(await downloaded.path())
       const colors = await page.evaluate(async (buffer) => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const processor = new Processor()
         try {
           const result = await processor.run(Uint8Array.from(buffer), 1)
@@ -1038,7 +1038,7 @@ test("Style and Download cancellation release preview workers and retain choices
     await page.waitForFunction(() => !document.querySelector(".composer[aria-busy=true], .composer [aria-busy=true]"))
     await tab(input, "Style")
     await page.evaluate(async () => {
-      const { openPDF } = await import("/src/runtime/pdf.ts")
+      const { openPDF } = await import("/src/pdf.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const pdf = await task.promise
       const prototype = Object.getPrototypeOf(await pdf.getPage(1))

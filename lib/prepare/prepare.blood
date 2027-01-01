@@ -1,0 +1,246 @@
+namespace prepare
+
+priv struct Captured {
+    priv bases: std.json.Writer = engine.object_writer(),
+    priv ids: std.BTreeMap<str, str> = std.BTreeMap.new(),
+    priv paints: Vec<x.pdf.Paint> = [],
+    priv records: Vec<PaintRecord> = [],
+}
+
+priv struct PaintRecord {
+    priv index: u64,
+    priv marker: str,
+    priv baseline: str,
+    priv fill: str,
+}
+
+priv fn encode_color(mut out: std.json.Writer, parts: Vec<str>, stroke: bool) {
+    let op = if parts.len() == 1 { if stroke { "G" } else { "g" } } else { if stroke { "RG" } else { "rg" } }
+    out.begin_object()
+    out.field_str("operator", op)
+    out.field("operands", parts)
+    out.end_object()
+}
+
+priv fn remember(mut capture: Captured, base: engine.Baseline) -> str fails { engine.Error } {
+    let out = engine.object_writer()
+    out.field_str("paint", base.op)
+    out.field_str("width", base.spelling.width)
+    out.key("stroke")
+    encode_color(mut out, base.spelling.stroke, true)
+    out.key("fill")
+    encode_color(mut out, base.spelling.fill, false)
+    out.field_str("strokeOpacity", base.spelling.stroke_alpha)
+    out.field_str("fillOpacity", base.spelling.fill_alpha)
+    out.field_str("display", if base.hidden { "none" } else { "inline" })
+    out.field_str("fillRule", if base.even_odd { "evenodd" } else { "nonzero" })
+    out.end_object()
+    let encoded = out.finish()
+    if capture.ids.get_cloned(encoded) is .Some(id) { return move id }
+    let id = "B${capture.ids.len()}"
+    capture.bases.key(id)
+    engine.emit(mut capture.bases, encoded)?
+    if capture.bases.len() > engine.MANIFEST_LIMIT { fail engine.limit("Captured baselines exceed 16 MiB.") }
+    capture.ids.insert(move encoded, id.clone())
+    move id
+}
+
+priv fn original(move op: str, sample: x.pdf.Sample, hidden: bool) -> engine.Baseline fails { engine.Error } {
+    if op == "F" { op = "f" }
+    let strokes = op != "f" && op != "f*"
+    let fills = op != "s" && op != "S"
+    let style = sample.style.clone()
+    if !fills { style.fill_alpha = 0.0 }
+    let spelling = x.pdf.PaintOperands {
+        width: engine.decimal(style.width)?, stroke: engine.components(style.stroke)?, fill: engine.components(style.fill)?,
+        stroke_alpha: engine.decimal(style.stroke_alpha)?, fill_alpha: engine.decimal(style.fill_alpha)?,
+    }
+    let even_odd = op.byte(op.len() - 1) == '*'
+    engine.Baseline { strokes, fills, op: move op, style: move style, spelling: move spelling, hidden, even_odd }
+}
+
+priv fn capture_paths(
+    page: x.pdf.EditPage, content: x.pdf.Content, source: Declaration, targets: [str], mut capture: Captured,
+) fails { engine.Error } {
+    let filled: Map<Vec<u8>, ()> = Map.new()
+    let geom_buf = std.bytes.Bytes.new()
+    let need_fill = false
+    source.targets.for_each { _, value => if value.latent { need_fill = true } }
+    if need_fill {
+        for i in 0..content.paths.len() {
+            let op = content.paths.operator_bytes(i) catch { e => fail engine.pdf_error(e) }
+            if !std.bytes.eq(op, "s") && !std.bytes.eq(op, "S") {
+                engine.geometry_key_into(page, i, mut geom_buf)?
+                if filled.index_of_slice_opt(geom_buf.view_of()) is .None {
+                    filled.insert(geom_buf.view_of().to_vec(), ())
+                }
+            }
+        }
+    }
+    let counts: Vec<u64> = Vec.filled(content.frames.len(), 0)
+    let next = 0u64
+    for run in 0..targets.len() {
+        let target = targets[run]
+        if target == "" { continue }
+        let .Some(info) = source.targets.get_view(target) else { fail prepare_error("Unknown rendered target.") }
+        while next < content.marks.len() && (content.marks[next].frame != 0 || content.marks[next].tag != "Figure") {
+            next += 1
+        }
+        if next >= content.marks.len() { fail prepare_error("Missing rendered region.") }
+        let outer = content.marks[next]
+        if outer.property != "R$run" || !outer.balanced {
+            fail prepare_error("Unexpected rendered region.")
+        }
+        next = outer.next
+        if outer.first_path == outer.end_path { fail prepare_error("Selected element has no editable paths.") }
+        if outer.end_path - outer.first_path > engine.OCCURRENCE_LIMIT - capture.records.len() {
+            fail engine.limit("More than 500000 paint occurrences.")
+        }
+        for i in outer.first_path..outer.end_path {
+            let sample = page.sample(i, info.width) catch {
+                x.pdf.Error.Invalid { reason } => fail prepare_error(reason),
+                e => fail engine.pdf_error(e),
+            }
+            let op = content.paths.operator(i) catch { e => fail engine.pdf_error(e) }
+            let base = original(move op, sample, info.hidden)?
+            let duplicate = if !base.fills && info.latent && sample.closed && !filled.is_empty() {
+                engine.geometry_key_into(page, i, mut geom_buf)?
+                filled.index_of_slice_opt(geom_buf.view_of()).is_some()
+            } else { false }
+            let latent = !base.fills && info.latent && sample.closed && !duplicate
+            let (operator, style) = engine.effective(base, latent, info.selected, 1.0, sample.matrix)?
+            let marker = "P${counts[sample.frame]}"
+            counts[sample.frame] += 1
+            let values = engine.operands(base, style)?
+            let change = sample.isolate(marker, values, operator) catch { e => fail engine.pdf_error(e) }
+            let id = remember(mut capture, base)?
+            let fill = if base.fills { "existing" } else if latent { "latent" } else { "none" }
+            capture.records.push(PaintRecord { index: i, marker: move marker, baseline: move id, fill: move fill })
+            capture.paints.push(move change)
+        }
+    }
+}
+
+priv struct Metadata {
+    priv areas: std.json.Writer = engine.object_writer(),
+    priv targets: std.json.Writer = engine.object_writer(),
+    priv sets: engine.RecordSets = engine.RecordSets {},
+}
+
+priv fn capture_metadata(
+    targets: [str], content: x.pdf.Content, capture: Captured, fixed: u64,
+) -> Metadata fails { engine.Error } {
+    let data = Metadata {}
+    let seen: std.BTreeSet<str> = std.BTreeSet.new()
+    let repeated: std.BTreeSet<str> = std.BTreeSet.new()
+    for frame in content.frames {
+        if frame.parent == 0 && !seen.insert(frame.resource.clone()) { let _ = repeated.insert(frame.resource.clone()) }
+    }
+    let ids: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    let regions: Vec<Vec<str>> = []
+    let index = 0u64
+    for i in 0..targets.len() {
+        let target = targets[i]
+        if target == "" { continue }
+        let pos = if ids.get_cloned(target) is .Some(n) { n } else {
+            let n = regions.len()
+            ids.insert(target.clone(), n)
+            regions.push([])
+            n
+        }
+        let id = "R$i"
+        regions[pos].push(id.clone())
+        let out = engine.array_writer()
+        let shared = false
+        let refs: std.BTreeSet<str> = std.BTreeSet.new()
+        while index < capture.records.len() {
+            let rec = capture.records[index]
+            let path = content.paths.get(rec.index.to_i64()) catch { e => fail engine.pdf_error(e) }
+            if path.calls.len() == 0 || path.calls.len() > engine.FORM_DEPTH_LIMIT { fail engine.limit("Invalid Form depth.") }
+            if path.calls[0].marker != id { break }
+            shared = shared || repeated.contains(path.calls[0].resource)
+            let _ = refs.insert(rec.baseline.clone())
+            let steps: Vec<(str, u64)> = Vec.with_capacity(path.calls.len())
+            for step in 0..path.calls.len() {
+                let call = path.calls[step]
+                steps.push((call.resource.clone(), if step == 0 { 0u64 } else { call.occurrence }))
+            }
+            engine.write_locator(mut out, steps, rec.marker, rec.baseline, rec.fill)
+            if out.len() > engine.MANIFEST_LIMIT { fail engine.limit("Captured records exceed 16 MiB.") }
+            index += 1
+        }
+        out.end_array()
+        data.areas.key(id)
+        data.areas.begin_object()
+        data.areas.field_u64("page", 0)
+        data.areas.field_str("marker", id)
+        if shared {
+            data.areas.field_str("recordSet", engine.store_records(mut data.sets, out.finish())?)
+            data.areas.key("baselineRefs")
+            data.areas.begin_object()
+            refs.for_each { key => data.areas.field_str(key, key) }
+            data.areas.end_object()
+        } else { engine.section(mut data.areas, "records", out)? }
+        data.areas.end_object()
+        if fixed + data.areas.len() + data.sets.data.len() > engine.MANIFEST_LIMIT {
+            fail engine.limit("Captured records exceed 16 MiB.")
+        }
+    }
+    data.areas.end_object()
+    if index != capture.records.len() { fail prepare_error("Lost a captured record.") }
+    ids.for_each { id, pos => data.targets.field(id, regions[pos]) }
+    data.targets.end_object()
+    let sets = if data.sets.ids.is_empty() { 0u64 } else { data.sets.data.len() + r#","recordSets":}"#.len() }
+    if fixed + data.areas.len() + data.targets.len() + sets > engine.MANIFEST_LIMIT {
+        fail engine.limit("Captured manifest exceeds 16 MiB.")
+    }
+    move data
+}
+
+/// Mark selected paint on one rendered page and attach metadata before the only PDF write.
+priv fn prepare(move draft: x.pdf.Draft, move source: Declaration, targets: [str]) -> std.bytes.Bytes fails { engine.Error } {
+    let budget = engine.new_budget()
+    let pages = draft.pages()
+    if pages.len() != 1 { fail prepare_error("Expected one rendered page.") }
+    let page = pages.first() catch { e => fail engine.pdf_error(e) }
+    let capture = Captured {}
+    let data = if source.targets.len() > 0 {
+        let content = engine.inspect_page(mut page, mut budget, true)?
+        capture_paths(page, content, source, targets, mut capture)?
+        capture.bases.end_object()
+        // Include the enclosing field names, commas and final brace before expanding streams.
+        let fixed = source.out.len() + capture.bases.len() + r#","regions":,"targets":,"baselines":}"#.len()
+        let metadata = capture_metadata(targets, content, capture, fixed)?
+        let report = page.apply_report(capture.paints) catch { e => fail engine.pdf_error(e) }
+        if report.renamed_forms {
+            let after = engine.inspect_page(mut page, mut budget)?
+            if content.frames.len() != after.frames.len() { fail prepare_error("Changed Form structure.") }
+            metadata = capture_metadata(targets, after, capture, fixed)?
+        }
+        move metadata
+    } else {
+        capture.bases.end_object()
+        let empty = Metadata {}
+        empty.areas.end_object()
+        empty.targets.end_object()
+        move empty
+    }
+    let Declaration { out, preview, .. } = move source
+    engine.section(mut out, "regions", data.areas)?
+    engine.section(mut out, "targets", data.targets)?
+    engine.section(mut out, "baselines", capture.bases)?
+    engine.write_sets(mut out, mut data.sets)?
+    out.end_object()
+    if out.len() > engine.MANIFEST_LIMIT { fail engine.limit("Captured manifest exceeds 16 MiB.") }
+    let files = draft.attachments()
+    if move preview is .Some(png) {
+        files.add("preview.png", "image/png", move png) catch { e => fail engine.pdf_error(e) }
+    }
+    files.add(engine.MANIFEST, "application/json", out.finish_bytes()) catch { e => fail engine.pdf_error(e) }
+    engine.finish(move draft, true, mut budget) catch {
+        e => {
+            if e.source == "manifest" && e.location.starts_with("/parameters/") { e.source = "declaration" }
+            fail move e
+        }
+    }
+}

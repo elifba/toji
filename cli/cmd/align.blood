@@ -1,0 +1,11 @@
+namespace cli.cmd
+
+pub fn align(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    let bound: Vec<engine.Bound> = []
+    defer engine.release_bound(move bound)
+    let state = cli.resolve_recipe(args, true, mut bound, mut cancel)?
+    cli.install_output(cli.option_bytes(args, "--output")?, state.resolved.aligned.view_of(), "\n", mut cancel)?
+    cli.emit_recipe_result("align", "{\"ok\":true}", state.jsonl)?
+}

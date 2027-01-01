@@ -1,0 +1,26 @@
+namespace cli
+
+pub struct SvgArtwork {
+    pub pdf: std.bytes.Bytes,
+    pub layout: std.bytes.Bytes,
+}
+
+pub service Renderer default DisabledRenderer {
+    fn enabled() -> bool;
+    fn versions() -> Option<str>;
+    fn render(
+        svg: [u8], targets: [u8], width: Option<f64>, height: Option<f64>, dpi: f64,
+    ) -> SvgArtwork fails { engine.Error, HostError };
+    fn cleanup();
+}
+
+pub layer DisabledRenderer: Renderer {
+    fn enabled() -> bool { false }
+    fn versions() -> Option<str> { .None }
+    fn render(
+        _svg: [u8], _targets: [u8], _width: Option<f64>, _height: Option<f64>, _dpi: f64,
+    ) -> SvgArtwork fails { engine.Error, HostError } {
+        fail HostError { message: "SVG preparation is disabled in this build." }
+    }
+    fn cleanup() {}
+}

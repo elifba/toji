@@ -7,8 +7,7 @@ priv const HELP_BASE: str = r#"
        toji --version
 
 Commands and required options:
-  describe PDF
-  profiles PDF
+  describe PDF [--profiles]
   verify PDF
   style PDF --output PDF (--overrides JSON | --profile ID [--set ID])
   reset PDF --output PDF [--ids JSON]
@@ -19,17 +18,17 @@ Commands and required options:
   align RECIPE --output JSON
 "#
 
-priv const HELP_IMPRINT_CMD: str = "  imprint SVG --output PDF --declaration JSON\n"
+priv const HELP_PREPARE_CMD: str = "  prepare SVG --output PDF --declaration JSON\n"
 priv const HELP_RECIPE_OPTS: str = "\nRecipe options: [--inputs JSON | --root DIRECTORY] [--force] [--verbose] [--jsonl]\n"
-priv const HELP_IMPRINT_OPTS: str = "Imprint options: [--width PIXELS] [--height PIXELS] [--dpi DPI] [--preview PNG]\n"
+priv const HELP_PREPARE_OPTS: str = "Prepare options: [--width PIXELS] [--height PIXELS] [--dpi DPI] [--preview PNG]\n"
 
-priv fn help_text(with_imprinter: bool) -> str {
+priv fn help_text(with_prepare: bool) -> str {
     let out = std.bytes.Bytes.with_capacity(1024)
     out.push_str(USAGE)
     out.push_str(HELP_BASE)
-    if with_imprinter { out.push_str(HELP_IMPRINT_CMD) }
+    if with_prepare { out.push_str(HELP_PREPARE_CMD) }
     out.push_str(HELP_RECIPE_OPTS)
-    if with_imprinter { out.push_str(HELP_IMPRINT_OPTS) }
+    if with_prepare { out.push_str(HELP_PREPARE_OPTS) }
     out.into_str_lossy()
 }
 
@@ -37,19 +36,18 @@ priv fn dispatch(
     op: str, args: Args, mut cancel: Cancel,
 ) needs { Renderer, std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
     match op {
-        "describe" => run_describe(args, mut cancel)?,
-        "profiles" => run_profiles(args, mut cancel)?,
-        "verify" => run_verify(args, mut cancel)?,
-        "style" => run_style(args, mut cancel)?,
-        "reset" => run_reset(args, mut cancel)?,
-        "extract" => run_extract(args, mut cancel)?,
-        "compose" => run_compose(args, mut cancel)?,
-        "apply" => run_recipe(args, "apply", mut cancel)?,
-        "resolve" => run_recipe(args, "resolve", mut cancel)?,
-        "align" => run_recipe(args, "align", mut cancel)?,
-        "imprint" => {
-            if !Renderer.enabled() { fail HostError { message: "SVG production is disabled in this build." } }
-            run_imprint(args, mut cancel)?
+        "describe" => cmd.describe(args, mut cancel)?,
+        "verify" => cmd.verify(args, mut cancel)?,
+        "style" => cmd.style(args, mut cancel)?,
+        "reset" => cmd.reset(args, mut cancel)?,
+        "extract" => cmd.extract(args, mut cancel)?,
+        "compose" => cmd.compose(args, mut cancel)?,
+        "apply" => cmd.apply(args, mut cancel)?,
+        "resolve" => cmd.resolve(args, mut cancel)?,
+        "align" => cmd.align(args, mut cancel)?,
+        "prepare" => {
+            if !Renderer.enabled() { fail HostError { message: "SVG preparation is disabled in this build." } }
+            cmd.prepare(args, mut cancel)?
         },
         _ => fail HostError { message: "Unknown command." },
     }
@@ -147,7 +145,7 @@ priv fn dispatch_all(
         return .Ok
     }
     if raw_args.len() == 1 && op == "--version" {
-        run_version() catch { StdoutError {} => return .Stdout }
+        cmd.version() catch { StdoutError {} => return .Stdout }
         return .Ok
     }
     if raw_args.len() < 2 { return .Host(USAGE) }
@@ -163,16 +161,15 @@ priv fn dispatch_all(
     .Ok
 }
 
-pub fn unpack_args(packed: [u8]) -> Vec<std.bytes.Bytes> fails { HostError } {
-    let out: Vec<std.bytes.Bytes> = []
-    let pos = 0u64
-    while pos < packed.len() {
-        if packed.len() - pos < 4 { fail HostError { message: "Invalid packed arguments." } }
-        let len = std.bytes.load_u32_le(packed, pos).to_u64()
-        pos += 4
-        if len > packed.len() - pos { fail HostError { message: "Invalid packed arguments." } }
-        out.push(std.bytes.Bytes.from_vec(packed[pos..pos + len].to_vec()))
-        pos += len
+pub fn main() {
+    let code = provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.sys.ProcSys,
+        DisabledRenderer,
+    } {
+        let raw_args = std.os.args_bytes()
+        execute(raw_args.view_of())
     }
-    move out
+    provide { std.os.Libc } { std.os.exit(code) }
 }

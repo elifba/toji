@@ -1,0 +1,164 @@
+namespace prepare
+
+priv struct SourcePaint {
+    priv hidden: bool,
+    priv latent: bool,
+    priv width: Option<f64>,
+    priv selected: engine.Choices,
+}
+
+pub struct Declaration {
+    priv out: std.json.Writer,
+    priv targets: std.BTreeMap<str, SourcePaint>,
+    priv preview: Option<std.bytes.Bytes>,
+}
+
+/// Return the checked target definitions to the renderer. The producer owns the remaining fields.
+pub fn read_declaration(bytes: [u8], preview: Option<[u8]>) -> (Declaration, std.bytes.Bytes) fails { engine.Error } {
+    let image: Option<std.bytes.Bytes> = if preview is .Some(data) {
+        if data.len() > engine.PDF_LIMIT { fail engine.limit("Preview exceeds 128 MiB.") }
+        let _ = engine.png(data)?
+        .Some(std.bytes.Bytes.from_vec(data.to_vec()))
+    } else { .None }
+    let json = std.json.Doc.new()
+    engine.parse(mut json, bytes, "declaration", engine.REQUEST_LIMIT)?
+    let model = engine.Manifest.new()
+    let ungrouped = validate_declaration(json.root(), preview.is_some(), mut model) catch {
+        e => {
+            e.source = "declaration"
+            fail move e
+        }
+    }
+    let root = json.root()
+    let out = engine.object_writer()
+    out.field_u64("version", 1)
+    out.key("pages")
+    out.begin_array()
+    out.begin_object()
+    if root.get("page") is .Some(page) { engine.copy_members(mut out, page, ["preview"])? }
+    if preview.is_some() { out.field_str("preview", "preview.png") }
+    out.end_object()
+    out.end_array()
+    let parameters = engine.member(root, "parameters")?
+    out.key("parameters")
+    out.begin_object()
+    let fields = parameters.fields()
+    while fields.next(parameters) is .Some(field) {
+        out.key(field.key_str())
+        if field.value.get("value") is .Some(value) {
+            out.begin_object()
+            engine.copy_members(mut out, field.value, ["value"])?
+            out.key("value")
+            engine.emit(mut out, engine.canonical_scalar(value)?)?
+            out.end_object()
+        } else {
+            engine.emit(mut out, engine.raw_json(field.value)?)?
+        }
+    }
+    out.end_object()
+    for key in ["profileSets", "publication"] {
+        if root.get(key) is .Some(value) {
+            out.key(key)
+            engine.emit(mut out, engine.raw_json(value)?)?
+        }
+    }
+    let defs = engine.member(root, "targets")?
+    if defs.len() > 0 {
+        out.key("groups")
+        out.begin_array()
+        if root.get("groups") is .Some(groups) {
+            let it = groups.elems()
+            while it.next(groups) is .Some(group) { engine.emit(mut out, engine.raw_json(group)?)? }
+        }
+        if ungrouped.len() > 0 {
+            out.begin_object()
+            out.field_str("title", "Other controls")
+            out.field("parameters", ungrouped)
+            out.end_object()
+        }
+        out.end_array()
+    }
+    let widths = maximum_widths(parameters, model)?
+    let targets: std.BTreeMap<str, SourcePaint> = std.BTreeMap.new()
+    let it = defs.fields()
+    while it.next(defs) is .Some(field) {
+        let id = field.key_str()
+        let .Some(selected) = model.selected_choices(id) else { fail engine.invalid("Missing paint.") }
+        let value = field.value
+        let hidden = if value.get("display") is .Some(d) { engine.text(d)? == "none" } else { false }
+        let latent = if value.get("fill") is .Some(f) { f.as_bool() ?? false } else { false }
+        let width = widths.get_cloned(id)
+        targets.insert(move id, SourcePaint { hidden, latent, width, selected })
+    }
+    let source = Declaration { out: move out, targets: move targets, preview: move image }
+    (move source, std.bytes.Bytes.from_vec(defs.raw_bytes().to_vec()))
+}
+
+priv fn maximum_widths(params: std.json.DocNode, model: engine.Manifest) -> std.BTreeMap<str, f64> fails { engine.Error } {
+    let widths: std.BTreeMap<str, f64> = std.BTreeMap.new()
+    let index = 0u64
+    let it = params.fields()
+    while it.next(params) is .Some(field) {
+        let binding = engine.member(field.value, "binding")?
+        if engine.text(engine.member(binding, "property")?)? == "stroke-width" {
+            let max = model.schema_at(index).max_value()
+            if !(max * engine.PT_PER_MM).is_finite() {
+                fail engine.Error {
+                    code: "prepare-error",
+                    message: "A width binding needs a finite positive maximum.",
+                    source: "declaration",
+                    location: "/parameters/${engine.pointer(field.key_str())}",
+                }
+            }
+            for id in engine.ids(engine.member(binding, "targets")?)? {
+                widths.insert(id.clone(), max * engine.PT_PER_MM)
+            }
+        }
+        index += 1
+    }
+    move widths
+}
+
+priv fn validate_declaration(root: std.json.DocNode, preview: bool, mut model: engine.Manifest) -> Vec<str> fails { engine.Error } {
+    engine.fields(root, ["targets", "parameters"], ["groups", "profileSets", "publication", "page"])?
+    if root.get("publication") is .Some(item) {
+        let _ = engine.publication(item) catch { e => fail engine.at_manifest(move e, "/publication") }
+    }
+    let definitions = engine.member(root, "targets")?
+    let items = engine.member(root, "parameters")?
+    if !definitions.is_object() || !items.is_object() || (definitions.len() == 0) != (items.len() == 0) {
+        fail engine.invalid("Targets and parameters must be objects and must be empty together.")
+    }
+    if root.get("page") is .Some(page) {
+        if page.len() == 0 || page.get("preview") is .Some(_) {
+            fail engine.at_manifest(engine.invalid("Invalid page annotations."), "/page")
+        }
+        engine.page_metadata(page) catch { e => fail engine.at_manifest(move e, "/page") }
+    }
+    if definitions.len() == 0 {
+        if !preview && root.get("page") is .None { fail engine.invalid("Missing page metadata.") }
+        if root.get("groups") is .Some(_) || root.get("profileSets") is .Some(_) {
+            fail engine.invalid("Unexpected paint definitions.")
+        }
+        return []
+    }
+    let targets: std.BTreeMap<str, engine.Capability> = std.BTreeMap.new()
+    let it = definitions.fields()
+    while it.next(definitions) is .Some(field) {
+        let id = field.key_str()
+        engine.identifier(id)?
+        let target = field.value
+        engine.fields(target, ["selectors"], ["fill", "display"])?
+        let _ = engine.ids(engine.member(target, "selectors")?)?
+        if target.get("fill") is .Some(value) && value.as_bool() is .None {
+            fail engine.invalid("Expected a Boolean fill flag.")
+        }
+        if target.get("display") is .Some(value) {
+            let display = engine.text(value)?
+            if display != "inline" && display != "none" { fail engine.invalid("Invalid target display.") }
+        }
+        // Only the captured paint establishes which properties the target supports.
+        targets.insert(move id, engine.Capability { stroke: true, fill: true })
+    }
+    engine.parameters(root, move targets, mut model, true)?
+}

@@ -26,7 +26,15 @@ pin=$(sed -n 's/^ *toolchain: *"\([0-9.]*\)".*/\1/p' "$vein/workspace.blood")
 cat > "$stage/workspace.blood" <<EOF
 Workspace {
     toolchain: "$pin"
-    members: ["pdf", "engine", "imprint", "session", "cli", "cli_core", "cli_svg"]
+    members: ["pdf", "engine", "prepare", "session", "cli", "cli_cpp"]
+}
+EOF
+
+cat > "$stage/package.blood" <<EOF
+Package {
+    name: "toji"
+    entry: "cli.main"
+    deps: [Dep { name: "cli" }]
 }
 EOF
 
@@ -63,14 +71,14 @@ version=$(tr -d '\r\n' < "$repo/VERSION")
 
 (
 	cd "$repo/lib"
-	find engine imprint session -name '*.blood' -type f | LC_ALL=C sort > "$stage/lib.paths"
+	find engine prepare session -name '*.blood' -type f | LC_ALL=C sort > "$stage/lib.paths"
 )
 hash_list "$repo/lib" "$stage/lib.paths" "$stage/inputs"
 (
 	cd "$repo/cli"
 	{
 		find . -maxdepth 1 -name '*.blood' -type f
-		find core svg -maxdepth 1 -name '*.blood' -type f
+		find cmd cpp -maxdepth 1 -name '*.blood' -type f
 	} | LC_ALL=C sort > "$stage/cli.paths"
 )
 hash_list "$repo/cli" "$stage/cli.paths" "$stage/cli.hashes"
@@ -82,7 +90,7 @@ hash_list "$repo/cli" "$stage/cli.paths" "$stage/cli.hashes"
 	)
 	(
 		cd "$stage"
-		shasum -a 256 -- workspace.blood vein.sha256
+		shasum -a 256 -- workspace.blood package.blood vein.sha256
 	)
 } >> "$stage/inputs"
 
@@ -104,11 +112,11 @@ fi
 
 vein_sha=$(cat "$stage/vein.sha256")
 cp -- "$vein/package.lock" "$stage/"
-cp -R -- "$vein/pdf" "$repo/lib/engine" "$repo/lib/imprint" "$repo/lib/session" "$stage/"
-mkdir -p "$stage/cli" "$stage/cli_core" "$stage/cli_svg"
+cp -R -- "$vein/pdf" "$repo/lib/engine" "$repo/lib/prepare" "$repo/lib/session" "$stage/"
+mkdir -p "$stage/cli" "$stage/cli/cmd" "$stage/cli_cpp"
 find "$repo/cli" -maxdepth 1 -name '*.blood' -type f -exec cp -- {} "$stage/cli/" \;
-find "$repo/cli/core" -maxdepth 1 -name '*.blood' -type f -exec cp -- {} "$stage/cli_core/" \;
-find "$repo/cli/svg" -maxdepth 1 -name '*.blood' -type f -exec cp -- {} "$stage/cli_svg/" \;
+find "$repo/cli/cmd" -maxdepth 1 -name '*.blood' -type f -exec cp -- {} "$stage/cli/cmd/" \;
+find "$repo/cli/cpp" -maxdepth 1 -name '*.blood' -type f -exec cp -- {} "$stage/cli_cpp/" \;
 cat > "$stage/cli/build_info.blood" <<EOF
 namespace cli
 

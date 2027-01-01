@@ -12,7 +12,7 @@ export BUNDLE_GEMFILE := $(abspath test/Gemfile)
 vein_revision := 3294f2b5f1a441799e11498929d508994f7d6215
 pinned := .local/src/vein-$(vein_revision)
 TOJI_VEIN_SOURCE ?= $(pinned)
-TOJI_IMPRINTER ?= ON
+TOJI_PREPARE ?= ON
 BLOOD ?= blood
 blood_cmd = $(if $(filter /%,$(BLOOD)),$(BLOOD),$(if $(findstring /,$(BLOOD)),$(abspath $(BLOOD)),$(BLOOD)))
 PKG_CONFIG ?= pkg-config
@@ -20,7 +20,7 @@ ifeq ($(origin CXX),default)
 CXX := clang++
 endif
 mode ?= native
-build := $(root)/$(mode)$(if $(filter OFF,$(TOJI_IMPRINTER)),-core)
+build := $(root)/$(mode)$(if $(filter OFF,$(TOJI_PREPARE)),-plain)
 ifeq ($(mode),native)
 TOJI_CLI ?= $(abspath $(build)/toji)
 else
@@ -30,8 +30,8 @@ TOJI_WASM ?= $(abspath $(wasm)/processor.mjs)
 export TOJI_WASM
 
 .PHONY: native sanitize wasm fetch test-blood FORCE
-ifeq ($(TOJI_IMPRINTER),ON)
-native: $(build)/toji $(build)/libimprinter.a $(build)/libengine.a $(headers)
+ifeq ($(TOJI_PREPARE),ON)
+native: $(build)/toji $(build)/libprepare.a $(build)/libengine.a $(headers)
 else
 native: $(build)/toji
 endif
@@ -104,8 +104,8 @@ $(wasm)/processor-provenance.json: $(wasm)/processor.wasm $(wasm)/processor.mjs 
 			'$(blood_version)' "$$vein" "$$mjs" "$$bin" > "$$tmp"; \
 		mv "$$tmp" "$@"
 
-host := lib/native/json.cpp lib/native/session.cpp
-cpp := -Ilib/native -Ilib/svg -I$(build)
+host := lib/cpp/json.cpp lib/cpp/session.cpp
+cpp := -Ilib/cpp -I$(build)
 flags := -std=c++20 -Wall -Wextra -Wpedantic -Werror -fstack-protector-strong
 ifeq ($(mode),sanitize)
 flags += -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
@@ -123,35 +123,34 @@ ifeq ($(mode),package)
 link += -static-libstdc++ -static-libgcc
 endif
 
-ifeq ($(TOJI_IMPRINTER),ON)
+ifeq ($(TOJI_PREPARE),ON)
 svg := cairo librsvg-2.0 libxml-2.0 pangocairo fontconfig
-cli_entry := cli/svg/entry.cpp lib/svg/abi.cpp
-imprinter := lib/svg/imprinter.cpp lib/svg/css.cpp lib/svg/geometry.cpp lib/svg/instancing.cpp lib/svg/render.cpp
-cpp += -DTOJI_HAS_IMPRINTER=1
-headers := $(build)/include/imprinter.hh $(build)/include/processor.hh
-else ifeq ($(TOJI_IMPRINTER),OFF)
+cli_entry := cli/cpp/entry.cpp lib/cpp/abi.cpp
+prepare_cpp := lib/cpp/prepare.cpp lib/cpp/css.cpp lib/cpp/geometry.cpp lib/cpp/instancing.cpp lib/cpp/render.cpp
+headers := $(build)/include/prepare.hh $(build)/include/processor.hh
+else ifeq ($(TOJI_PREPARE),OFF)
 else
-$(error TOJI_IMPRINTER must be ON or OFF)
+$(error TOJI_PREPARE must be ON or OFF)
 endif
 
-sources := $(cli_entry) $(host) $(imprinter)
+sources := $(cli_entry) $(host) $(prepare_cpp)
 objects = $(addprefix $(build)/,$(1:.cpp=.o))
 -include $(addprefix $(build)/,$(sources:.cpp=.d))
 
-$(build)/include/processor.hh: lib/native/processor.hh
+$(build)/include/processor.hh: lib/cpp/processor.hh
 	@mkdir -p $(@D)
 	cp $< $@
 
-$(build)/include/imprinter.hh: lib/svg/imprinter.hh
+$(build)/include/prepare.hh: lib/cpp/prepare.hh
 	@mkdir -p $(@D)
 	cp $< $@
 
-$(build)/libimprinter.a: $(call objects,$(imprinter) $(host))
+$(build)/libprepare.a: $(call objects,$(prepare_cpp) $(host))
 	rm -f $@ && $(AR) rcs $@ $^
 
 $(build)/libcli.a: $(work)/inputs Makefile $(if $(wildcard $(build)/cli.h),,FORCE) | $(root)/dependencies
 	@mkdir -p $(@D)
-	cd $(work) && $(blood_cmd) build cli_svg.main --frozen --release --opt 3 --emit staticlib -o "$(abspath $@)" --emit-header "$(abspath $(@D))/cli.h"
+	cd $(work) && $(blood_cmd) build cli_cpp.main --frozen --release --opt 3 --emit staticlib -o "$(abspath $@)" --emit-header "$(abspath $(@D))/cli.h"
 	@test -s $@ && test -s $(@D)/cli.h && touch $@ $(@D)/cli.h
 
 $(build)/cli.h: $(build)/libcli.a
@@ -166,27 +165,27 @@ $(build)/config: FORCE
 		if cmp -s "$$tmp" "$@"; then rm -f "$$tmp"; else mv "$$tmp" "$@"; fi
 
 compile = $(cpp) $(CPPFLAGS) $(flags) $(CXXFLAGS) $$(sed -E -n '1{s/(^|[[:space:]])-I/\1-isystem /g;p;}' $(build)/config)
-$(build)/lib/native/session.o: $(build)/engine.h
-$(build)/cli/svg/entry.o: $(build)/cli.h
+$(build)/lib/cpp/session.o: $(build)/engine.h
+$(build)/cli/cpp/entry.o: $(build)/cli.h
 
 $(build)/%.o: %.cpp $(build)/config Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(compile) -MMD -MP -c $< -o $@
 
-ifeq ($(TOJI_IMPRINTER),OFF)
+ifeq ($(TOJI_PREPARE),OFF)
 $(build)/toji: $(work)/inputs Makefile | $(root)/dependencies
 	@mkdir -p $(@D)
-	cd $(work) && $(blood_cmd) build cli_core.main --frozen --release --opt 3 -o "$(abspath $@)"
+	cd $(work) && $(blood_cmd) build cli.main --frozen --release --opt 3 -o "$(abspath $@)"
 	@test -s $@
 else
-$(build)/toji: $(call objects,$(cli_entry) $(imprinter) lib/native/json.cpp) $(build)/libcli.a
-	$(CXX) $(link) $(LDFLAGS) $(filter %.o,$(call objects,$(cli_entry) $(imprinter) lib/native/json.cpp)) $(build)/libcli.a $$(sed -n '2p' $(build)/config) $(libs) -o $@
+$(build)/toji: $(call objects,$(cli_entry) $(prepare_cpp) lib/cpp/json.cpp) $(build)/libcli.a
+	$(CXX) $(link) $(LDFLAGS) $(filter %.o,$(call objects,$(cli_entry) $(prepare_cpp) lib/cpp/json.cpp)) $(build)/libcli.a $$(sed -n '2p' $(build)/config) $(libs) -o $@
 endif
 
 .PHONY: format format-check lint
-format_sources := test/preserve/contents.cpp $(sources) lib/native/json.hh lib/native/processor.hh lib/native/session.hh
-ifeq ($(TOJI_IMPRINTER),ON)
-format_sources += lib/svg/imprinter.hh lib/svg/css.hh lib/svg/geometry.hh lib/svg/instancing.hh lib/svg/render.hh
+format_sources := test/preserve/contents.cpp $(sources) lib/cpp/json.hh lib/cpp/processor.hh lib/cpp/session.hh
+ifeq ($(TOJI_PREPARE),ON)
+format_sources += lib/cpp/prepare.hh lib/cpp/css.hh lib/cpp/geometry.hh lib/cpp/instancing.hh lib/cpp/render.hh
 endif
 
 format:
@@ -200,10 +199,10 @@ tidy := $(addprefix lint-,$(sources))
 lint: $(tidy)
 	clang-tidy test/preserve/contents.cpp -- -std=c++20 $(qpdf_flags)
 
-$(tidy): lint-%: % $(build)/config $(build)/engine.h $(if $(filter ON,$(TOJI_IMPRINTER)),$(build)/cli.h)
+$(tidy): lint-%: % $(build)/config $(build)/engine.h $(if $(filter ON,$(TOJI_PREPARE)),$(build)/cli.h)
 	clang-tidy $< -- $(compile)
 
-.PHONY: test test-native test-sanitize test-wasm test-cli test-imprinter test-contract test-inspector test-package test-web
+.PHONY: test test-native test-sanitize test-wasm test-cli test-prepare test-contract test-inspector test-package test-web
 test: test-blood test-inspector test-package
 
 .PHONY: inspector
@@ -225,20 +224,20 @@ $(inspector)/preserve: $(inspector)/contents.o test/preserve/main.blood test/pre
 		fi
 	cd $(@D) && $(blood_cmd) build --frozen --release -o ./preserve
 
-native_tests := test/cli/*_test.rb test/contract/*_test.rb test/imprinter_test.rb
+native_tests := test/cli/*_test.rb test/contract/*_test.rb test/prepare_test.rb
 run_tests = TOJI_CLI="$(TOJI_CLI)" bundle exec ruby $(addprefix -r./,$(wildcard $(1))) -e '' -- $(TESTOPTS)
 
 test-native: native
-ifeq ($(TOJI_IMPRINTER),OFF)
+ifeq ($(TOJI_PREPARE),OFF)
 	@set -e; \
 		help="$$("$(TOJI_CLI)" --help)"; \
-		if printf '%s\n' "$$help" | grep -qw imprint; then echo "Core build unexpectedly lists imprint" >&2; exit 1; fi; \
+		if printf '%s\n' "$$help" | grep -qw prepare; then echo "Plain build unexpectedly lists prepare" >&2; exit 1; fi; \
 		version="$$("$(TOJI_CLI)" --version)"; \
-		if printf '%s\n' "$$version" | grep -Eiq 'cairo|librsvg|libxml|pango|fontconfig'; then echo "Core build unexpectedly lists SVG libraries" >&2; exit 1; fi; \
-		if "$(TOJI_CLI)" imprint web/demos/dolor.pdf >/dev/null 2>&1; then status=0; else status=$$?; fi; \
+		if printf '%s\n' "$$version" | grep -Eiq 'cairo|librsvg|libxml|pango|fontconfig'; then echo "Plain build unexpectedly lists SVG libraries" >&2; exit 1; fi; \
+		if "$(TOJI_CLI)" prepare web/demos/dolor.pdf >/dev/null 2>&1; then status=0; else status=$$?; fi; \
 		test "$$status" -eq 2; \
 		"$(TOJI_CLI)" describe web/demos/dolor.pdf > /dev/null; \
-		"$(TOJI_CLI)" profiles web/demos/dolor.pdf > /dev/null; \
+		"$(TOJI_CLI)" describe web/demos/dolor.pdf --profiles > /dev/null; \
 		"$(TOJI_CLI)" verify web/demos/dolor.pdf > /dev/null; \
 		tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 		printf '[0]\n' > "$$tmp/pages.json"; \
@@ -269,8 +268,8 @@ test-sanitize:
 test-cli: native inspector
 	$(call run_tests,test/cli/commands_test.rb test/cli/recipe_test.rb)
 
-test-imprinter: native inspector
-	$(call run_tests,test/imprinter_test.rb)
+test-prepare: native inspector
+	$(call run_tests,test/prepare_test.rb)
 
 test-contract: native inspector
 	$(call run_tests,test/contract/*_test.rb)
@@ -309,7 +308,7 @@ setup-web:
 	ln -s ../.local/var/js/node_modules web/node_modules
 
 package-native:
-	$(MAKE) mode=package TOJI_IMPRINTER=ON TESTOPTS= test-native
+	$(MAKE) mode=package TOJI_PREPARE=ON TESTOPTS= test-native
 	lib/package.mjs native $(root)/package "$$(command -v $(blood_cmd))" $(CXX)
 
 package-wasm: wasm

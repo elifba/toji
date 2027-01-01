@@ -44,8 +44,6 @@ reading text is lorem ipsum, including headings.
 
 ## Download and storage budget
 
-Vite publishes these fixtures as optional static files. They stay outside the offline installation manifest. The
-application downloads each file only when its demo or sample download is requested. Each PDF is at most 2 MiB, each
-Recipe at most 1 MiB, and the complete optional catalog at most 4 MiB. A separate cache retains only current,
-hash-matched catalog files. Updates retain unchanged examples, replace changed ones, and remove retired entries. The
-[workspace contract](../../doc/spec/web.md#demo) owns this offline behavior.
+Vite publishes these fixtures as optional static files outside the offline installation manifest (each PDF at most 2
+MiB, each Recipe at most 1 MiB, complete catalog at most 4 MiB). See the
+[workspace contract](../../doc/spec/web.md#demo) for download and cache behavior.

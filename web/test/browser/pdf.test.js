@@ -14,8 +14,8 @@ test("The maintained demo declares its book title and physical page names", { ti
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const record = await page.evaluate(async () => {
-      const { openPDF } = await import("/src/runtime/pdf.ts")
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { openPDF } = await import("/src/pdf.ts")
+      const { Processor } = await import("/src/processor.ts")
       const bytes = new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer())
       const processor = new Processor(),
         task = await openPDF(bytes),
@@ -54,7 +54,7 @@ test("Input metadata keeps bounded fields and uses valid title fallbacks", async
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const values = await page.evaluate(async () => {
-      const { metadata } = await import("/src/runtime/pdf.ts")
+      const { metadata } = await import("/src/pdf.ts")
       const record = new Map([
         ["dc:title", "XMP title"],
         ["dc:description", "Practice pages"],
@@ -232,8 +232,8 @@ test(
       )
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async () => {
-        const { Documents, openPDF, thumbnail } = await import("/src/runtime/pdf.ts")
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Documents, openPDF, thumbnail } = await import("/src/pdf.ts")
+        const { Processor } = await import("/src/processor.ts")
         const input = new Uint8Array(await (await fetch("/preview.pdf")).arrayBuffer())
         const processor = new Processor()
         const { description } = await processor.run(input, 1)
@@ -281,7 +281,7 @@ test("A thumbnail only retains the same Source page across style refreshes", asy
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
       const { mount, unmount, tick, Pdf, fromStore, writable } = await import("/test/support/preview.ts")
-      const { openPDF, releaseRasters } = await import("/src/runtime/pdf.ts")
+      const { openPDF, releaseRasters } = await import("/src/pdf.ts")
       const data = await (await fetch("/dolor.pdf")).arrayBuffer()
       const tasks = await Promise.all([0, 1, 2].map(() => openPDF(new Uint8Array(data.slice(0)))))
       const pdfs = await Promise.all(tasks.map((task) => task.promise))
@@ -340,8 +340,7 @@ test("A cancelled raster can restart immediately and follow its page to a new su
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { acquireRaster, cachedRaster, migrateRasters, openPDF, releaseRasters } =
-        await import("/src/runtime/pdf.ts")
+      const { acquireRaster, cachedRaster, migrateRasters, openPDF, releaseRasters } = await import("/src/pdf.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const pdf = await task.promise
       const next = {}
@@ -375,7 +374,7 @@ test("Overlapping preview generations release their own pages and never paint st
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
       const { mount, unmount, tick, Pdf } = await import("/test/support/preview.ts")
-      const { loadRenderer } = await import("/src/runtime/pdf.ts")
+      const { loadRenderer } = await import("/src/pdf.ts")
       await loadRenderer()
       const frames = new Map(),
         requests = [],
@@ -524,7 +523,7 @@ test(
           await page.goto(server.resolvedUrls.local[0])
           const result = await page.evaluate(async () => {
             const { mount, unmount, tick, Pdf } = await import("/test/support/preview.ts")
-            const { openPDF, releaseRasters } = await import("/src/runtime/pdf.ts")
+            const { openPDF, releaseRasters } = await import("/src/pdf.ts")
             const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
             const pdf = await task.promise
             const target = document.createElement("div")
@@ -593,7 +592,7 @@ test("Input inspection bounds pending metadata and releases pages on completion,
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { inspectPDF } = await import("/src/runtime/pdf.ts")
+      const { inspectPDF } = await import("/src/pdf.ts")
       const results = []
       for (const mode of ["complete", "cancel", "failure"]) {
         let pending = 0,
@@ -677,7 +676,7 @@ test("Thumbnail allocation stays within its pixel limit and releases failed rend
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
       const { mount, unmount, tick, Pdf } = await import("/test/support/preview.ts")
-      const { cachedRaster, releaseRasters } = await import("/src/runtime/pdf.ts")
+      const { cachedRaster, releaseRasters } = await import("/src/pdf.ts")
       const surfaces = [],
         allocations = [],
         errors = [],
@@ -756,7 +755,7 @@ test(
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async () => {
         const { mount, unmount, tick, Pdf } = await import("/test/support/preview.ts")
-        const { loadRenderer, releaseRasters } = await import("/src/runtime/pdf.ts")
+        const { loadRenderer, releaseRasters } = await import("/src/pdf.ts")
         await loadRenderer()
         let renders = 0
         const errors = []
@@ -821,7 +820,7 @@ test("Document ownership releases tasks and rasters once, including validation f
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { Documents, cacheRaster, cachedRaster, verifyPDF } = await import("/src/runtime/pdf.ts")
+      const { Documents, cacheRaster, cachedRaster, verifyPDF } = await import("/src/pdf.ts")
       const documents = new Documents(),
         opened = {},
         styled = {}
@@ -879,7 +878,7 @@ test("Releasing PDF rasters clears only that document and preserves the shared c
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { cacheRaster, cachedRaster, releaseRasters } = await import("/src/runtime/pdf.ts")
+      const { cacheRaster, cachedRaster, releaseRasters } = await import("/src/pdf.ts")
       const first = {},
         second = {}
       const side = 512
@@ -941,7 +940,7 @@ test("Source replacement retains opened rasters for comparison and releases them
     await setup(page)
     await page.goto(server.resolvedUrls.local[0])
     await page.evaluate(async () => {
-      const { openPDF } = await import("/src/runtime/pdf.ts")
+      const { openPDF } = await import("/src/pdf.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const prototype = Object.getPrototypeOf(await task.promise)
       const getPage = prototype.getPage
@@ -959,7 +958,7 @@ test("Source replacement retains opened rasters for comparison and releases them
     const input = page.locator(".selection-panel")
     await input.locator('.thumbnail[aria-busy="false"] canvas').first().waitFor()
     await page.evaluate(async () => {
-      const { cacheRaster, cachedRaster } = await import("/src/runtime/pdf.ts")
+      const { cacheRaster, cachedRaster } = await import("/src/pdf.ts")
       const pdf = [...window.previewPDFs][0]
       const canvas = document.createElement("canvas")
       canvas.width = canvas.height = 32

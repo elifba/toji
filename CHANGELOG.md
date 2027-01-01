@@ -4,8 +4,12 @@
 
 ### Changed
 
+- Rename the CLI `imprint` command to `prepare`, the build flag `TOJI_IMPRINTER` to `TOJI_PREPARE`, and the producer
+  error code `imprinter-error` to `prepare-error`.
+- Replace `toji profiles input.pdf` with `toji describe input.pdf --profiles`.
+- Name PDFs without a Toji manifest "plain PDFs" in the specification and CLI diagnostics.
 - Load successive PNG previews faster in the browser by keeping the validated PDF open.
-- Build the native CLI and browser processor with Blood and GNU Make. The CLI can omit the SVG Imprinter.
+- Build the native CLI and browser processor with Blood and GNU Make. The CLI can omit the SVG producer.
 - Run `make test`, package WASM and generate browser Recipe cases without Ruby. The independent PDF comparison uses
   libqpdf. Use `make test-native` for the full native integration suite.
 - Use the Blood processor and Vein for CLI and browser PDF edits and Recipe operations. The reader rejects PDF arrays

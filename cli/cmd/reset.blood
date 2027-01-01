@@ -1,0 +1,23 @@
+namespace cli.cmd
+
+pub fn reset(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    cli.validate_args(args, ["--output"], ["--ids"])?
+    let has_ids = args.options.contains("--ids")
+    let ids = if has_ids {
+        cli.read_input(cli.option_bytes(args, "--ids")?, engine.REQUEST_LIMIT, mut cancel)?
+    } else {
+        std.bytes.Bytes.new()
+    }
+    let active = cli.open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    cli.check_cancel(mut cancel)?
+    let (pdf, next) = if has_ids {
+        active.style("{}", .Some(ids.view_of()), false)?
+    } else {
+        active.style("{}", .None, false)?
+    }
+    engine.Validated.release(move next)
+    cli.finish_changed(args, pdf.view_of(), mut cancel)?
+}

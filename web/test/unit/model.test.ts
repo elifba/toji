@@ -863,7 +863,7 @@ test("Filename entries reject raw control characters and normalize caller-select
 })
 
 test("Invalid style drafts and no-op resets leave modified unchanged", async () => {
-  const { applyStyleEdit, applyStyleReset, overridesChanged } = await import("../../src/state/styling.ts")
+  const { applyStyleEdit, applyStyleReset, overridesChanged } = await import("../../src/model/styling.ts")
   const entry: Entry = {
     parameter: {
       schema: { type: "number", minimum: 0.1, maximum: 1.0, title: "Width" },
@@ -910,7 +910,7 @@ test("Invalid style drafts and no-op resets leave modified unchanged", async () 
 })
 
 test("applyProfileChoice leaves modified unchanged when clearing an invalid draft for an active profile", async () => {
-  const { applyProfileChoice } = await import("../../src/state/styling.ts")
+  const { applyProfileChoice } = await import("../../src/model/styling.ts")
   const entry: Entry = {
     parameter: {
       schema: { type: "number", minimum: 0.1, maximum: 1.0, title: "Width" },

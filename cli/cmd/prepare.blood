@@ -1,0 +1,32 @@
+namespace cli.cmd
+
+pub fn prepare(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { cli.Renderer, std.os.Libc, std.sys.Signals, std.sys.Random } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    cli.validate_args(args, ["--declaration", "--output"], ["--width", "--height", "--dpi", "--preview"])?
+    let width: Option<f64> = if args.options.contains("--width") {
+        .Some(cli.parse_dimension("--width", cli.option_bytes(args, "--width")?)?)
+    } else { .None }
+    let height: Option<f64> = if args.options.contains("--height") {
+        .Some(cli.parse_dimension("--height", cli.option_bytes(args, "--height")?)?)
+    } else { .None }
+    let dpi = if args.options.contains("--dpi") {
+        cli.parse_dimension("--dpi", cli.option_bytes(args, "--dpi")?)?
+    } else { 96.0 }
+    let declaration = cli.read_input(cli.option_bytes(args, "--declaration")?, engine.REQUEST_LIMIT, mut cancel)?
+    let preview: Option<std.bytes.Bytes> = if args.options.contains("--preview") {
+        .Some(cli.read_input(cli.option_bytes(args, "--preview")?, engine.PDF_LIMIT, mut cancel)?)
+    } else { .None }
+    let svg = cli.read_input(args.input.view_of(), engine.PDF_LIMIT, mut cancel)?
+    cli.check_cancel(mut cancel)?
+    let (source, targets) = if preview is .Some(p) {
+        prepare.read_declaration(declaration.view_of(), .Some(p.view_of()))?
+    } else {
+        prepare.read_declaration(declaration.view_of(), .None)?
+    }
+    defer cli.Renderer.cleanup()
+    let artwork = cli.Renderer.render(svg.view_of(), targets.view_of(), width, height, dpi)?
+    let pdf = prepare.produce(move source, artwork.pdf.view_of(), artwork.layout.view_of())?
+    cli.install_output(cli.option_bytes(args, "--output")?, pdf.view_of(), [], mut cancel)?
+    cli.write_stdout("{\"ok\":true}\n")?
+}

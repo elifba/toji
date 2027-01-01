@@ -1496,7 +1496,7 @@ test(
 
       const sample = await readFile("demos/dolor.pdf")
       const retained = await page.evaluate(async (bytes) => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const processor = new Processor()
         const original = Uint8Array.from(bytes)
         const changes = { overrides: {}, reset: [], buffer: { input: "ordinary-page", pages: [0] } }

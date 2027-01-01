@@ -1,0 +1,97 @@
+namespace cli.cmd
+
+pub fn style(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    cli.validate_args(args, ["--output"], ["--overrides", "--profile", "--set"])?
+    let use_profile = args.options.contains("--profile")
+    if use_profile == args.options.contains("--overrides") {
+        fail cli.HostError { message: "Supply exactly one of --overrides and --profile." }
+    }
+    if args.options.contains("--set") && !use_profile {
+        fail cli.HostError { message: "--set requires --profile." }
+    }
+    if !use_profile {
+        let overrides = cli.read_input(cli.option_bytes(args, "--overrides")?, engine.REQUEST_LIMIT, mut cancel)?
+        let active = cli.open_validated(args.input.view_of(), mut cancel)?
+        defer engine.Validated.release(.Some(move active))
+        let (pdf, next) = active.style(overrides.view_of(), .Some("[]"), false)?
+        engine.Validated.release(move next)
+        cli.finish_changed(args, pdf.view_of(), mut cancel)?
+        return
+    }
+    let profile_id = std.text.from_utf8_slice(cli.option_bytes(args, "--profile")?) catch {
+        _ => fail cli.HostError { message: "Profile ID must be valid UTF-8." }
+    }
+    let set_filter: Option<str> = if args.options.contains("--set") {
+        .Some(std.text.from_utf8_slice(cli.option_bytes(args, "--set")?) catch {
+            _ => fail cli.HostError { message: "Set ID must be valid UTF-8." }
+        })
+    } else {
+        .None
+    }
+    let active = cli.open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    if !active.has_paint() {
+        fail engine.Error { code: "missing-contract", message: "PDF has no editable Toji paint." }
+    }
+    let sets_bytes = active.profile_sets()?
+    let doc = std.json.Doc.new()
+    doc.parse_bytes_into_with(sets_bytes.view_of(), std.json.ParseOptions { max_depth: engine.MAX_DEPTH, surrogates: .Reject }) catch {
+        std.json.Bad { .. } => fail engine.invalid("Invalid profile sets."),
+    }
+    let sets = doc.root()
+    let available = engine.array_writer()
+    let match_count = 0u64
+    let matched_overrides = ""
+    let matched_reset = ""
+    if sets.is_array() {
+        let sit = sets.elems()
+        while sit.next(sets) is .Some(set) {
+            let sid = match set.get("id") { .Some(v) => v.as_str() ?? "", .None => "" }
+            let ids_out = engine.array_writer()
+            if set.get("profiles") is .Some(choices) && choices.is_array() {
+                let cit = choices.elems()
+                while cit.next(choices) is .Some(choice) {
+                    let cid = match choice.get("id") { .Some(v) => v.as_str() ?? "", .None => "" }
+                    ids_out.str(cid)
+                    let set_ok = match set_filter {
+                        .Some(expected) => sid == expected,
+                        .None => true,
+                    }
+                    if cid == profile_id && set_ok {
+                        match_count += 1
+                        if match_count == 1 {
+                            if choice.get("overrides") is .Some(ov) {
+                                matched_overrides = engine.raw_json(ov)?
+                            }
+                            if set.get("parameters") is .Some(sp) {
+                                matched_reset = engine.raw_json(sp)?
+                            }
+                        }
+                    }
+                }
+            }
+            ids_out.end_array()
+            available.begin_object()
+            available.field_str("set", sid)
+            available.key("profiles")
+            let ids_raw = std.text.from_utf8_slice(ids_out.view_of()) catch { std.Malformed { .. } => "[]" }
+            available.raw(ids_raw) catch { std.json.Bad { .. } => fail engine.invalid("Invalid profile ID list.") }
+            available.end_object()
+        }
+    }
+    available.end_array()
+    if match_count != 1 {
+        let prefix = if match_count == 0 {
+            "Unknown profile selection. "
+        } else {
+            "Ambiguous profile ID. Use --set. "
+        }
+        let avail = std.text.from_utf8_slice(available.view_of()) catch { std.Malformed { .. } => "[]" }
+        fail cli.HostError { message: "${prefix}Available set and profile IDs: $avail" }
+    }
+    let (pdf, next) = active.style(matched_overrides, .Some(matched_reset), false)?
+    engine.Validated.release(move next)
+    cli.finish_changed(args, pdf.view_of(), mut cancel)?
+}

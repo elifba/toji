@@ -51,7 +51,7 @@ test("Sparse Output selections follow physical order through edits", async () =>
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { Output } = await import("/src/state/output.svelte.ts")
+      const { Output } = await import("/src/output.svelte.ts")
       const output = new Output(() => [])
       const pages = Array.from({ length: 10000 }, (_, index) => ({
         id: String(index),

@@ -2,10 +2,10 @@
 
 import assert from "node:assert/strict"
 import test from "node:test"
-import { cycleTabKey, requestedViewTab, stepPageIndex } from "../../src/dom/keyboard.ts"
+import { cycleTabKey, requestedViewTab, stepPageIndex } from "../../src/keyboard.ts"
 import type { Page } from "../../src/model/workspace.ts"
-import { buildMovePrefix, computeGridPreview, gridDisplacement, renumberedOutputPage } from "../../src/dom/placement.ts"
-import type { GridGeometry } from "../../src/dom/placement.ts"
+import { buildMovePrefix, computeGridPreview, gridDisplacement, renumberedOutputPage } from "../../src/placement.ts"
+import type { GridGeometry } from "../../src/placement.ts"
 
 const outputPage = (id: string, page: number): Page => ({ id, content: { source: "a", page } })
 

@@ -57,7 +57,7 @@ const manifest = {
         "../../src/probe/Geometry.svelte",
         "../../src/probe/measure.ts",
         "../../src/App.svelte",
-        "../../src/workspace/Grid.svelte",
+        "../../src/Grid.svelte",
         "../../src/css/frame.css",
         "../../src/css/grid.css",
         "../../src/css/cards.css",

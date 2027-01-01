@@ -6,7 +6,7 @@ updated: 2026-12-31
 
 # Toji library contract
 
-The library implements one Blood processor for native and WebAssembly hosts, plus a native SVG Imprinter. This document
+The library implements one Blood processor for native and WebAssembly hosts, plus a native SVG producer. This document
 owns operations, errors, resource limits, adapter ownership, Plans, Recipes, and SVG declarations. The
 [PDF contract](pdf.md) owns the embedded manifest, painting rules, and producer-independent file requirements. The
 [CLI](cli.md) owns filesystem access and output installation. The [web application](web.md) owns workspace state.
@@ -79,7 +79,7 @@ rebuilds the page array in extraction order and removes discarded page entries. 
 metadata, the manifest and its Associated File reference disappear. Restoring excluded pages requires the full Input,
 not the extraction result.
 
-Read, description, extraction, and composition accept ordinary PDFs under the same limits and encryption/signature
+Read, description, extraction, and composition accept plain PDFs under the same limits and encryption/signature
 restrictions. An invalid manifest is always an error. Style and reset require a prepared PDF and report
 `missing-contract` otherwise. The [CLI contract](cli.md#commands) defines verification.
 
@@ -241,8 +241,8 @@ instance IDs follow [Encoding and identifiers](pdf.md#encoding-and-identifiers).
 
 Every Input instance has a content reference. Every supplied Input serves an Input instance. Several Input instances can
 share an Input. Pages can repeat within and across Parts. Unknown fields, duplicate keys, bad versions, missing
-references, and invalid indexes fail. Ordinary Input instances require empty overrides. Prepared Input instances
-validate every supplied value against their Input's definitions.
+references, and invalid indexes fail. Plain Input instances require empty overrides. Prepared Input instances validate
+every supplied value against their Input's definitions.
 
 Input instance overrides replace complete saved state rather than applying a patch. Omitted overrides return to authored
 baselines. Mixed and unrepresentable baselines remain unassigned. Input instance changes never alter Inputs or other
@@ -599,7 +599,7 @@ bytes across processor or dependency versions. File naming, printing, sharing, a
 
 ## SVG declarations
 
-The native `imprint` function accepts SVG and a separate SVG declaration and returns a Document. Declarations require
+The native `prepare` function accepts SVG and a separate SVG declaration and returns a Document. Declarations require
 `targets` and `parameters`, with optional `groups`, `profileSets`, `publication`, and `page`. Publication identity and
 compatibility follow [Manifest fields](pdf.md#manifest-fields). `page` contains optional `name` and `tags` under the
 page metadata rules. At least one field must be present. The producer assigns these fields to its single emitted page
@@ -614,7 +614,7 @@ follow [Style profiles](pdf.md#style-profiles) and do not apply automatically du
 The producer captures baselines and applies authored `value` overrides before it attaches the supplied PNG. The image
 represents that final saved appearance. The producer validates the completed PDF, including its preview, before success.
 
-The Imprinter attaches the manifest and optional PNG before the single PDF write. A packaging failure stops the
+The SVG producer attaches the manifest and optional PNG before the single PDF write. A packaging failure stops the
 operation. The host installs the result only after validation.
 
 Declaration selectors support only `#id` and `#id > use.class`. Selector IDs/classes use `[A-Za-z_][A-Za-z0-9_-]*`. They
@@ -647,7 +647,7 @@ blocks, unterminated comments or strings, invalid escapes, and at-rules fail bef
 
 SVG input is limited to 128 MiB, 64 XML levels, and one million elements. Declarations are limited to 1 MiB. Captured
 manifest metadata uses the 16 MiB embedded-manifest limit. Decoded Form capture shares a 128 MiB budget. Producer errors
-use structured records and can add `imprinter-error` to processor error codes.
+use structured records and can add `prepare-error` to processor error codes.
 
 ## Glossary
 
@@ -669,7 +669,7 @@ terms.
 | Provenance      | Versioned record of page origins, Part and copy positions, and source mappings for parameter identities.                             |
 | Part            | Nonempty ordered sequence of content pages and Blanks with one copy count and front-alignment choice.                                |
 | Processor       | Library applying the PDF contract and contract-aware page operations independently of producers.                                     |
-| Imprinter       | Native source component creating Documents from SVG and separate declarations.                                                       |
+| SVG producer    | Native source component creating Documents from SVG and separate declarations.                                                       |
 | Selector        | Producer-side source selection, resolved before processor input.                                                                     |
 | Input instance  | One Input reference with complete independent overrides shared across retained occurrences.                                          |
 | SVG declaration | Separate producer JSON for targets, parameters, and optional presentation, profiles, publication identity, and page annotations.     |

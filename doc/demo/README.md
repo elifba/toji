@@ -1,28 +1,27 @@
 # Demo sources
 
-This directory retains optional production sources for Toji demos. Normal builds, tests, and runtime use the versioned
-outputs in [web/demos](../../web/demos/README.md). They never load this Makefile or require its producers. Remake a
-sample only on request. A source change alone does not refresh an application fixture.
+Optional production sources for the versioned fixtures in [web/demos](../../web/demos/README.md). Normal builds, tests,
+and runtime never load this Makefile or require its producers. Remake a sample only on request.
 
 ## Samples
 
-| Sample                   | Purpose                                                    | Output       |
-| ------------------------ | ---------------------------------------------------------- | ------------ |
-| [dolor](dolor/README.md) | Four editable Italic Strokes pages with a SAMPLE watermark | `dolor.pdf`  |
-| [minim](minim/README.md) | Guide and practice pages from dolor                        | `minim.pdf`  |
-| [culpa](culpa/README.md) | Two crosshatch pages, a distinct third Recipe Input        | `culpa.pdf`  |
-| [magna](magna/README.md) | Sixty repetitions of dolor, 240 pages                      | `magna.pdf`  |
-| [nulla](nulla/README.md) | Three-input practice session Recipe                        | `nulla.json` |
-| [lorem](lorem/README.md) | 42-page illustrated reading sample with nested contents    | `lorem.pdf`  |
-| [ipsum](ipsum/README.md) | 11-page illustrated reading sample with three chapters     | `ipsum.pdf`  |
+| Sample  | Output       | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dolor` | `dolor.pdf`  | Four A4 pages from Kata's Ital Winters 7.9 mm series (`COVER`, `ital-guid-79a4-wxgx`, `ital-cros-79a4-wxgf`, `ital-cros-79a4-wxgr`), title `Italic Strokes`. Ten Style objects, 39 parameters (Cover, Patterns, Guides, Margins, Watermark), profiles `generic`, `inkjet`, `generic+`, `inkjet+`, and a distressed SAMPLE stamp (`dolor.svg`/`dolor.json`, fixed outlines, editable fill color/opacity). Used by Single, Empty, Style tests, and derived samples. |
+| `minim` | `minim.pdf`  | Physical pages 2–4 of `dolor` (guide and both crosshatch pages), title `Guide sheets`, cover page 1. Retains editable paint, SAMPLE watermark, and XMP description. Seed: `minim.json`.                                                                                                                                                                                                                                                                           |
+| `culpa` | `culpa.pdf`  | Physical pages 3–4 of `dolor` (full and partial crosshatch sheets), title `Crossing strokes`, cover page 2. Distinct third Input for the Recipe demo. Seed: `culpa.json`.                                                                                                                                                                                                                                                                                         |
+| `magna` | `magna.pdf`  | 240 pages: sixty repetitions of `dolor` (`magna.json`). Installed as `web/demos/magna.json` and `.local/var/fixtures/magna.pdf` (never cached or bundled in production).                                                                                                                                                                                                                                                                                          |
+| `nulla` | `nulla.json` | Three-input Practice session Recipe binding `book` (`dolor`), `guides` (`minim`), and `crossings` (`culpa`), title `Practice session`, cover page 1. Seed: `nulla.json`. Covers generated with Poppler (max edge 512 px; retained snapshot uses original browser-rendered covers).                                                                                                                                                                                |
+| `lorem` | `lorem.pdf`  | 42-page A4 illustrated reading sample (`lorem.tex`, `lorem.png`), EB Garamond, linked contents, 40 outline entries (4 chapters, 12 sections, 24 subsections), metadata-only manifest naming page 1 `Cover`.                                                                                                                                                                                                                                                       |
+| `ipsum` | `ipsum.pdf`  | 11-page A4 illustrated reading sample (`ipsum.tex`, `ipsum.png`), EB Garamond, linked contents, 3 chapter outlines. Plain PDF without authored page names or editable paint.                                                                                                                                                                                                                                                                                      |
 
-Each sample uses its directory name for its primary sources and output. The practice PDFs retain their authored titles
-and rights metadata. The reading documents use lorem ipsum throughout, including titles, headings, and running heads.
-Their headings use a fixed selection of placeholder words. Remakes do not randomize them.
+Each sample keeps its primary sources and output named after its directory. Practice PDFs retain their authored titles
+and rights metadata. Reading documents use fixed lorem ipsum text and headings; `lorem/lorem.rb` disables runtime dates,
+normalizes trailer IDs with QPDF, and enforces outlines and the 2 MiB size budget.
 
 ## Explicit production
 
-Run from the Toji root. Use the existing Ruby bundle and a built native CLI:
+Run from the repository root with the Ruby bundle and a built native CLI:
 
 ```sh
 direnv exec . make -f doc/demo/Makefile help
@@ -30,48 +29,36 @@ direnv exec . make -f doc/demo/Makefile lorem ipsum
 direnv exec . make -f doc/demo/Makefile install
 ```
 
-The default task prints guidance without production. Named tasks remake only those samples. `install` copies completed
-outputs into the application fixtures without running producers. It leaves fixtures without a completed replacement
-unchanged. Review outputs before installation. If a Recipe Input changes, remake `nulla` before installing it.
-
-To explicitly remake the entire collection and then install it:
+To remake everything and install:
 
 ```sh
 direnv exec . make -f doc/demo/Makefile remake
 direnv exec . make -f doc/demo/Makefile install
 ```
 
-The `remake` task orders dolor, its derivatives, nulla, and the reading samples. Individual derivative tasks use a
-completed PDF under `.local/var/demo/` when available. Otherwise, they use the retained application fixture.
+`install` copies completed outputs from `.local/var/demo/<name>/` into `web/demos/` (and `magna.pdf` into
+`.local/var/fixtures/`) without running producers. ConTeXt intermediates stay under `.local/tmp/demo/`. Remake `nulla`
+whenever `dolor`, `minim`, or `culpa` changes, keeping logical IDs `book`, `guides`, and `crossings`.
 
-Completed outputs stay under `.local/var/demo/<name>/<name>.*`. ConTeXt intermediates stay under `.local/tmp/demo/`.
-Practice producers retain intermediate PDFs and independent appearance references under `.local/var/demo/`. The install
-task also copies `magna.json` into the fixtures and `magna.pdf` into `.local/var/fixtures/` for native geometry
-collection. No large PDF enters the production assets or offline cache.
+Before replacing `dolor`, compare profile edits, protected content, reset, and watermark outlines against the
+independent references under `.local/` beside the output at 150 and 300 DPI.
 
 ## Optional tools
 
-- Reading samples: ConTeXt LMTX with EB Garamond, QPDF, and `toji` for lorem's metadata-only manifest.
-- For the practice samples and Recipe, set `KATA` to a Ruby Kata checkout with its locked bundle, `lib/kata.rb` and
-  `test/support/profiles.rb`. The default path is `../kata`. A TypeScript checkout cannot run these producers. The
-  `dolor` task requires Onyx to run `toji imprint`.
-- Recipe covers: Poppler's `pdftoppm`.
-- Magna: `toji` and QPDF. It needs no renderer when the retained dolor PDF is available.
+- Reading samples: ConTeXt LMTX (`2026.07.06 13:29`, LuaMetaTeX `2.11.09`) with EB Garamond, QPDF, and `toji` for
+  `lorem`'s metadata-only manifest.
+- Practice samples and Recipe: Ruby Kata checkout (`KATA`, default `../kata`) with locked bundle, `lib/kata.rb`, and
+  `test/support/profiles.rb` (a TypeScript checkout cannot run these). `dolor` requires Onyx to run `toji prepare`.
+- Recipe covers: Poppler `pdftoppm`.
+- `magna`: `toji` and QPDF.
 
-`TOJI_CLI` selects a different native executable. No task installs tools or updates dependencies. The reading samples
-were rendered with ConTeXt `2026.07.06 13:29` and LuaMetaTeX `2.11.09`. The reading sample producer removes the optional
-creation and modification dates from the PDF Info dictionary.
+`TOJI_CLI` selects another native executable. Reading producers remove optional Info creation and modification dates.
 
 ## Review and rights
 
-The practice snapshots retain Kata's source drawings and rights information. Keep that information in derivative
-outputs. Renderer revisions can change appearance and PDF bytes.
+Practice snapshots retain Kata's source drawings and rights information. Keep the supplied cover PNGs unchanged:
+`lorem.png` shows _Biblia Pauperum_ (Joseph Cundall, _A Brief History of Wood-engraving_, 1895); `ipsum.png` shows a
+historical woodcut with a figure in a tree. New reading layout and placeholder-text sources are CC0-1.0.
 
-The owner supplied both cover PNGs. Lorem's scan shows _Biblia Pauperum_, reproduced in Joseph Cundall's _A Brief
-History of Wood-engraving_ (1895). Ipsum's scan shows a historical woodcut with a figure in a tree. Keep the supplied
-images unchanged. This collection grants no additional rights to supplied artwork or Kata material. New reading layout
-and placeholder-text sources are CC0-1.0.
-
-After a remake, make sure that page counts, outlines, contents links, metadata, and the demo size budgets remain
-correct. Render covers, contents, chapter openings, continuation pages, and final pages with Poppler for visual review.
-After installation, run asset publication, demo startup, offline, and Recipe browser checks.
+After a remake, verify page counts, outlines, contents links, metadata, size budgets, and Poppler renders. Then run
+asset publication, demo startup, offline, and Recipe browser checks.

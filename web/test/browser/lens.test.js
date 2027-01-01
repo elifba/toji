@@ -14,7 +14,7 @@ const harness = {
     id === "/lens-fixture.js"
       ? `import { flushSync, mount, unmount } from "svelte";
          import { fromStore, writable } from "svelte/store";
-         import Lens from "/src/workspace/Lens.svelte";
+         import Lens from "/src/Lens.svelte";
          window.mountLens = (props) => {
            const rendering = fromStore(writable(props.rendering));
            const instance = mount(Lens, { target: document.getElementById("app"), props: {
@@ -117,7 +117,7 @@ test("Lens retains a stationary hover through raster refresh and respects dismis
     try {
       const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
       await fixture(page, server.resolvedUrls.local[0])
-      await page.evaluate(async () => (await import("/src/runtime/pdf.ts")).loadRenderer())
+      await page.evaluate(async () => (await import("/src/pdf.ts")).loadRenderer())
       await page.clock.install()
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
       const source = page.locator("#lens-source")
@@ -385,7 +385,7 @@ test(
     try {
       const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
       await fixture(page, server.resolvedUrls.local[0])
-      await page.evaluate(async () => (await import("/src/runtime/pdf.ts")).loadRenderer())
+      await page.evaluate(async () => (await import("/src/pdf.ts")).loadRenderer())
       await page.clock.install()
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
       await page.locator("#lens-source").hover()

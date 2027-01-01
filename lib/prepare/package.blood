@@ -1,0 +1,6 @@
+Package {
+    name: "prepare"
+    src: "."
+    caps: []
+    deps: [Dep { name: "x.pdf" }, Dep { name: "engine" }]
+}

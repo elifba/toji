@@ -436,3 +436,26 @@ pub fn install_output(
         cleaned = true
     }
 }
+
+pub fn finish_changed(
+    args: Args, pdf: [u8], mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError } {
+    install_output(option_bytes(args, "--output")?, pdf, [], mut cancel)?
+    write_stdout("{\"ok\":true}\n")?
+}
+
+pub fn open_validated(
+    path: [u8], mut cancel: Cancel,
+) -> engine.Validated needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    let bytes = read_input(path, engine.PDF_LIMIT, mut cancel)?
+    check_cancel(mut cancel)?
+    let doc = engine.open_pdf(bytes.view_of())?
+    let active = engine.Validated.inspect(move doc, false)?
+    check_cancel(mut cancel) catch {
+        e => {
+            engine.Validated.release(.Some(move active))
+            fail e
+        }
+    }
+    move active
+}

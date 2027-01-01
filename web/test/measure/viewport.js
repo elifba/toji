@@ -42,7 +42,7 @@ const manifest = {
         "../support/quality.ts",
         "./viewport.js",
         "./dim.json",
-        "../../src/workspace/Grid.svelte",
+        "../../src/Grid.svelte",
         "../../src/css/frame.css",
         "../../src/css/main.css",
         "../../src/css/grid.css",

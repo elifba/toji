@@ -1,6 +1,0 @@
-Package {
-    name: "imprint"
-    src: "."
-    caps: []
-    deps: [Dep { name: "x.pdf" }, Dep { name: "engine" }]
-}

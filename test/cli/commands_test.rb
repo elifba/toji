@@ -27,7 +27,7 @@ module Toji
       @prepared = @directory.join("prepared.pdf")
       assert_equal(
         {"ok" => true},
-        JSON.parse(command("imprint", @source, "--declaration", @declaration, "--output", @prepared).stdout)
+        JSON.parse(command("prepare", @source, "--declaration", @declaration, "--output", @prepared).stdout)
       )
       @request = @directory.join("request.json")
       @request.write("{}")
@@ -51,13 +51,13 @@ module Toji
     def test_global_help_needs_no_input
       result = command("--help")
       assert_empty(result.stderr)
-      %w[Usage: describe style apply resolve imprint --version --declaration --jsonl].each { |word|
+      %w[Usage: describe style apply resolve prepare --version --declaration --jsonl --profiles].each { |word|
         assert_includes(result.stdout, word)
       }
     end
 
     def test_stdout_failures_return_host_errors
-      [["--version"], ["describe", @prepared], ["profiles", @prepared], ["verify", @prepared], ["verify", @source]].each do |
+      [["--version"], ["describe", @prepared], ["describe", @prepared, "--profiles"], ["verify", @prepared], ["verify", @source]].each do |
           arguments
         |
         IO.pipe do |reader, writer|
@@ -80,8 +80,8 @@ module Toji
         ["describe", @prepared, "--extra", "x"],
         ["describe", @prepared, "--extra"],
         ["describe", @prepared, "--jsonl"],
-        ["imprint", @source, "--declaration", @declaration, "--output", "-"],
-        ["imprint", "-", "--declaration", "-", "--output", @prepared],
+        ["prepare", @source, "--declaration", @declaration, "--output", "-"],
+        ["prepare", "-", "--declaration", "-", "--output", @prepared],
         ["describe", @prepared, "--extra", "x", "--extra", "y"]
       ].each do |arguments|
         result = command(*arguments, status: 2)
@@ -108,7 +108,7 @@ module Toji
     def test_invalid_dimensions_are_argument_errors
       %w[--width --height --dpi].product([*%w[0 -1 nan inf 1e309 12px], ""]).each do |option, value|
         failure = command(
-          "imprint",
+          "prepare",
           @source,
           "--declaration",
           @declaration,
@@ -271,7 +271,7 @@ module Toji
 
     def test_stdin_matches_file_input_and_preserves_output
       destination = @directory.join("stdin.pdf")
-      command("imprint", "-", "--declaration", @declaration, "--output", destination, input: @source.binread)
+      command("prepare", "-", "--declaration", @declaration, "--output", destination, input: @source.binread)
       assert_equal(command("describe", @prepared).stdout, command("describe", destination).stdout)
       command("style", "-", "--overrides", @request, "--output", @protected, input: @prepared.binread, status: 2)
       assert_equal("protected", @protected.binread)
@@ -288,8 +288,8 @@ module Toji
     def test_profiles_list_authored_sets_without_changing_input
       prepared, sets = prepare_profiles
       before = prepared.binread
-      assert_equal(sets, JSON.parse(command("profiles", prepared).stdout))
-      assert_equal(sets, JSON.parse(command("profiles", "-", input: before).stdout))
+      assert_equal(sets, JSON.parse(command("describe", prepared, "--profiles").stdout))
+      assert_equal(sets, JSON.parse(command("describe", "-", "--profiles", input: before).stdout))
       description = JSON.parse(command("describe", prepared).stdout)
       assert_equal(
         "Controls outline thickness.",
@@ -301,14 +301,14 @@ module Toji
       )
       assert_equal("Controls shared by both targets.", description["groups"][0]["details"])
       assert_equal(before, prepared.binread)
-      assert_equal([], JSON.parse(command("profiles", @prepared).stdout))
-      ordinary = @directory.join("ordinary.pdf")
+      assert_equal([], JSON.parse(command("describe", @prepared, "--profiles").stdout))
+      plain = @directory.join("plain.pdf")
       document = HexaPDF::Document.new
       document.pages.add
-      document.write(ordinary.to_s)
-      assert_equal([], JSON.parse(command("profiles", ordinary).stdout))
-      output = @directory.join("ordinary-styled.pdf")
-      failure = command("style", ordinary, "--profile", "inkjet", "--output", output, status: 1)
+      document.write(plain.to_s)
+      assert_equal([], JSON.parse(command("describe", plain, "--profiles").stdout))
+      output = @directory.join("plain-styled.pdf")
+      failure = command("style", plain, "--profile", "inkjet", "--output", output, status: 1)
       assert_equal("missing-contract", JSON.parse(failure.stderr)["code"])
       refute_path_exists(output)
     end
@@ -336,7 +336,7 @@ module Toji
       command("style", paths["original"], "--set", "view", "--profile", "generic", "--output", paths["restored"])
       paths.each_value do |path|
         assert(JSON.parse(command("verify", path).stdout)["valid"])
-        assert_equal(sets, JSON.parse(command("profiles", path).stdout))
+        assert_equal(sets, JSON.parse(command("describe", path, "--profiles").stdout))
         result = Toji.capture("qpdf", "--check", path)
         assert(result.status.success?, result.stderr)
         assert_equal(Toji::Preservation.read(prepared), Toji::Preservation.read(path))
@@ -412,7 +412,7 @@ module Toji
       manifest["profileSets"][0]["profiles"][0]["overrides"] = {"opacity" => 0.5}
       attachment.stream = JSON.generate(manifest)
       document.write(invalid.to_s)
-      [["profiles", invalid], ["style", invalid, "--profile", "inkjet", "--output", @protected]].each do |arguments|
+      [["describe", invalid, "--profiles"], ["style", invalid, "--profile", "inkjet", "--output", @protected]].each do |arguments|
         failure = command(*arguments, status: 1)
         assert_empty(failure.stdout)
         assert_equal("invalid-contract", JSON.parse(failure.stderr)["code"])
@@ -544,7 +544,7 @@ module Toji
         )
       )
       prepared = directory.join("prepared.pdf")
-      command("imprint", source, "--declaration", declaration, "--output", prepared)
+      command("prepare", source, "--declaration", declaration, "--output", prepared)
       [prepared, JSON.parse(JSON.generate(sets))]
     end
 
@@ -553,7 +553,7 @@ module Toji
       [
         ["style", @prepared, ["--overrides", @request]],
         ["style", profiled, ["--profile", "inkjet"]],
-        ["imprint", @source, ["--declaration", @declaration]]
+        ["prepare", @source, ["--declaration", @declaration]]
       ]
     end
 

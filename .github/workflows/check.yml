@@ -81,8 +81,7 @@ jobs:
           path: .local/var/cache/ccache
           key:
             ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ hashFiles('Makefile',
-            'cli/svg/entry.cpp', 'lib/native/**', 'lib/svg/**', 'test/preserve/contents.cpp',
-            '.github/workflows/check.yml') }}
+            'cli/cpp/entry.cpp', 'lib/cpp/**', 'test/preserve/contents.cpp', '.github/workflows/check.yml') }}
           restore-keys: |
             ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-
             ${{ inputs.preset == 'native' && format('ccache-{0}-{1}-web-', runner.os, runner.arch) || '' }}
@@ -112,9 +111,9 @@ jobs:
         run: |
           make -j4 test-native
           make test-wasm
-      - name: Build and check core CLI without Imprinter
+      - name: Build and check plain CLI without SVG preparation
         if: inputs.preset == 'native'
-        run: make TOJI_IMPRINTER=OFF -j4 test-native
+        run: make TOJI_PREPARE=OFF -j4 test-native
       - name: Report compiler cache use
         run: ccache --show-stats
       - name: Upload WASM package

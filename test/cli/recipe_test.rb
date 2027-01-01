@@ -128,7 +128,7 @@ module Toji
       named = @directory.join("named.pdf")
       declaration = {"targets" => {}, "parameters" => {}, "page" => {"name" => "01"}}
       command(
-        "imprint",
+        "prepare",
         @directory.join("book.svg"),
         "--declaration",
         write("named.json", declaration),
@@ -483,7 +483,7 @@ module Toji
       [0, -1, 1.5, 9007199254740992, "1", false, nil].each do |compat|
         declaration["publication"]["compat"] = compat
         failure = command(
-          "imprint",
+          "prepare",
           @directory.join("published.svg"),
           "--declaration",
           write("invalid.json", declaration),
@@ -842,7 +842,7 @@ module Toji
       }
       declaration["publication"] = publication if publication
       pdf = @directory.join("#{name}.pdf")
-      command("imprint", svg, "--declaration", write("#{name}.json", declaration), "--output", pdf)
+      command("prepare", svg, "--declaration", write("#{name}.json", declaration), "--output", pdf)
       pdf
     end
 

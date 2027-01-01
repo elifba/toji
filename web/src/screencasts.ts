@@ -2,8 +2,8 @@
 
 import catalog from "../public/help/catalog.json"
 import { mount } from "svelte"
-import Icon from "./ui/Icon.svelte"
-import Logo from "./ui/Logo.svelte"
+import Icon from "./Icon.svelte"
+import Logo from "./Logo.svelte"
 import { Theme, moveTab } from "@elifba/alef/ui"
 import "./css/shell.css"
 import "./css/screencasts.css"

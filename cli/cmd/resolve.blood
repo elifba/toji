@@ -1,0 +1,10 @@
+namespace cli.cmd
+
+pub fn resolve(
+    args: cli.Args, mut cancel: cli.Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { cli.CancelError, cli.HostError, cli.StdoutError, engine.Error } {
+    let bound: Vec<engine.Bound> = []
+    defer engine.release_bound(move bound)
+    let state = cli.resolve_recipe(args, false, mut bound, mut cancel)?
+    cli.emit_recipe_result("resolve", state.resolved.plan.view_of(), state.jsonl)?
+}

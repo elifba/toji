@@ -23,9 +23,9 @@ This document defines the version 1 Toji file contract: editable paint, page met
 A prepared PDF carries editable painting choices, their original baselines, and saved overrides. Toji can change its
 declared colors, line widths, opacity, or visibility while keeping text, layout, and path geometry fixed. The PDF
 remains editable and resettable without its drawing source or producer. Ordinary viewers render its saved appearance.
-Ordinary PDFs support page composition but have no Toji Style controls.
+Plain PDFs support page composition but have no Toji Style controls.
 
-Page names, tags, and thumbnail images are optional page metadata. They can accompany ordinary or prepared PDFs. Page
+Page names, tags, and thumbnail images are optional page metadata. They can accompany plain or prepared PDFs. Page
 metadata does not create Style controls or change the printed page.
 
 ## The styling boundary
@@ -219,7 +219,7 @@ Every target has at least one parameter binding. Every baseline has at least one
 follow their full rules whenever present.
 
 The four paint maps are nonempty together or empty together. Empty paint maps require at least one page metadata field.
-Such a document has no editable paint and remains ordinary for Style operations. The manifest still carries its page
+Such a document has no editable paint and remains plain for Style operations. The manifest still carries its page
 metadata. Empty paint maps also require omission of `recordSets`, `groups`, and `profileSets`.
 
 Bindings contain resolved PDF regions, never source selectors or CSS. Page labels remain separate from parameter and
@@ -765,7 +765,7 @@ workspace terms.
 | Binding                  | One parameter's connection to one property on eligible records in declared targets.                              |
 | Effective style          | Paint state after baseline, overrides, and display combine. Hidden targets retain selected values.               |
 | Publication              | Producer-declared logical document identity and integer compatibility veto.                                      |
-| Toji                     | Project that includes the file contract, processor, reference Imprinter, CLI, WASM adapter, and web app.         |
+| Toji                     | Project that includes the file contract, processor, reference SVG producer, CLI, WASM adapter, and web app.      |
 | Manifest                 | Embedded declaration of the ordered page array, optional page metadata, and any editable paint and presentation. |
 | Locator                  | Ordered Form invocation path and paint marker resolving one record in a page region.                             |
 | Marker                   | Local empty PDF property resource identifying one balanced Figure sequence.                                      |
@@ -782,6 +782,7 @@ workspace terms.
 | Semantic key             | Producer-declared stable parameter meaning within a Style family, independent of document-local IDs.             |
 | Style family             | Authored compatibility namespace for profile names and parameter semantic keys.                                  |
 | Path geometry            | Path operators and coordinates, preserved by styling.                                                            |
+| Plain PDF                | PDF without a Toji manifest; supports page operations and composition without Style controls.                    |
 | Prepared PDF             | Materialized editable geometry, valid manifest, resolved bindings, and immutable baselines in one PDF.           |
 | Preview image            | Producer-supplied PNG representing the saved page at thumbnail size.                                             |
 | Presentation group       | Ordered parameter references with title/description, without style identity or assignment scope.                 |

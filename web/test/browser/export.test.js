@@ -120,7 +120,7 @@ test(
       )
       assert.equal(Buffer.from(bytes).subarray(0, 5).toString(), "%PDF-")
       const description = await page.evaluate(async (buffer) => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const processor = new Processor()
         try {
           return (await processor.run(new Uint8Array(buffer), 1)).description
@@ -772,7 +772,7 @@ test("Print receives the generated Output PDF and its selected filename", { time
       assert.equal(saved.suggestedFilename(), "Practice.pdf")
       assert.ok((await readFile(await saved.path())).equals(Buffer.from(bytes)), "Downloaded bytes match the print PDF")
       const description = await page.evaluate(async (buffer) => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const processor = new Processor()
         try {
           return (await processor.run(new Uint8Array(buffer), 1)).description
@@ -1123,7 +1123,7 @@ test(
             const download = await pending
             const saved = await page.evaluate(
               async (bytes) => {
-                const { openPDF } = await import("/src/runtime/pdf.ts")
+                const { openPDF } = await import("/src/pdf.ts")
                 const task = await openPDF(new Uint8Array(bytes))
                 try {
                   const pdf = await task.promise

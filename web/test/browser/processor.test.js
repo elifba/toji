@@ -29,8 +29,8 @@ test(
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(
         async (bytes) => {
-          const { Processor } = await import("/src/runtime/processor.ts")
-          const { openPDF, metadata, cover } = await import("/src/runtime/pdf.ts")
+          const { Processor } = await import("/src/processor.ts")
+          const { openPDF, metadata, cover } = await import("/src/pdf.ts")
           const processor = new Processor()
           let task
           try {
@@ -129,7 +129,7 @@ test(
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(
         async (malformed) => {
-          const { Processor } = await import("/src/runtime/processor.ts")
+          const { Processor } = await import("/src/processor.ts")
           const processor = new Processor()
           try {
             let failure
@@ -203,7 +203,7 @@ test("Processor failures remain recoverable in Chromium and WebKit", { timeout: 
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(
         async (buffer) => {
-          const { Processor } = await import("/src/runtime/processor.ts")
+          const { Processor } = await import("/src/processor.ts")
           const processor = new Processor()
           const bytes = Uint8Array.from(buffer)
           try {
@@ -323,7 +323,7 @@ test("Processor workers pin their module and recover from failed document cleanu
     })
     await page.goto(server.resolvedUrls.local[0])
     const results = await page.evaluate(async () => {
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { Processor } = await import("/src/processor.ts")
       const replies = []
       for (const [flag, path, preview] of [
         [0, "processor.mjs"],
@@ -395,7 +395,7 @@ test("Processors bound idle runtimes and reuse immutable page buffers across ret
     )
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { Processor } = await import("/src/processor.ts")
       const bytes = new Uint8Array(await (await fetch("/sample.pdf")).arrayBuffer())
       const original = bytes.slice()
       const processors = Array.from({ length: 8 }, () => new Processor())
@@ -474,7 +474,7 @@ test("Style updates combine resets with overrides and preserve their immutable I
     )
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { Processor } = await import("/src/processor.ts")
       const processor = new Processor()
       const bytes = new Uint8Array(await (await fetch("/sample.pdf")).arrayBuffer())
       try {
@@ -562,7 +562,7 @@ test("Style and extraction reuse stay with the original Input", async () => {
     )
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { Processor } = await import("/src/processor.ts")
       const processor = new Processor()
       try {
         const small = new Uint8Array(await (await fetch("/small.pdf")).arrayBuffer())
@@ -601,7 +601,7 @@ test("Composition reuse preserves bytes, Provenance, and exact Input bindings", 
     )
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { Processor } = await import("/src/processor.ts")
       const processor = new Processor()
       const bytes = new Uint8Array(await (await fetch("/sample.pdf")).arrayBuffer())
       const request = {
@@ -701,7 +701,7 @@ test(
       )
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async (pageCount) => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const processor = new Processor()
         const input = new Uint8Array(await (await fetch("/previews.pdf")).arrayBuffer())
         const otherInput = new Uint8Array(await (await fetch("/replacement.pdf")).arrayBuffer())
@@ -788,7 +788,7 @@ test("Processor recovers from uncaught worker error and messageerror events", { 
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(
       async (bytes) => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const processor = new Processor()
         const input = new Uint8Array(bytes)
         try {
@@ -844,7 +844,7 @@ test(
       await page.route("**/sample.pdf", (route) => route.fulfill({ contentType: "application/pdf", body }))
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async () => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const bytes = new Uint8Array(await (await fetch("/sample.pdf")).arrayBuffer())
         const processor = new Processor()
         const peer = new Processor()
@@ -916,7 +916,7 @@ test(
       const page = await browser.newPage()
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async () => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const bytes = new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer())
         const processor = new Processor()
         try {
@@ -1099,7 +1099,7 @@ test(
       })
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async () => {
-        const { Processor } = await import("/src/runtime/processor.ts")
+        const { Processor } = await import("/src/processor.ts")
         const processor = new Processor()
         try {
           let errCode = ""

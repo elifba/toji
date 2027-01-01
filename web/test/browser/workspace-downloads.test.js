@@ -176,8 +176,8 @@ test(
         const styled = await download()
         const inspect = async (buffer) =>
           page.evaluate(async (bytes) => {
-            const { openPDF } = await import("/src/runtime/pdf.ts")
-            const { Processor } = await import("/src/runtime/processor.ts")
+            const { openPDF } = await import("/src/pdf.ts")
+            const { Processor } = await import("/src/processor.ts")
             const task = await openPDF(Uint8Array.from(bytes)),
               processor = new Processor()
             try {
@@ -280,7 +280,7 @@ test("Download reuses completed full-document styles and invalidates changed Out
     await download()
     assert.equal(await page.evaluate(() => window.processingRequests), before + 1, "Changed page order is composed")
     const descriptions = await page.evaluate(async (files) => {
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { Processor } = await import("/src/processor.ts")
       const processor = new Processor()
       try {
         const results = []
@@ -334,7 +334,7 @@ test("Cancelling a paused batch inspection releases the next Source", { timeout:
     }
     await tab(input, "Style")
     await page.evaluate(async () => {
-      const { openPDF } = await import("/src/runtime/pdf.ts")
+      const { openPDF } = await import("/src/pdf.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const pdf = await task.promise
       const prototype = Object.getPrototypeOf(await pdf.getPage(1))
@@ -727,7 +727,7 @@ test("Opening, editing, and Download preserve arranged pages and accepted styles
     const download = await pending,
       bytes = await readFile(await download.path())
     const inspected = await page.evaluate(async (raw) => {
-      const { Processor } = await import("/src/runtime/processor.ts")
+      const { Processor } = await import("/src/processor.ts")
       const worker = new Processor()
       try {
         return (await worker.run(Uint8Array.from(raw), 1)).description

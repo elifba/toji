@@ -10,9 +10,9 @@ ready offline, you can compose PDFs without a network connection.
 
 ## Components
 
-- [Toji](web/README.md) is a local PDF composer that runs in the browser.
-- [`toji`](cli/README.md) provides PDF and Recipe commands for scripts.
-- [Library](lib/README.md) contains the shared PDF processor and native SVG Imprinter.
+- [Web app](web/README.md) — local PDF composer that runs in the browser.
+- [`toji` CLI](cli/README.md) — PDF and Recipe commands for scripts.
+- [Library](lib/README.md) — shared Blood PDF processor, WASM adapter, and C++ SVG producer.
 
 The [project specification](doc/spec.md) explains design decisions and links to each detailed contract.
 
@@ -25,7 +25,7 @@ The [demo catalog](web/demos/README.md) lists the PDFs and Recipes that ship wit
 
 ## Build and checks
 
-See the [build instructions](cli/README.md#build-from-source) to build `toji`. For development builds and tests, see
-[AGENTS.md](AGENTS.md#build-and-validation) and the [test guide](doc/test.md).
+See the [CLI build instructions](cli/README.md#build) to build `toji`, [AGENTS.md](AGENTS.md#build-and-validation) for
+development workflows, and the [test guide](doc/test.md) for browser and evidence setup.
 
 Toji uses the [GNU GPL version 3 only](LICENSE) license (`GPL-3.0-only`).

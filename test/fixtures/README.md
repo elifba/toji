@@ -1,7 +1,8 @@
 # Recipe Input cases
 
-Use Node.js, QPDF and the native Imprinter to generate the shared CLI, WASM and web examples. Generated files stay under
-`.local/var/fixtures/recipe/`. Complete the [web setup](../../web/README.md#development) before you start Vite.
+Use Node.js, QPDF and the native SVG producer (`toji prepare`) to generate the shared CLI, WASM and web examples.
+Generated files stay under `.local/var/fixtures/recipe/`. Complete the [web setup](../../web/README.md#development)
+before you start Vite.
 
 ```sh
 make fixtures-recipe

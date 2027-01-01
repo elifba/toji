@@ -1,0 +1,26 @@
+namespace cli.cmd
+
+pub fn version() needs { cli.Renderer, std.os.Libc } fails { cli.StdoutError } {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("version", cli.VERSION)
+    out.field_u64("contract", 1)
+    out.field_str("blood", cli.BLOOD_VERSION)
+    out.field_str("veinSha256", cli.VEIN_SHA256)
+    if cli.Renderer.versions() is .Some(extra) {
+        let doc = std.json.Doc.new()
+        if (try doc.parse_bytes_into_with(extra, std.json.ParseOptions { max_depth: 4, surrogates: .Reject })) is .Ok(_) {
+            let root = doc.root()
+            if root.is_object() {
+                let it = root.fields()
+                while it.next(root) is .Some(field) {
+                    out.key(field.key_str())
+                    let raw = std.text.from_utf8_slice(field.value.raw_bytes()) catch { std.Malformed { .. } => continue }
+                    out.raw(raw) catch { std.json.Bad { .. } => continue }
+                }
+            }
+        }
+    }
+    out.end_object()
+    cli.write_json_line(out.view_of())?
+}

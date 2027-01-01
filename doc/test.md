@@ -523,3 +523,17 @@ and rejected candidates, and representative native screenshots. Make sure that r
 disposable build products and videos only after their required exports are retained. Add a separate capture or follow-up
 record instead of replacing historical results. These artifacts document measured environments, not universal
 physical-device certification.
+
+## Local Alef UI testing
+
+The web lockfile pins the GitHub Alef release archive. For local UI work, run `npm run setup` in the adjacent Alef
+checkout once and after its dependencies change. After each UI change, stop Vite and run from the Toji root:
+
+```sh
+npm --prefix ../alef run build
+npm --prefix .local/var/js install --offline --no-save ../alef/.local/var/js/elifba-alef-0.6.0.tgz
+npm run dev -- --force
+```
+
+This installs the local archive without changing the release pin. Run `make setup-web` to restore the locked
+dependencies.

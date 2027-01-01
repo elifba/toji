@@ -1,6 +1,6 @@
 namespace cli
 
-priv fn emit_checks(
+pub fn emit_checks(
     report: [u8], mode: CheckMode,
 ) needs { std.os.Libc } fails { StdoutError } {
     for line in format_recipe_checks(report, mode) {
@@ -78,10 +78,16 @@ priv fn read_recipe_input(
     }
 }
 
-pub fn run_recipe(
-    args: Args, operation: str, mut cancel: Cancel,
-) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
-    if operation != "resolve" {
+pub struct ResolvedRecipe {
+    pub resolved: engine.Resolution,
+    pub inputs: Vec<engine.Input>,
+    pub jsonl: bool,
+}
+
+pub fn resolve_recipe(
+    args: Args, with_output: bool, mut bound: Vec<engine.Bound>, mut cancel: Cancel,
+) -> ResolvedRecipe needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, StdoutError, engine.Error } {
+    if with_output {
         validate_args(args, ["--output"], ["--root", "--inputs", "--force", "--verbose", "--jsonl"])?
     } else {
         validate_args(args, [], ["--root", "--inputs", "--force", "--verbose", "--jsonl"])?
@@ -144,8 +150,6 @@ pub fn run_recipe(
         inputs.push(engine.Input { id: move id, bytes: move bytes })
     }
     check_cancel(mut cancel)?
-    let bound: Vec<engine.Bound> = []
-    defer engine.release_bound(move bound)
     let force = args.options.contains("--force")
     let resolved = engine.resolve_bound(recipe_bytes.view_of(), inputs.view_of(), force, mut bound)?
     check_cancel(mut cancel)?
@@ -153,16 +157,12 @@ pub fn run_recipe(
     let verbose = args.options.contains("--verbose")
     let check_mode = if jsonl { CheckMode.Jsonl } else if verbose { CheckMode.Verbose } else { CheckMode.ReviewOnly }
     emit_checks(resolved.checks.view_of(), check_mode)?
-    let result_bytes = if operation == "resolve" {
-        resolved.plan
-    } else if operation == "align" {
-        install_output(option_bytes(args, "--output")?, resolved.aligned.view_of(), "\n", mut cancel)?
-        std.bytes.Bytes.from_vec(std.bytes.of_str("{\"ok\":true}"))
-    } else {
-        let artifact = engine.compose_bound(resolved.plan.view_of(), inputs.view_of(), bound.view_of())?
-        install_output(option_bytes(args, "--output")?, artifact.document.view_of(), [], mut cancel)?
-        artifact.provenance
-    }
+    ResolvedRecipe { resolved: move resolved, inputs: move inputs, jsonl }
+}
+
+pub fn emit_recipe_result(
+    operation: str, result_bytes: [u8], jsonl: bool,
+) needs { std.os.Libc } fails { StdoutError, engine.Error } {
     if jsonl {
         let prefix = "{\"type\":\"result\",\"operation\":${quote_str(operation)},\"result\":"
         if result_bytes.len() > PIPELINE_LIMIT - prefix.len() - 1 {
@@ -170,10 +170,10 @@ pub fn run_recipe(
         }
         let line = std.bytes.Bytes.with_capacity(prefix.len() + result_bytes.len() + 1)
         line.push_str(prefix)
-        line.push_bytes(result_bytes.view_of())
+        line.push_bytes(result_bytes)
         line.push_byte('}')
         write_json_line(line.view_of())?
     } else {
-        write_json_line(result_bytes.view_of())?
+        write_json_line(result_bytes)?
     }
 }

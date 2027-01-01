@@ -1518,7 +1518,7 @@ test("Edited Padding retains its dimensions and page order in the downloaded PDF
     assert.equal(await download.failure(), null)
     const result = await page.evaluate(
       async ({ inputBytes, downloaded }) => {
-        const { openPDF, loadRenderer } = await import("/src/runtime/pdf.ts")
+        const { openPDF, loadRenderer } = await import("/src/pdf.ts")
         const { AnnotationMode } = await loadRenderer()
         const tasks = await Promise.all([openPDF(Uint8Array.from(inputBytes)), openPDF(Uint8Array.from(downloaded))])
         try {

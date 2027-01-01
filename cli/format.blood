@@ -1,7 +1,7 @@
 namespace cli
 
-priv const PIPELINE_LIMIT: u64 = 512 * 1024 * 1024
-priv const RECIPE_LIMIT: u64 = engine.MANIFEST_LIMIT
+pub const PIPELINE_LIMIT: u64 = 512 * 1024 * 1024
+pub const RECIPE_LIMIT: u64 = engine.MANIFEST_LIMIT
 
 priv fn push_hex4(mut out: std.bytes.Bytes, cp: u32) {
     let digits = "0123456789abcdef"
@@ -178,7 +178,18 @@ pub fn compact_json(raw: [u8]) -> std.bytes.Bytes {
     move out
 }
 
-priv fn push_error_object(mut out: std.json.Writer, error: engine.Error, jsonl: bool) {
+pub fn write_json_line(data: [u8]) needs { std.os.Libc } fails { StdoutError } {
+    if !needs_json_compact(data) {
+        write_stdout(data)?
+        write_stdout("\n")?
+        return
+    }
+    let out = compact_json(data)
+    out.push_byte('\n')
+    write_stdout(out.view_of())?
+}
+
+pub fn push_error_object(mut out: std.json.Writer, error: engine.Error, jsonl: bool) {
     out.begin_object()
     if jsonl { out.field_str("type", "error") }
     out.field_str("code", error.code)

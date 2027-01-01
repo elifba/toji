@@ -11,7 +11,7 @@ import { build } from "vite"
 import { chromium } from "playwright"
 
 test(
-  "Ordinary Inputs release validation workers while preview and Download stay available",
+  "Plain Inputs release validation workers while preview and Download stay available",
   { timeout: 60000 },
   async () => {
     const server = await serve()
@@ -37,7 +37,7 @@ test(
               window.workers.filter((worker) => worker.url.includes("processor.worker") && !worker.terminated).length,
           ),
           0,
-          "Ordinary Inputs have no style processing to retain a WASM worker for",
+          "Plain Inputs have no style processing to retain a WASM worker for",
         )
         await input.getByRole("button", { name: "Add to Output", exact: true }).click()
         await input.locator(".thumbnail[aria-busy=false] canvas").waitFor()
@@ -807,7 +807,7 @@ test(
                 return read.call(this)
               }
             } else {
-              const { openPDF } = await import("/src/runtime/pdf.ts")
+              const { openPDF } = await import("/src/pdf.ts")
               const task = await openPDF(Uint8Array.from(bytes)),
                 pdf = await task.promise
               const prototype = Object.getPrototypeOf(pdf),

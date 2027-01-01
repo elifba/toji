@@ -9,11 +9,11 @@
   import { onDestroy, onMount, tick } from "svelte"
   import { trackInputModality } from "@elifba/alef/ui"
   import { SvelteSet } from "svelte/reactivity"
-  import { animateRemoval } from "./state/edits.ts"
+  import { animateRemoval } from "./edits.ts"
   import { downloadInputs, downloadName, plan, sizeOf } from "./model/workspace.ts"
   import type { Source } from "./model/workspace.ts"
-  import type { Inspection } from "./dom/viewport.ts"
-  import type { Magnification } from "./dom/viewport.ts"
+  import type { Inspection } from "./viewport.ts"
+  import type { Magnification } from "./viewport.ts"
   import {
     applicable,
     counterparts,
@@ -26,33 +26,33 @@
     usage,
     visibleProfiles,
   } from "./model/styles.ts"
-  import { applyProfileChoice, applyStyleEdit, applyStyleReset } from "./state/styling.ts"
-  import { cover } from "./runtime/pdf.ts"
-  import { Inputs } from "./state/inputs.svelte.ts"
-  import { schedulePreviews } from "./state/preview.svelte.ts"
-  import Export from "./dialogs/Export.svelte"
-  import Print from "./dialogs/Print.svelte"
-  import Filename from "./dialogs/Filename.svelte"
-  import Recipe from "./dialogs/Recipe.svelte"
-  import Load from "./recipe/Load.svelte"
-  import type { Alignment } from "./recipe/Align.svelte"
-  import type { Snapshot } from "./dialogs/Export.svelte"
-  import Landing from "./shell/Landing.svelte"
-  import Examples from "./dialogs/Examples.svelte"
-  import Feedback, { provideFeedback } from "./ui/Feedback.svelte"
-  import type Status from "./shell/Status.svelte"
-  import Align from "./recipe/Align.svelte"
-  import Offline from "./shell/Offline.svelte"
-  import Editor from "./style/Editor.svelte"
-  import Sources from "./workspace/Sources.svelte"
-  import type Composer from "./workspace/Composer.svelte"
-  import type { TourStep } from "./state/pane.svelte.ts"
+  import { applyProfileChoice, applyStyleEdit, applyStyleReset } from "./model/styling.ts"
+  import { cover } from "./pdf.ts"
+  import { Inputs } from "./inputs.svelte.ts"
+  import { schedulePreviews } from "./preview.svelte.ts"
+  import Export from "./Export.svelte"
+  import Print from "./Print.svelte"
+  import Filename from "./Filename.svelte"
+  import Recipe from "./Recipe.svelte"
+  import Load from "./Load.svelte"
+  import type { Alignment } from "./Align.svelte"
+  import type { Snapshot } from "./Export.svelte"
+  import Landing from "./Landing.svelte"
+  import Examples from "./Examples.svelte"
+  import Feedback, { provideFeedback } from "./Feedback.svelte"
+  import type Status from "./Status.svelte"
+  import Align from "./Align.svelte"
+  import Offline from "./Offline.svelte"
+  import Editor from "./Editor.svelte"
+  import Sources from "./Sources.svelte"
+  import type Composer from "./Composer.svelte"
+  import type { TourStep } from "./pane.svelte.ts"
   import type { Sequence } from "./model/pages.ts"
-  import { openExample, initialViews } from "./state/demos.ts"
-  import FilePicker from "./ui/FilePicker.svelte"
-  import InputPicker from "./workspace/InputPicker.svelte"
-  import Masthead from "./shell/Masthead.svelte"
-  import { isAppleTouch, isStandalone } from "./dom/platform.ts"
+  import { openExample, initialViews } from "./demos.ts"
+  import FilePicker from "./FilePicker.svelte"
+  import InputPicker from "./InputPicker.svelte"
+  import Masthead from "./Masthead.svelte"
+  import { isAppleTouch, isStandalone } from "./platform.ts"
 
   let { home }: { home: () => Promise<void> } = $props()
   const query = new URLSearchParams(location.search)
@@ -89,12 +89,12 @@
   let installationTip = $state(false)
   let alignment = $state.raw<Alignment>()
   let composer = $state<ReturnType<typeof Composer>>(null!)
-  let composerModule: Promise<typeof import("./workspace/Composer.svelte")> | undefined
+  let composerModule: Promise<typeof import("./Composer.svelte")> | undefined
   let examples: ReturnType<typeof Examples>
   let inputMenu = $state<HTMLDetailsElement>()
   let exampleApproved = false
   function preloadComposer() {
-    return (composerModule ??= import("./workspace/Composer.svelte").catch((reason) => {
+    return (composerModule ??= import("./Composer.svelte").catch((reason) => {
       composerModule = undefined
       throw reason
     }))

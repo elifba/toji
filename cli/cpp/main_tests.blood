@@ -1,0 +1,16 @@
+namespace cli_cpp
+
+test "unpack_args decodes length-prefixed raw byte arguments" {
+    let packed = std.bytes.Bytes.new()
+    packed.push_u32_le(5)
+    packed.push_str("style")
+    packed.push_u32_le(3)
+    packed.push_bytes([0x61u8, 0xff, 0x62])
+    let out = unpack_args(packed.view_of())?
+    assert(out.len() == 2)
+    assert(std.bytes.eq(out[0].view_of(), "style"))
+    assert(std.bytes.eq(out[1].view_of(), [0x61u8, 0xff, 0x62]))
+
+    assert((try unpack_args([1u8, 2])) is .Err(_))
+    assert((try unpack_args([5u8, 0, 0, 0, 'a'])) is .Err(_))
+}

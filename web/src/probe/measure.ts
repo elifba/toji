@@ -1,6 +1,6 @@
 // Measures rendered workspace geometry without changing Grid state or PDF content.
 
-import { navigatorStandalone } from "../dom/platform.ts"
+import { navigatorStandalone } from "../platform.ts"
 
 export function geometry(viewport = true) {
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- Playwright serializes the complete probe.

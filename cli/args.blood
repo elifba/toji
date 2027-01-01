@@ -6,7 +6,7 @@ pub struct Args {
 }
 
 pub fn valueless_flag(key: str) -> bool {
-    key == "--force" || key == "--verbose" || key == "--jsonl"
+    key == "--force" || key == "--verbose" || key == "--jsonl" || key == "--profiles"
 }
 
 pub fn is_recipe_command(op: str) -> bool {
@@ -147,4 +147,39 @@ pub fn option_bytes(args: Args, key: str) -> [u8] from { args } fails { HostErro
         fail HostError { message: "Missing option: $key" }
     }
     val.view_of()
+}
+
+pub fn at_request(move e: engine.Error, location: str) -> engine.Error {
+    let code = if e.code == "invalid-contract" { "invalid-request" } else { e.code }
+    engine.Error { code, message: e.message, source: "request", location: location.clone(), checks: e.checks }
+}
+
+pub fn parse_request_doc(bytes: [u8], mut doc: std.json.Doc) fails { engine.Error } {
+    engine.parse(mut doc, bytes, "request", engine.REQUEST_LIMIT) catch {
+        e => fail at_request(move e, "")
+    }
+}
+
+pub fn parse_bindings(
+    path: [u8], mut cancel: Cancel,
+) -> std.Map<str, std.bytes.Bytes> needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    let raw = read_input(path, engine.REQUEST_LIMIT, mut cancel)?
+    let doc = std.json.Doc.new()
+    parse_request_doc(raw.view_of(), mut doc)?
+    let root = doc.root()
+    if !root.is_object() { fail engine.Error { code: "invalid-request", message: "Expected an object.", source: "request", location: "" } }
+    if root.len() > engine.INPUT_LIMIT { fail engine.Error { code: "limit-exceeded", message: "Inputs exceed 32.", source: "request", location: "" } }
+    let result: std.Map<str, std.bytes.Bytes> = std.Map.new()
+    let it = root.fields()
+    while it.next(root) is .Some(field) {
+        let id = field.key_str()
+        let loc = "/${engine.pointer(id)}"
+        engine.validate_input_id(id) catch { e => fail at_request(move e, loc) }
+        let file = field.value.as_str_bytes() ?? {
+            fail engine.Error { code: "invalid-request", message: "Expected a string.", source: "request", location: loc }
+        }
+        if std.bytes.eq(file, "-") { fail HostError { message: "PDF bindings require file paths." } }
+        result.insert(move id, std.bytes.Bytes.from_vec(file.to_vec()))
+    }
+    move result
 }

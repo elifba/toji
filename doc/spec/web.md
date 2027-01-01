@@ -7,7 +7,7 @@ updated: 2026-12-17
 # Toji workspace
 
 Toji builds one Output from selected pages of local PDFs. The workspace supports extraction, duplication, repetition,
-removal, and ordering across Inputs. Prepared PDFs also expose their declared Style controls. Ordinary PDFs support page
+removal, and ordering across Inputs. Prepared PDFs also expose their declared Style controls. Plain PDFs support page
 composition. Input retains its opened appearance. Output shows the arranged pages with completed Input styles. Download,
 Share, and Print use the generated Output PDF.
 
@@ -30,9 +30,9 @@ The [library contract](lib.md) owns operations and limits. Implementation detail
 
 One workspace supports several independent Inputs and one Output. The main flow is Input selection, addition to Output,
 optional Style changes, and Download or Print. View changes preserve selections, Input styles, Output, and preview
-state. Ordinary PDFs support composition. Prepared PDFs also expose their declared Style controls.
+state. Plain PDFs support composition. Prepared PDFs also expose their declared Style controls.
 
-The landing distinguishes page composition for ordinary PDFs from Style support in prepared PDFs and links to the
+The landing distinguishes page composition for plain PDFs from Style support in prepared PDFs and links to the
 [PDF contract](pdf.md#prepared-pdfs). Its primary Open PDF action selects one PDF. The secondary Recipe action selects a
 JSON Recipe and starts Input matching. The workspace offers Recipe export. Its header logo returns the workspace to Home
 without reloading the document. On Home, a single click replays the logo animation. A double-click replays it on either
@@ -568,8 +568,8 @@ that scope. Independent styling of the same physical page requires an independen
 ### Scope and controls
 
 Style controls appear only for parameters affecting Output pages from the active Input. Hidden controls retain overrides
-and drafts. A prepared Input without applicable Output has a disabled Style tab and an explanation. An ordinary PDF has
-no Style tab. Hidden or transparent prepared targets remain editable while their contract and geometry exist.
+and drafts. A prepared Input without applicable Output has a disabled Style tab and an explanation. A plain PDF has no
+Style tab. Hidden or transparent prepared targets remain editable while their contract and geometry exist.
 
 Groups start open and follow authored array order with their parameters. With more than one visible group, the Style
 toolbar folds or unfolds all visible groups. Individual disclosures update the toolbar action. Fold choices belong to
@@ -1107,7 +1107,7 @@ Each worker runs one operation at a time and loads only its bundled processor mo
 extracted-page cache and resets the active WASM session state before the next request; fatal WASM traps destroy the
 instance. Cleanup errors fail successful work without replacing an earlier operation error. The workspace retains at
 most one idle processing worker. Completing another operation releases the previous idle worker. Active operations keep
-independent cancellation. Ordinary Inputs release their validation worker after opening. Repeated Style requests for the
+independent cancellation. Plain Inputs release their validation worker after opening. Repeated Style requests for the
 same cached Input and page sequence reuse the extracted bytes without sending the complete PDF again. For consecutive
 PNG requests on the same immutable Input, the worker keeps the validated PDF open. A different Input, a different
 operation, failure, or worker disposal ends this reuse. Cancellation, replacement, or Input removal stops obsolete
