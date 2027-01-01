@@ -595,7 +595,7 @@ module Toji
       assert_empty(failure.stderr)
       failure = command("resolve", @directory.join("bad.json"), "--root", "--jsonl", status: 1)
       assert_empty(failure.stdout)
-      assert_equal("invalid-request", JSON.parse(failure.stderr)["code"])
+      assert_equal("unsupported-version", JSON.parse(failure.stderr)["code"])
       invalid = JSON.parse(fixtures.join("review.json").read)
       invalid["metadata"] = {"coverPage" => 9}
       bindings = write("bindings.json", {"book" => fixtures.join("review.pdf").to_s})
