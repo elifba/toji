@@ -140,6 +140,7 @@ export function fixture({
   metadata,
   preview,
   outline,
+  crop,
   labels,
   xmp,
 } = {}) {
@@ -281,7 +282,7 @@ export function fixture({
             .join(" ")}] >> >>`
         : ""
     } >>`,
-    `<< /Type /Pages /Kids [${Array.from({ length: count }, (_, index) => `${5 + index * 2} 0 R`).join(" ")}] /Count ${count} /MediaBox [0 0 595.2756 841.8898] >>`,
+    `<< /Type /Pages /Kids [${Array.from({ length: count }, (_, index) => `${5 + index * 2} 0 R`).join(" ")}] /Count ${count} /MediaBox [0 0 595.2756 841.8898]${crop ? ` /CropBox [${crop.box.join(" ")}] /Rotate ${crop.rotation}` : ""} >>`,
     stream("/Type /EmbeddedFile /Subtype /application#2Fjson", JSON.stringify(manifest)),
     "<< /Type /Filespec /F (toji.json) /UF (toji.json) /EF << /F 3 0 R /UF 3 0 R >> >>",
   ]

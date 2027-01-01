@@ -762,9 +762,10 @@ a name have no lens caption. Its accessible page number uses the original physic
 
 Resizing dismisses the lens. [GUI contract](gui.md#grid-and-page) owns its shape and viewport margins.
 
-An open lens updates its preview immediately and refines the latest position without a settling delay. Only one detail
-render runs at a time. Completed detail stays aligned with the pointer where its crop overlaps the current view. Closing
-the lens cancels that render and releases its acquired page and crop buffers.
+An open lens updates its preview immediately and refines the latest position without a settling delay. The preview and
+its detail show only the visible page. The margin stays white, including during movement. Only one detail render runs at
+a time. Completed detail stays aligned with the pointer where its crop overlaps the current view. Closing the lens
+cancels that render and releases its acquired page and crop buffers.
 
 Settings shows the current lens magnification beside − and + buttons. Each step halves or doubles the magnification. The
 buttons disable at 2× and 128× respectively.

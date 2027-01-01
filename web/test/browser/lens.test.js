@@ -1,6 +1,6 @@
 // Checks optional lens rendering against delayed and failed PDF.js operations.
 
-import { setup, createServer, tab } from "../support/browser.js"
+import { setup, createServer, fixture as pdfFixture, tab } from "../support/browser.js"
 import { engines, launch } from "../support/browsers.js"
 import assert from "node:assert/strict"
 import test, { after } from "node:test"
@@ -109,6 +109,62 @@ async function fixture(page, url, delayed = false, name) {
     { waitForPage: delayed, caption: name },
   )
 }
+
+test("Lens detail clips paint outside the rotated page during movement and after refinement", async () => {
+  const server = await serve()
+  for (const engine of engines) {
+    const browser = await launch(engine)
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" })
+      page.setDefaultTimeout(5000)
+      await setup(page)
+      await page.goto(server.resolvedUrls.local[0])
+      // A black rectangle extends beyond every side of the fractional crop.
+      await page
+        .locator('input[type="file"]')
+        .first()
+        .setInputFiles({
+          name: "Edges.pdf",
+          mimeType: "application/pdf",
+          buffer: pdfFixture({
+            prepared: false,
+            count: 2,
+            fillOnly: true,
+            crop: { box: [100.25, 150.5, 340.75, 351.25], rotation: 90 },
+          }),
+        })
+      await page.locator('.composer[aria-busy="false"]').waitFor()
+      const source = page.locator('.selection-panel .page-image[data-page="1"] canvas')
+      await page.waitForFunction(() => !document.querySelector('.composer [aria-busy="true"]'))
+      const bounds = await source.boundingBox()
+      assert.ok(bounds.width < bounds.height)
+      // Only a completed detail render can supply black pixels now.
+      await source.evaluate((canvas) => canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height))
+      const ready = page.locator('.lens[aria-busy="false"] canvas')
+      for (const sign of [-1, 1]) {
+        const x = sign < 0 ? 1 : bounds.width - 1
+        const y = sign < 0 ? 1 : bounds.height - 1
+        await source.hover({ position: { x, y } })
+        await ready.waitFor()
+        const sample = () =>
+          page.locator(".lens canvas").evaluate((canvas, direction) => {
+            const pixel = (dx, dy) =>
+              canvas
+                .getContext("2d")
+                .getImageData(canvas.width / 2 + direction * dx, canvas.height / 2 + direction * dy, 1, 1).data[0]
+            return [pixel(-50, -50), pixel(100, -50), pixel(-50, 100)]
+          }, sign)
+        assert.deepEqual(await sample(), [0, 255, 255])
+        await page.mouse.move(bounds.x + x - sign * 2.25, bounds.y + y - sign * 2.25)
+        assert.deepEqual(await sample(), [0, 255, 255])
+        await ready.waitFor()
+        assert.deepEqual(await sample(), [0, 255, 255])
+      }
+    } finally {
+      await browser.close()
+    }
+  }
+})
 
 test("Lens retains a stationary hover through raster refresh and respects dismissal", { timeout: 30000 }, async () => {
   const server = await serveHarness()

@@ -187,7 +187,19 @@
         width,
         height,
       )
-      if (crop) context.drawImage(detail, (crop.x - position.x) * crop.width, (crop.y - position.y) * crop.height)
+      if (!crop) return
+      // Map only the visible page from the completed crop to the current pointer.
+      context.drawImage(
+        detail,
+        width / 2 - crop.x * crop.width,
+        height / 2 - crop.y * crop.height,
+        crop.width,
+        crop.height,
+        width / 2 - position.x * crop.width,
+        height / 2 - position.y * crop.height,
+        crop.width,
+        crop.height,
+      )
     }
     async function draw() {
       frame = undefined

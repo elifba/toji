@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- Keep magnified details within the visible PDF page, including while moving the lens along a cropped edge.
 - Keep the browser WASM processor alive across clean processing errors, and reuse extracted page buffers larger than 16
   MiB without failing on subsequent unchanged requests.
 - Re-apply active style profiles cleanly when clearing overrides, keep opacity inputs synchronized with slider edits,
