@@ -13,6 +13,7 @@ Package {
             "toji_close",
             "toji_style",
             "toji_reset",
+            "toji_inspect",
             "toji_describe",
             "toji_recent_describe",
             "toji_preview",

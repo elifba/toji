@@ -1,5 +1,6 @@
 // Defines shared leaf domain types for workspace models, styles, Recipes, and outlines.
 
+export type PDFHeading = { title: string; depth: number; page?: number }
 export type Size = { width: number; height: number }
 export type Content = { source: string; page: number } | { blank: Size }
 export type Page = { id: string; content: Content }

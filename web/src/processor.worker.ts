@@ -7,6 +7,7 @@ import type { Reference } from "./model/types.ts"
 type ProcessorModule = {
   read(bytes: Uint8Array): number
   close(handle: number): void
+  inspect(handle: number): Uint8Array<ArrayBuffer>
   describe(handle: number): Uint8Array<ArrayBuffer>
   recentDescribe(): Uint8Array<ArrayBuffer>
   reference(handle: number): Uint8Array<ArrayBuffer>
@@ -164,16 +165,18 @@ async function run(request: Request): Promise<Success> {
       if (handle) close()
       open()
       const description = JSON.parse(decoder.decode(wasm.describe(handle)))
+      const info = JSON.parse(decoder.decode(wasm.inspect(handle)))
       const sourceId = request.opening.sourceId
       let reply: Success
       const binding = request.opening.binding
       if (binding) {
         const check = JSON.parse(decoder.decode(wasm.checkRecipeInput(handle, binding.input, binding.recipe)))
-        reply = { revision: request.revision, description, reference: check.reference, check }
+        reply = { revision: request.revision, description, info, reference: check.reference, check }
       } else {
         reply = {
           revision: request.revision,
           description,
+          info,
           reference: JSON.parse(decoder.decode(wasm.reference(handle))),
         }
       }

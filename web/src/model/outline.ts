@@ -1,10 +1,33 @@
 // Owns source and composed Output outlines, section ranges, and authored/TOC display titles.
 
-import type { Outline, Page, SectionPath } from "./types.ts"
+import type { PDFHeading, Outline, Page, SectionPath } from "./types.ts"
 import { titleOf } from "./workspace.ts"
 import type { Input } from "./workspace.ts"
 
 export type { Outline }
+
+// Keep grouping titles in the path. Only navigable ancestors contribute to section depth.
+export function readOutline(headings: PDFHeading[], count: number): Outline[] {
+  const result: Outline[] = []
+  const parents: Pick<Outline, "path" | "keys" | "depth">[] = []
+  const encoder = new TextEncoder()
+  for (const [index, { title, depth, page }] of headings.entries()) {
+    if (index >= 10000) break
+    if (depth >= 64) continue
+    parents.length = depth
+    const parent = parents.at(-1) ?? { path: [], keys: [], depth: 0 }
+    if (!title.trim() || title.length > 4096 || encoder.encode(title).length > 4096) {
+      parents.push(parent)
+      continue
+    }
+    const path = [...parent.path, title]
+    const keys = [...parent.keys, String(index + 1)]
+    const retained = page !== undefined && Number.isInteger(page) && page >= 0 && page < count
+    if (retained) result.push({ title, path, keys, depth: parent.depth, page, end: count - 1 })
+    parents.push({ path, keys, depth: parent.depth + Number(retained) })
+  }
+  return ranges(result)
+}
 
 export function ranges(outline: Outline[]) {
   const open: Outline[] = []

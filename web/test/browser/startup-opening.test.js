@@ -779,50 +779,43 @@ test("Concurrent Source previews isolate resets and ignore obsolete worker repli
 })
 
 test(
-  "Opening cancellation during file reads or page labels cannot adopt an obsolete Input",
+  "Opening cancellation during file reads or processor inspection cannot adopt an obsolete Input",
   { timeout: 60000 },
   async () => {
     const server = await serve(),
       browser = await launch(chromium)
     try {
-      for (const stage of ["read", "labels"]) {
+      for (const stage of ["read", "inspection"]) {
         const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" })
         await setup(page)
         await page.goto(`${server.resolvedUrls.local[0]}?demo=single`)
         await page.getByText("Demo workspace ready.", { exact: true }).waitFor()
         const original = await page.locator(".input-current").textContent()
-        await page.evaluate(
-          async ({ stage: targetStage, bytes }) => {
-            // oxlint-disable-next-line unicorn/consistent-function-scoping -- Serialized by Playwright.
-            const suspend = async () => {
-              document.documentElement.dataset.openPending = "true"
-              await new Promise((resolve) => window.addEventListener("release-open", resolve, { once: true }))
-              document.documentElement.dataset.openPending = "false"
+        await page.evaluate(async (targetStage) => {
+          // oxlint-disable-next-line unicorn/consistent-function-scoping -- Serialized by Playwright.
+          const suspend = async () => {
+            document.documentElement.dataset.openPending = "true"
+            await new Promise((resolve) => window.addEventListener("release-open", resolve, { once: true }))
+            document.documentElement.dataset.openPending = "false"
+          }
+          if (targetStage === "read") {
+            const read = File.prototype.arrayBuffer
+            File.prototype.arrayBuffer = async function () {
+              File.prototype.arrayBuffer = read
+              await suspend()
+              return read.call(this)
             }
-            if (targetStage === "read") {
-              const read = File.prototype.arrayBuffer
-              File.prototype.arrayBuffer = async function () {
-                File.prototype.arrayBuffer = read
-                await suspend()
-                return read.call(this)
-              }
-            } else {
-              const { openPDF } = await import("/src/pdf.ts")
-              const task = await openPDF(Uint8Array.from(bytes)),
-                pdf = await task.promise
-              const prototype = Object.getPrototypeOf(pdf),
-                labels = prototype.getPageLabels
-              prototype.getPageLabels = async function () {
-                prototype.getPageLabels = labels
-                const value = await labels.call(this)
-                await suspend()
-                return value
-              }
-              await task.destroy()
+          } else {
+            const { Processor } = await import("/src/processor.ts")
+            const open = Processor.prototype.open
+            Processor.prototype.open = async function (...args) {
+              Processor.prototype.open = open
+              const value = await open.apply(this, args)
+              await suspend()
+              return value
             }
-          },
-          { stage, bytes: Array.from(fixture({ prepared: false })) },
-        )
+          }
+        }, stage)
         const input = page.locator('.input-heading input[type=file][aria-label="Open PDF"]')
         await input.setInputFiles({
           name: "Cancelled.pdf",

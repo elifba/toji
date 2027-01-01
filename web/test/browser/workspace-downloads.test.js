@@ -176,7 +176,7 @@ test(
         const styled = await download()
         const inspect = async (buffer) =>
           page.evaluate(async (bytes) => {
-            const { openPDF } = await import("/src/pdf.ts")
+            const { openPDF } = await import("/src/renderer.ts")
             const { Processor } = await import("/src/processor.ts")
             const task = await openPDF(Uint8Array.from(bytes)),
               processor = new Processor()
@@ -334,7 +334,7 @@ test("Cancelling a paused batch inspection releases the next Source", { timeout:
     }
     await tab(input, "Style")
     await page.evaluate(async () => {
-      const { openPDF } = await import("/src/pdf.ts")
+      const { openPDF } = await import("/src/renderer.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const pdf = await task.promise
       const prototype = Object.getPrototypeOf(await pdf.getPage(1))

@@ -1038,7 +1038,7 @@ test("Style and Download cancellation release preview workers and retain choices
     await page.waitForFunction(() => !document.querySelector(".composer[aria-busy=true], .composer [aria-busy=true]"))
     await tab(input, "Style")
     await page.evaluate(async () => {
-      const { openPDF } = await import("/src/pdf.ts")
+      const { openPDF } = await import("/src/renderer.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const pdf = await task.promise
       const prototype = Object.getPrototypeOf(await pdf.getPage(1))

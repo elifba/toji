@@ -1,5 +1,6 @@
 // Defines requests, results, and structured failures shared by the processor host and worker.
 
+import type { Size, PDFHeading } from "./model/types.ts"
 import type { Description, Scalar } from "./model/styles.ts"
 import type { Content, Plan } from "./model/workspace.ts"
 import type { Checks, InputCheck, Recipe, Reference, Resolution } from "./model/recipe.ts"
@@ -15,7 +16,14 @@ type ProcessorError = {
   details?: Checks
 }
 export type Failure = { kind: "processor"; record: ProcessorError } | { kind: "host"; message: string }
-export type Inspection = { revision: number; description: Description; reference?: Reference; check?: InputCheck }
+export type DocumentInfo = { sizes: Size[]; outline: PDFHeading[]; title?: string; author?: string; packet?: string }
+export type Inspection = {
+  revision: number
+  description: Description
+  info: DocumentInfo
+  reference?: Reference
+  check?: InputCheck
+}
 export type Operation =
   | { opening: { bytes: ArrayBuffer; sourceId?: number; binding?: { recipe: string; input: string } } }
   | {

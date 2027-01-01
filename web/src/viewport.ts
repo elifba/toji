@@ -1,7 +1,7 @@
 // Owns imperative Page viewport gestures, zoom fitting, panning, and header control layout.
 
 import { flushSync, untrack } from "svelte"
-import type { PDFDocumentProxy } from "pdfjs-dist"
+import type { PDFDocument } from "./renderer.ts"
 import type { Size } from "./model/types.ts"
 import type { Sections } from "./model/sections.ts"
 import { fit } from "./fit.ts"
@@ -21,9 +21,9 @@ export type Inspection = { size: Size } & (
   | {
       kind: "pdf"
       sourceId?: string
-      pdf: PDFDocumentProxy
+      pdf: PDFDocument
       page: number
-      comparison?: { pdf: PDFDocumentProxy; page: number; enabled: boolean }
+      comparison?: { pdf: PDFDocument; page: number; enabled: boolean }
     }
 )
 export type Region = { x: number; y: number }
@@ -103,7 +103,7 @@ type Gesture =
       y: number
       clientX: number
       clientY: number
-      pdf?: PDFDocumentProxy
+      pdf?: PDFDocument
       page?: number
       index: number
     }
@@ -213,7 +213,7 @@ type ScrollOptions = {
   initialize?: (zoom: number) => void
   index: number
   kind?: Inspection["kind"]
-  pdf?: PDFDocumentProxy
+  pdf?: PDFDocument
   page?: number
   alignment?: Region
   getIndex: () => number
@@ -503,7 +503,7 @@ type InteractOptions = {
   getIndex: () => number
   getZoom: () => number
   setZoom: (zoom: number) => void
-  getDocument: () => PDFDocumentProxy | undefined
+  getDocument: () => PDFDocument | undefined
   getRenderedPage: () => number | undefined
   grid: (event: MouseEvent | KeyboardEvent) => void
 }

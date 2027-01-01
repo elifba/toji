@@ -115,6 +115,7 @@ test("Vite verifies Toji packages and publishes complete asset revisions", () =>
       "toji_copy",
       "toji_read",
       "toji_close",
+      "toji_inspect",
       "toji_describe",
       "toji_recent_describe",
       "toji_preview",

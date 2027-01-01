@@ -45,7 +45,8 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte"
   import { acquireRaster, cachedRaster, thumbnail as suppliedThumbnail } from "./pdf.ts"
-  import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist"
+  import { pageSize } from "./renderer.ts"
+  import type { PDFDocument, PDFPage } from "./renderer.ts"
   import type { Size } from "./model/workspace.ts"
   import type { Description } from "./model/styles.ts"
   import Lens from "./Lens.svelte"
@@ -64,7 +65,7 @@
     magnification = 16,
     error,
   }: {
-    pdf: PDFDocumentProxy
+    pdf: PDFDocument
     sourceId?: string
     page: number
     pageNumber?: number
@@ -83,7 +84,7 @@
   let failure = $state("")
   let lensScale = $state(1)
   const ptPerMm = 72 / 25.4
-  let previous: { source: string | PDFDocumentProxy; page: number } | undefined
+  let previous: { source: string | PDFDocument; page: number } | undefined
 
   function render(target: HTMLCanvasElement) {
     const document = pdf,
@@ -136,19 +137,18 @@
       const current = ++generation
       releaseActive?.()
       releaseActive = undefined
-      let sheet: PDFPageProxy | undefined
+      let sheet: PDFPage | undefined
       let acquired: { promise: Promise<HTMLCanvasElement | undefined>; release: () => void } | undefined
       try {
         let size = presetSize
         if (!size) {
           sheet = await document.getPage(number + 1)
           if (disposed || current !== generation) return
-          const viewport = sheet.getViewport({ scale: 1 })
-          size = { width: viewport.width, height: viewport.height }
+          size = pageSize(sheet)
         }
         if (!small) parent.style.setProperty("--ratio", String(size.width / size.height))
         const bounds = await measure(() => {
-          // A pane can become hidden while PDF.js loads; wait for its next visible resize.
+          // A pane can become hidden while the page loads; wait for its next visible resize.
           if (!parent.clientWidth) return
           if (!small) return { width: target.getBoundingClientRect().width, height: Infinity }
           const style = getComputedStyle(parent)

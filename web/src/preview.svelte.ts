@@ -1,13 +1,14 @@
 // Owns a Source's styled preview, completed composition, cancellation, and PDF handoff.
 
-import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist"
 import type { Input, Plan, Source } from "./model/workspace.ts"
 import { applicable, bufferPages, needsRender, sameScalar } from "./model/styles.ts"
 import type { Description, Render, Scalar, Usage } from "./model/styles.ts"
-import { Documents, migrateRasters, openPDF, verifyPDF } from "./pdf.ts"
+import { Documents, migrateRasters } from "./pdf.ts"
+import { openPDF, verifyPDF } from "./renderer.ts"
+import type { PDFDocument, PDFLoading } from "./renderer.ts"
 import { Processor } from "./processor.ts"
 
-type Displayed = { pdf: PDFDocumentProxy; description: Description; overrides: Record<string, Scalar> } & (
+type Displayed = { pdf: PDFDocument; description: Description; overrides: Record<string, Scalar> } & (
   | { kind: "full" }
   | { kind: "subset"; pages: readonly number[]; positions: ReadonlyMap<number, number> }
 )
@@ -40,7 +41,7 @@ export class Preview {
   #counts: Usage = new Map()
   #processor: Processor | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
-  #task: PDFDocumentLoadingTask | undefined
+  #task: PDFLoading | undefined
   #revision = 0
   #advance: (() => void) | undefined
   #disposed = false
@@ -178,7 +179,7 @@ export class Preview {
 
   async #run(revision: number, request: Render, statusRevision: number) {
     if (this.#disposed || revision !== this.#revision) return
-    let task: PDFDocumentLoadingTask | undefined
+    let task: PDFLoading | undefined
     try {
       const processor = (this.#processor ??= new Processor())
       const { overrides, pages } = request

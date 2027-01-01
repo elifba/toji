@@ -1123,7 +1123,7 @@ test(
             const download = await pending
             const saved = await page.evaluate(
               async (bytes) => {
-                const { openPDF } = await import("/src/pdf.ts")
+                const { openPDF } = await import("/src/renderer.ts")
                 const task = await openPDF(new Uint8Array(bytes))
                 try {
                   const pdf = await task.promise

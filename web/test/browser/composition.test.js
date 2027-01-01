@@ -1518,8 +1518,8 @@ test("Edited Padding retains its dimensions and page order in the downloaded PDF
     assert.equal(await download.failure(), null)
     const result = await page.evaluate(
       async ({ inputBytes, downloaded }) => {
-        const { openPDF, loadRenderer } = await import("/src/pdf.ts")
-        const { AnnotationMode } = await loadRenderer()
+        const { openPDF, loadRenderer, pageSize } = await import("/src/renderer.ts")
+        const renderer = await loadRenderer()
         const tasks = await Promise.all([openPDF(Uint8Array.from(inputBytes)), openPDF(Uint8Array.from(downloaded))])
         try {
           const [sourceDocument, resultDocument] = await Promise.all(tasks.map((task) => task.promise))
@@ -1527,19 +1527,16 @@ test("Edited Padding retains its dimensions and page order in the downloaded PDF
           const failures = []
           for (const [index, source] of expected.entries()) {
             const actual = await resultDocument.getPage(index + 1)
-            const size = actual.getViewport({ scale: 1 })
+            const size = pageSize(actual)
             const reference = await sourceDocument.getPage(
               typeof source === "number" ? source : source === "landscape" ? 7 : 1,
             )
-            const dimensions = reference.getViewport({ scale: 1 })
+            const dimensions = pageSize(reference)
             if (Math.abs(size.width - dimensions.width) > 0.01 || Math.abs(size.height - dimensions.height) > 0.01)
               failures.push(`Page ${index + 1}: dimensions differ from ${source}`)
             const render = async (sheet) => {
               const canvas = document.createElement("canvas")
-              const viewport = sheet.getViewport({ scale: 0.25 })
-              canvas.width = Math.ceil(viewport.width)
-              canvas.height = Math.ceil(viewport.height)
-              await sheet.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE }).promise
+              await renderer.draw(sheet, canvas, 0.25).promise
               return canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data
             }
             const pixels = await render(actual)

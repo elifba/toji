@@ -119,3 +119,41 @@ pub fn describe(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
     } else { [] }
     encode_description(doc, manifest, model, labels.view_of(), summaries.view_of())?
 }
+
+/// Read display data separately from the versioned description. Navigation and metadata are optional.
+pub fn inspection(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.key("sizes")
+    out.begin_array()
+    let pages = doc.pages()
+    for i in 0..pages.len() {
+        let page = pages.get(i.to_i64()) catch { e => fail pdf_error(e) }
+        let size = page.visible_size()
+        out.begin_object()
+        out.field_f64("width", size.width * MM_PER_PT)
+        out.field_f64("height", size.height * MM_PER_PT)
+        out.end_object()
+    }
+    out.end_array()
+    if (try doc.title()) is .Ok(.Some(title)) && title.len() <= TEXT_LIMIT { out.field_str("title", title) }
+    if (try doc.author()) is .Ok(.Some(author)) && author.len() <= TEXT_LIMIT { out.field_str("author", author) }
+    if (try doc.xmp(1_048_576)) is .Ok(.Some(packet)) { out.field_str("packet", packet) }
+    out.key("outline")
+    out.begin_array()
+    if (try doc.outline(true, .Some(ITEM_LIMIT))) is .Ok(items) {
+        for item in items {
+            if item.depth >= OUTLINE_DEPTH_LIMIT { continue }
+            // Reserve six bytes per escaped control character and room to finish the JSON.
+            if out.len() + TEXT_LIMIT * 6 + 128 > MANIFEST_LIMIT { break }
+            out.begin_object()
+            out.field_str("title", if item.title.len() <= TEXT_LIMIT { item.title } else { "" })
+            out.field_u64("depth", item.depth)
+            if item.page is .Some(page) { out.field_i64("page", page) }
+            out.end_object()
+        }
+    }
+    out.end_array()
+    out.end_object()
+    out.finish_bytes()
+}

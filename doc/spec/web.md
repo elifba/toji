@@ -43,11 +43,13 @@ screen.
 Opening a PDF creates an independent Input without changing Output. Equal bytes or filenames do not establish Input
 identity. Inputs can share immutable Input bytes while keeping independent overrides and page preparation.
 
-The first opening shows progressively rendered pages after geometry becomes available. Editing stays blocked until
-processor validation succeeds. The header reports opening progress and provides Cancel once, on both the landing page
-and the workspace. Failure or cancellation discards the provisional Input. Opening another PDF retains the existing
-workspace until the new Input is ready. Errors identify the file, cause, and next action. Incompatible style information
-requires a newly prepared PDF.
+The processor reads visible page sizes, printed labels, the outline and document metadata from one open PDF. The browser
+reads XMP fields from the returned XML packet. PDF.js renders previews, lens crops and covers. It verifies that the
+first page renders while the processor validates the Input. A provisional workspace can draw visible pages during
+validation. The renderer and processor must agree on the page count before editing starts. The header reports opening
+progress and provides Cancel once, on both the landing page and the workspace. Failure or cancellation discards the
+provisional Input. Opening another PDF retains the existing workspace until the new Input is ready. Errors identify the
+file, cause, and next action. Incompatible style information requires a newly prepared PDF.
 
 A multi-file selection in the workspace opens each file in order. A file that fails does not prevent later files from
 opening. Errors appear after the batch completes. A short alert reports the failed count. Clicking that message opens a
@@ -59,15 +61,16 @@ Input chooser lists open Inputs and offers Remove Input for the active Input. An
 references it. Removing Inputs never changes existing Blank dimensions.
 
 Input titles come from nonblank XMP `dc:title`, then PDF Info `Title`, then the opened filename. Candidates must fit the
-4096-byte UTF-8 limit and XML text rules. If no valid candidate exists, use `Untitled`. The closed Input selector shows
-only the title, falling back to the opened filename. The open chooser lists the full filename, title, source number, and
-an information button. Desktop headers place page/sheet totals and View Input PDF before Open PDF. Single-pane layouts
-keep Open PDF beside the Input/Output switch and put View PDF in the Input menu. Activating the current pane button
-opens its document menu. The switch shows page/sheet totals when they fit and only pages otherwise. The view action
-opens the original Input PDF without processing or changing Output. Available XMP fields appear as plain text in those
-details. Missing fields add no empty placeholders. Details include Author and Copyright when declared in XMP; PDF Info
-Author supplies the author when XMP has none. The declared XMP `toji:coverPage` selects the cover when it is a valid
-physical page; otherwise the first page is used.
+4096-byte UTF-8 limit and XML text rules. For localized XMP titles, use a valid `x-default` value first, then the first
+valid alternative. If no valid candidate exists, use `Untitled`. The closed Input selector shows only the title, falling
+back to the opened filename. The open chooser lists the full filename, title, source number, and an information button.
+Desktop headers place page/sheet totals and View Input PDF before Open PDF. Single-pane layouts keep Open PDF beside the
+Input/Output switch and put View PDF in the Input menu. Activating the current pane button opens its document menu. The
+switch shows page/sheet totals when they fit and only pages otherwise. The view action opens the original Input PDF
+without processing or changing Output. Available XMP fields appear as plain text in those details. Missing fields add no
+empty placeholders. Details include Author and Copyright when declared in XMP; PDF Info Author supplies the author when
+XMP has none. The declared XMP `toji:coverPage` selects the cover when it is a valid physical page; otherwise the first
+page is used.
 
 The Input chooser switches Inputs. Each retains its view, inspected page, zoom, Pages layout, scroll position, and
 preparation. Home requests confirmation before discarding undownloaded style or Output changes. Acceptance releases the

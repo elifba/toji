@@ -99,6 +99,7 @@ priv enum Operation {
 @derive(Copy)
 priv enum Query {
     Describe,
+    Inspect,
     Fingerprint,
     Reference,
     Check([u8], [u8]),
@@ -183,6 +184,7 @@ priv fn apply(
     mut active: engine.Validated, op: Query,
 ) -> (std.bytes.Bytes, Option<engine.Validated>, bool) fails { engine.Error } {
     match op {
+        .Inspect => (engine.inspection(active.doc)?, .None, false),
         .Describe => (active.describe()?, .None, false),
         .Fingerprint => (std.bytes.Bytes.from_vec(std.bytes.of_str(engine.fingerprint(active.doc))), .None, false),
         .Reference => (active.reference()?, .None, false),
@@ -317,6 +319,11 @@ priv fn run(mut s: Session, op: Operation) fails { engine.Error } {
             s.result = resolution(engine.resolve_bound(recipe, s.inputs, force == 1, mut s.bound)?)
         },
     }
+}
+
+@export("toji_inspect")
+pub fn inspect(handle: u64, id: u32) {
+    let _ = call(handle, .Document(id, .Inspect))
 }
 
 @export("toji_describe")

@@ -378,6 +378,17 @@ The WASM module has one active immutable styling document. `toji_read` opens it 
 Applying styles, resetting, extracting, and composing do not replace that active document. A host closes it before
 opening another. Callers own input buffers, borrowed only during synchronous calls.
 
+`toji_inspect(session, handle)` reads display data from the active document. The JSON result has `sizes` in physical
+page order (visible width and height in millimetres) and an `outline` in preorder. Each heading has a title, depth and
+an optional zero-based page index. Vein resolves local GoTo actions and named destinations. Display and composition
+accept local page indexes as well as page references. For display, the processor reads up to 10000 entries and retains
+up to 64 levels within a 16 MiB response. Invalid titles and targets can still have usable children. A failed outline
+read returns an empty list.
+
+Optional `title` and `author` come from PDF Info. Optional `packet` contains the UTF-8 catalog XMP packet, limited to 1
+MiB after decoding. The processor omits unreadable or oversized metadata. The host reads printed labels from the
+[Description](#description-record). Inspection leaves the active document and its Description unchanged.
+
 `toji_fingerprint(session, handle)` returns the active document's SHA-256 as 64 lowercase ASCII hexadecimal bytes
 through the shared `toji_copy` buffer. It hashes the retained original bytes without another PDF read and leaves the
 active document intact. The host can retain this value in the Recipe Input's `sha256` field. This operation follows the

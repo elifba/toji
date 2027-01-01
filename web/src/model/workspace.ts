@@ -1,6 +1,6 @@
 // Defines workspace Inputs, filename policy, style intent, occurrence identities, and Plan validation.
 
-import type { PDFDocumentProxy } from "pdfjs-dist"
+import type { PDFDocument } from "./renderer.ts"
 import type { Content, Expanded, Outline, Page, Part, Reference, Scalar, Size } from "./types.ts"
 import type { Description, StyleState, Usage } from "./styles.ts"
 
@@ -9,7 +9,7 @@ export type Input = {
   id: string
   name: string
   bytes: Uint8Array
-  pdf: PDFDocumentProxy
+  pdf: PDFDocument
   description: Description
   reference?: Reference
   sizes: Size[]
@@ -29,11 +29,11 @@ export type Source = StyleState & {
   modified: boolean
 }
 type Preview = {
-  readonly displayed: { readonly pdf: PDFDocumentProxy }
+  readonly displayed: { readonly pdf: PDFDocument }
   readonly status: "ready" | "pending" | "error"
   readonly error: string | undefined
   appearance: (page: number) => {
-    pdf: PDFDocumentProxy
+    pdf: PDFDocument
     page: number
     preview?: Description["pages"][number]["preview"]
   }

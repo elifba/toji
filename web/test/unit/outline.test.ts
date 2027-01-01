@@ -3,37 +3,28 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { readFileSync } from "node:fs"
-import type { PDFDocumentProxy } from "pdfjs-dist"
-import { composeOutline, frameOutline, sectionsAt, titlesOf } from "../../src/model/outline.ts"
-import { readOutline } from "../../src/pdf.ts"
+import type { PDFHeading } from "../../src/model/types.ts"
+import { composeOutline, frameOutline, readOutline, sectionsAt, titlesOf } from "../../src/model/outline.ts"
 import type { Outline } from "../../src/model/outline.ts"
 import { outputSections, sectionsOf, Sections } from "../../src/model/sections.ts"
 import type { Page } from "../../src/model/workspace.ts"
 
-type Node = NonNullable<Awaited<ReturnType<PDFDocumentProxy["getOutline"]>>>[number]
-const node = (title: string, page: number | null, items: Node[] = []): Node => ({
-  title,
-  dest: page === null ? null : [page],
-  items,
-  bold: false,
-  italic: false,
-  color: new Uint8ClampedArray(3),
-  url: null,
-  unsafeUrl: undefined,
-  newWindow: undefined,
-  count: undefined,
-})
-const pdf = (nodes: Node[], numPages = 20) => ({
-  numPages,
-  getOutline: async () => nodes,
-  getDestination: async () => null,
-  getPageIndex: async () => {
-    throw new Error("Unknown page reference.")
-  },
-})
+type Node = { title: string; page: number | null; items: Node[] }
+const node = (title: string, page: number | null, items: Node[] = []): Node => ({ title, page, items })
+function outlineOf(nodes: Node[], count = 20) {
+  const result: PDFHeading[] = []
+  function collect(items: Node[], depth: number) {
+    for (const item of items) {
+      result.push({ title: item.title, page: item.page ?? undefined, depth })
+      collect(item.items, depth + 1)
+    }
+  }
+  collect(nodes, 0)
+  return readOutline(result, count)
+}
 
-test("Output source blocks retain local TOCs, repeated pages, and preceding Blank ownership", async () => {
-  const outline = await readOutline(pdf([node("Contents", 0, [node("Early", 0), node("Late", 5)])], 10))
+test("Output source blocks retain local TOCs, repeated pages, and preceding Blank ownership", () => {
+  const outline = outlineOf([node("Contents", 0, [node("Early", 0), node("Late", 5)])], 10)
   const size = { width: 210, height: 297 }
   const sources = [
     { id: "a", input: { name: "a.pdf", title: "Book A", outline } },
@@ -106,8 +97,8 @@ test("Output source blocks retain local TOCs, repeated pages, and preceding Blan
   assert.equal(composeOutline([], sources), undefined)
 })
 
-test("Output blocks retain same-page siblings and retarget ancestors after reordering", async () => {
-  const outline = await readOutline(pdf([node("Part", 0, [node("First", 0), node("Second", 5)]), node("End", 8)], 10))
+test("Output blocks retain same-page siblings and retarget ancestors after reordering", () => {
+  const outline = outlineOf([node("Part", 0, [node("First", 0), node("Second", 5)]), node("End", 8)], 10)
   const input = { name: "Book.pdf", outline }
   const sources = [
     { id: "a", input, title: "Saved heading" },
@@ -137,7 +128,7 @@ test("Output blocks retain same-page siblings and retarget ancestors after reord
       ["First", 3, 2],
     ],
   )
-  const samePage = await readOutline(pdf([node("Part", 0, [node("First", 0), node("Also first", 0)])], 10))
+  const samePage = outlineOf([node("Part", 0, [node("First", 0), node("Also first", 0)])], 10)
   const coincident = composeOutline(pages.slice(2), [{ id: "a", input: { ...input, outline: samePage } }, sources[1]])!
   assert.deepEqual(
     coincident.filter((entry) => entry.depth === 2).map((entry) => [entry.title, entry.page]),
@@ -177,11 +168,9 @@ test("Output outlines support 10,000 alternating source blocks with independent 
   )
 })
 
-test("Untargeted TOC containers retain child ancestry without extending the previous chapter", async () => {
+test("Untargeted TOC containers retain child ancestry without extending the previous chapter", () => {
   for (const target of [null, 99]) {
-    const outline = await readOutline(
-      pdf([node("Earlier chapter", 0), node("New part", target, [node("New chapter", 10)])]),
-    )
+    const outline = outlineOf([node("Earlier chapter", 0), node("New part", target, [node("New chapter", 10)])])
     assert.deepEqual(
       sectionsAt(outline, 9).map((entry) => entry.path),
       [["Earlier chapter"]],
@@ -197,9 +186,9 @@ test("Untargeted TOC containers retain child ancestry without extending the prev
   }
 })
 
-test("An unusable heading does not discard its navigable children", async () => {
+test("An unusable heading does not discard its navigable children", () => {
   for (const heading of [" ", "x".repeat(4097)]) {
-    const outline = await readOutline(pdf([node("Earlier", 0), node(heading, 10, [node("Child", 10)])]))
+    const outline = outlineOf([node("Earlier", 0), node(heading, 10, [node("Child", 10)])])
     assert.deepEqual(
       sectionsAt(outline, 10).map((entry) => entry.path),
       [["Child"]],
@@ -207,19 +196,13 @@ test("An unusable heading does not discard its navigable children", async () => 
   }
 })
 
-test("Same-page sections retain sibling paths and omit their actual ancestors", async () => {
-  const outline = await readOutline(
-    pdf(
-      [
-        node("Model", 0, [
-          node("Attention", 0, [node("Applications", 0)]),
-          node("Feed-forward", 0),
-          node("Encoding", 2),
-        ]),
-        node("Conclusion", 3),
-      ],
-      4,
-    ),
+test("Same-page sections retain sibling paths and omit their actual ancestors", () => {
+  const outline = outlineOf(
+    [
+      node("Model", 0, [node("Attention", 0, [node("Applications", 0)]), node("Feed-forward", 0), node("Encoding", 2)]),
+      node("Conclusion", 3),
+    ],
+    4,
   )
   assert.deepEqual(
     sectionsAt(outline, 0).map((entry) => entry.path),
@@ -242,8 +225,8 @@ test("Same-page sections retain sibling paths and omit their actual ancestors", 
   )
 })
 
-test("Page titles preserve authored names by default and use TOC only as a display preference", async () => {
-  const outline = await readOutline(pdf([node("Chapter", 1, [node("Section", 1)])], 4))
+test("Page titles preserve authored names by default and use TOC only as a display preference", () => {
+  const outline = outlineOf([node("Chapter", 1, [node("Section", 1)])], 4)
   const input = {
     outline,
     description: {
@@ -272,28 +255,14 @@ test("Page titles preserve authored names by default and use TOC only as a displ
   )
 })
 
-test("Cancellation discards optional TOC work before reading navigation targets", async () => {
-  let cancelled = false
-  const document = {
-    ...pdf([]),
-    getOutline: async () => {
-      cancelled = true
-      return [node("Section", 0)]
-    },
-  }
-  assert.deepEqual(await readOutline(document, () => cancelled), [])
-})
-
-test("Every defined TOC heading remains a header independently of its page names", async () => {
-  const outline = await readOutline(
-    pdf(
-      [
-        node("Preface", 0),
-        node("Chapter 1", 1, [node("Section 1.1", 1, [node("Page X", 2), node("Page Y", 3)])]),
-        node("Epilogue", 4),
-      ],
-      5,
-    ),
+test("Every defined TOC heading remains a header independently of its page names", () => {
+  const outline = outlineOf(
+    [
+      node("Preface", 0),
+      node("Chapter 1", 1, [node("Section 1.1", 1, [node("Page X", 2), node("Page Y", 3)])]),
+      node("Epilogue", 4),
+    ],
+    5,
   )
   const titles = titlesOf({
     outline,
@@ -396,62 +365,11 @@ test("Non-monotonic bookmarks retain every overlapping section and the final pag
   assert.equal(blocks.roots[0].children.length, 2000)
 })
 
-test("Repeated named and indirect targets resolve once per numeric identity", async () => {
-  let destinations = 0,
-    pages = 0
-  const outline = await readOutline({
-    ...pdf([]),
-    getOutline: async () => [
-      { ...node("Named", null), dest: "chapter" },
-      { ...node("Repeated name", null), dest: "chapter" },
-      { ...node("Same page", null), dest: [{ num: 7, gen: 0 }] },
-      { ...node("Different generation", null), dest: [{ num: 7, gen: 1 }] },
-    ],
-    getDestination: async () => {
-      destinations++
-      return [{ num: 7, gen: 0 }]
-    },
-    getPageIndex: async (reference) => {
-      pages++
-      return reference.gen === 0 ? 2 : 4
-    },
-  })
-  assert.deepEqual(
-    outline.map(({ title, page }) => [title, page]),
-    [
-      ["Named", 2],
-      ["Repeated name", 2],
-      ["Same page", 2],
-      ["Different generation", 4],
-    ],
-  )
-  assert.equal(destinations, 1)
-  assert.equal(pages, 2)
-})
-
-test("Outline traversal bounds nodes and depth and cancels awaited targets", async () => {
-  assert.equal((await readOutline(pdf(Array.from({ length: 10001 }, () => node("Section", 0))))).length, 10000)
+test("Outline traversal bounds nodes and depth", () => {
+  assert.equal(outlineOf(Array.from({ length: 10001 }, () => node("Section", 0))).length, 10000)
   let branch = node("Leaf", 0)
   for (let depth = 0; depth < 70; depth++) branch = node(`Level ${depth}`, 0, [branch])
-  assert.equal((await readOutline(pdf([branch]))).length, 64)
-  for (const stage of ["destination", "page"]) {
-    let cancelled = false
-    const outline = await readOutline(
-      {
-        ...pdf([{ ...node("Section", null), dest: "chapter" }]),
-        getDestination: async () => {
-          cancelled = stage === "destination"
-          return [{ num: 7, gen: 0 }]
-        },
-        getPageIndex: async () => {
-          cancelled = true
-          return 0
-        },
-      },
-      () => cancelled,
-    )
-    assert.deepEqual(outline, [])
-  }
+  assert.equal(outlineOf([branch]).length, 64)
 })
 
 test("Virtual edge sections preserve covers, genuine headings, and internal gaps", () => {
@@ -487,8 +405,8 @@ test("Virtual edge sections preserve covers, genuine headings, and internal gaps
   assert.equal(frameOutline([chapter], [{ name: "Cover story" }, ...pages.slice(1)])[0].page, 0)
 })
 
-test("Inferred last sections retain their full coverage without inventing a trailing group", async () => {
-  const original = await readOutline(pdf([node("Chapter", 3)], 8))
+test("Inferred last sections retain their full coverage without inventing a trailing group", () => {
+  const original = outlineOf([node("Chapter", 3)], 8)
   const outline = frameOutline(
     original,
     Array.from({ length: 8 }, () => ({})),
@@ -529,11 +447,11 @@ test("Style-only source changes reuse navigation while page order and titles ref
   assert.notEqual(project(pages.toReversed(), [{ ...sources[0], title: "Renamed" }, sources[1]]), reordered)
 })
 
-test("Outline title boundaries share native UTF-8 units and retain navigable children", async () => {
+test("Outline title boundaries share native UTF-8 units and retain navigable children", () => {
   const cases = JSON.parse(readFileSync(new URL("../../../test/fixtures/outlines.json", import.meta.url), "utf8"))
   for (const { text, repeat, retained } of cases) {
     const title = text.repeat(repeat)
-    const outline = await readOutline(pdf([node(title, 0, [node("Child", 0)])], 2))
+    const outline = outlineOf([node(title, 0, [node("Child", 0)])], 2)
     assert.deepEqual(
       outline.map((entry) => entry.title),
       retained ? [title, "Child"] : ["Child"],

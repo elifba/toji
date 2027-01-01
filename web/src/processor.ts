@@ -56,7 +56,7 @@ export class Processor {
       undefined,
       bytes,
     ).then((result) => {
-      if (!("description" in result)) throw new Error("The processor returned no Input description.")
+      if (!("info" in result)) throw new Error("The processor returned no Input description.")
       return result
     })
   }

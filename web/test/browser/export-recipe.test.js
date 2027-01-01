@@ -1065,7 +1065,7 @@ test(
       const resolved = await page.evaluate(
         async ({ savedRecipe, sourceFiles }) => {
           const { Processor } = await import("/src/processor.ts")
-          const { openPDF } = await import("/src/pdf.ts")
+          const { openPDF } = await import("/src/renderer.ts")
           const processor = new Processor()
           try {
             const inputs = sourceFiles.map(({ id, bytes }) => ({ id, bytes: new Uint8Array(bytes) }))

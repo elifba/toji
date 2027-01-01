@@ -159,3 +159,29 @@ test "check_recipe_input reuses validated active state and rejects invalid input
         assert status(session) == 1
     }
 }
+
+test "inspection reads display data without replacing the active document" {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    let _ = pages.add_blank(x.pdf.Size { width: 72.0, height: 144.0 })?
+    draft.set_title("Book")?
+    draft.add_xmp("<x/>")?
+    draft.set_outline([x.pdf.Heading { title: "Start", page: .Some(0) }])?
+    let doc = draft.finish()?
+    defer doc.close()
+    let session = create()
+    defer destroy(session)
+    let id = read(session, doc.bytes())
+    inspect(session, id)
+    assert status(session) == 0
+    let bytes = [0u8; 512]
+    let n = copy(session, false, 0, mut bytes).to_u64()
+    assert n < bytes.len()
+    for field in [r#""width":25.4"#, r#""title":"Book""#, r#""packet":"<x/>""#, r#""page":0"#] {
+        assert std.bytes.find(bytes, 0, n, field) < n
+    }
+    describe(session, id)
+    assert status(session) == 0
+    let size = copy(session, false, 0, mut bytes)
+    assert std.bytes.eq(bytes[0..size.to_u64()], engine.describe(doc)?.view_of())
+}

@@ -4,7 +4,7 @@ import type { Content, Plan, Source } from "./model/workspace.ts"
 import { uid } from "./model/workspace.ts"
 import type { Sequence } from "./model/pages.ts"
 import type { Output } from "./output.svelte.ts"
-import { loadRenderer } from "./pdf.ts"
+import { loadRenderer } from "./renderer.ts"
 import gridPlan from "../demos/magna.json"
 
 export function initialViews(query: URLSearchParams) {

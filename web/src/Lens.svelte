@@ -1,8 +1,8 @@
 <!-- Owns lens magnification levels and bounded PDF crops for mouse and touch. -->
 
 <script lang="ts">
-  import { loadRenderer } from "./pdf.ts"
-  import type { PDFDocumentProxy } from "pdfjs-dist"
+  import { loadRenderer, pageSize } from "./renderer.ts"
+  import type { Drawing, PDFDocument, PDFPage } from "./renderer.ts"
   import type { Magnification } from "./viewport.ts"
   import { hasFinePointer } from "./platform.ts"
   let {
@@ -15,7 +15,7 @@
     magnification = 16,
     ratio = 1,
   }: {
-    pdf?: PDFDocumentProxy
+    pdf?: PDFDocument
     page: number
     pageNumber?: number
     name?: string
@@ -166,8 +166,8 @@
     let position: typeof point
     let running = false
     let frame: number | undefined
-    let sheet: Awaited<ReturnType<PDFDocumentProxy["getPage"]>> | undefined
-    let task: ReturnType<Awaited<ReturnType<PDFDocumentProxy["getPage"]>>["render"]> | undefined
+    let sheet: PDFPage | undefined
+    let task: Drawing | undefined
     function releasePage() {
       sheet?.cleanup()
       sheet = undefined
@@ -198,18 +198,11 @@
         // Keep decoded PDF operators while the lens is open instead of rebuilding each crop.
         sheet ??= await source!.getPage(number)
         if (disposed) return
-        const { AnnotationMode } = await loadRenderer()
+        const renderer = await loadRenderer()
         if (disposed) return
-        const size = sheet.getViewport({ scale: 1 })
-        const viewport = sheet.getViewport({
-          scale: (original.width / size.width) * scale * density,
-        })
-        task = sheet.render({
-          canvas: raster,
-          viewport,
-          annotationMode: AnnotationMode.DISABLE,
-          transform: [1, 0, 0, 1, width / 2 - at.x * viewport.width, height / 2 - at.y * viewport.height],
-        })
+        const zoom = (original.width / pageSize(sheet).width) * scale * density
+        const viewport = renderer.crop(sheet, raster, zoom, at)
+        task = viewport.task
         await task.promise
         if (!disposed) {
           ;[detail, raster] = [raster, detail]

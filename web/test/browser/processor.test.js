@@ -30,7 +30,8 @@ test(
       const result = await page.evaluate(
         async (bytes) => {
           const { Processor } = await import("/src/processor.ts")
-          const { openPDF, metadata, cover } = await import("/src/pdf.ts")
+          const { openPDF } = await import("/src/renderer.ts")
+          const { metadata, cover } = await import("/src/pdf.ts")
           const processor = new Processor()
           let task
           try {
@@ -75,7 +76,8 @@ test(
             const pdf = await processor.compose(recovered.plan, inputs, 6)
             task = await openPDF(new Uint8Array(pdf.bytes))
             const opened = await task.promise
-            const identity = await metadata(opened, "output.pdf")
+            const { info, description } = await processor.open(new Uint8Array(pdf.bytes), 6)
+            const identity = metadata(info, "output.pdf", description.pageCount)
             const image = await cover(opened, identity.coverPage)
             const pending = processor.resolve(text, inputs, 7).catch((error) => error.name)
             processor.cancel()
@@ -1010,6 +1012,9 @@ function largeBufferWasm(state) {
     describe() {
       if (last[0] === 9) fail(1, { kind: "processor", record: { code: "pdf-syntax", message: "Clean error." } })
       return encode(desc)
+    },
+    inspect() {
+      return encode({ sizes: [{ width: 210, height: 297 }], outline: [] })
     },
     recentDescribe() {
       return encode(desc)

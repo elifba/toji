@@ -15,10 +15,10 @@
 
 <script lang="ts">
   import { onDestroy } from "svelte"
-  import type { PDFDocumentLoadingTask } from "pdfjs-dist"
   import { Download } from "./download.ts"
   import { Processor } from "./processor.ts"
-  import { openPDF, verifyPDF } from "./pdf.ts"
+  import { openPDF, verifyPDF } from "./renderer.ts"
+  import type { PDFLoading } from "./renderer.ts"
   import { isAppleTouch, isStandalone } from "./platform.ts"
   import Feedback from "./Feedback.svelte"
   import Icon from "./Icon.svelte"
@@ -43,7 +43,7 @@
   let stage = $state("")
   let processor: Processor | undefined
   let revision = 0
-  let task: PDFDocumentLoadingTask | undefined
+  let task: PDFLoading | undefined
   const saved = new Download()
   let viewURL = $state<string>()
   let disposed = false
@@ -148,7 +148,7 @@
     const generation = ++revision
     let worker: Processor | undefined
     failure = ""
-    let loadingTask: PDFDocumentLoadingTask | undefined
+    let loadingTask: PDFLoading | undefined
     try {
       const snapshot = prepare()
       const { plan, inputs, expected } = snapshot

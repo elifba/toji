@@ -6,7 +6,7 @@ import { scale as scaleOut, slide } from "svelte/transition"
 import { quadIn, quadOut } from "svelte/easing"
 import { sizeOf } from "./model/workspace.ts"
 import type { Expanded, Size, Source } from "./model/workspace.ts"
-import type { PDFDocumentProxy } from "pdfjs-dist"
+import type { PDFDocument } from "./renderer.ts"
 import { cachedRaster, renderCoverCanvas, thumbnail as suppliedThumbnail } from "./pdf.ts"
 import type { Edit } from "./output.svelte.ts"
 import { createDragImage, discardDragImage } from "./drag.ts"
@@ -287,7 +287,7 @@ function animateAddition(
   quantity: number,
   destination: () => HTMLElement | null,
   reveal: () => void,
-  preview?: { pdf: PDFDocumentProxy; page: number },
+  preview?: { pdf: PDFDocument; page: number },
   strip = false,
 ) {
   const motion = motionQuery()

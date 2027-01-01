@@ -14,19 +14,16 @@ test("The maintained demo declares its book title and physical page names", { ti
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const record = await page.evaluate(async () => {
-      const { openPDF } = await import("/src/pdf.ts")
+      const { metadata } = await import("/src/pdf.ts")
       const { Processor } = await import("/src/processor.ts")
       const bytes = new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer())
-      const processor = new Processor(),
-        task = await openPDF(bytes),
-        pdf = await task.promise
+      const processor = new Processor()
       try {
-        const { info, metadata } = await pdf.getMetadata()
-        const result = await processor.run(bytes, 1)
-        return { title: metadata.get("dc:title"), infoTitle: info.Title, pages: result.description.pages }
+        const { info, description } = await processor.open(bytes, 1)
+        const { xmp } = metadata(info, "dolor.pdf", description.pageCount)
+        return { title: xmp["dc:title"], infoTitle: info.title, pages: description.pages }
       } finally {
         processor.dispose()
-        await task.destroy()
       }
     })
     assert.deepEqual(
@@ -55,35 +52,42 @@ test("Input metadata keeps bounded fields and uses valid title fallbacks", async
     await page.goto(server.resolvedUrls.local[0])
     const values = await page.evaluate(async () => {
       const { metadata } = await import("/src/pdf.ts")
-      const record = new Map([
-        ["dc:title", "XMP title"],
-        ["dc:description", "Practice pages"],
-        ["dc:creator", ["One", "Two"]],
-        ["dc:rights", "© Example"],
-        ["toji:coverpage", "3"],
-        ["x:" + "界".repeat(43), "Too many bytes in the key"],
-        ["x:broken", "\ud800"],
-      ])
-      const pdf = { numPages: 4, getMetadata: async () => ({ metadata: record, info: { Title: "Info title" } }) }
-      const first = await metadata(pdf, "file.pdf")
-      record.set("dc:title", "invalid\u0001title")
-      const fallback = await metadata(pdf, "file.pdf")
-      record.set("toji:coverpage", "5")
-      pdf.getMetadata = async () => ({ metadata: record, info: { Title: "" } })
-      const filename = await metadata(pdf, "file.pdf")
-      record.delete("dc:creator")
-      pdf.getMetadata = async () => ({ metadata: record, info: { Author: " Info author " } })
-      const author = await metadata(pdf, "file.pdf")
-      pdf.getMetadata = async () => ({ metadata: undefined, info: { Author: "x".repeat(4097) } })
-      const oversized = await metadata(pdf, "file.pdf")
-      pdf.getMetadata = async () => {
-        throw new Error("No document metadata")
-      }
-      const absent = await metadata(pdf, "file.pdf")
+      const packet = `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:t="https://github.com/roktas/toji/ns/1.0/"
+          xmlns:x="adobe:ns:meta/" dc:description="Practice pages">
+          <dc:title><rdf:Alt><rdf:li xml:lang="fr">Titre</rdf:li><rdf:li xml:lang="x-default">XMP title</rdf:li></rdf:Alt></dc:title>
+          <dc:creator><rdf:Seq><rdf:li>One</rdf:li><rdf:li>Two</rdf:li></rdf:Seq></dc:creator>
+          <dc:rights>© Example</dc:rights><t:coverPage>3</t:coverPage>
+          <x:${"界".repeat(43)}>Oversized key</x:${"界".repeat(43)}>
+          <x:long>${"界".repeat(1366)}</x:long>
+        </rdf:Description></rdf:RDF>`
+      const first = metadata({ packet, title: "Info title" }, "file.pdf", 4)
+      const fallback = metadata({ packet: "<broken", title: "Info title" }, "file.pdf", 4)
+      const localized = metadata({ packet: packet.replace("XMP title", " ") }, "file.pdf", 4)
+      const filename = metadata(
+        { packet: packet.replace("XMP title", " ").replace("Titre", " "), title: "" },
+        "file.pdf",
+        2,
+      )
+      const unrelated = metadata(
+        {
+          packet: `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description xmlns:dc="urn:other" xmlns:toji="urn:other" dc:title="Different" toji:coverPage="2"/>
+        </rdf:RDF>`,
+          title: "Info title",
+        },
+        "file.pdf",
+        4,
+      )
+      const author = metadata({ author: " Info author " }, "file.pdf", 4)
+      const oversized = metadata({ author: "x".repeat(4097) }, "file.pdf", 4)
+      const absent = metadata({ packet: "<!DOCTYPE a><a/>" }, "file.pdf", 4)
       return {
         first,
         fallback: fallback.title,
         filename: [filename.title, filename.coverPage],
+        localized: localized.title,
+        unrelated: [unrelated.title, unrelated.coverPage],
         author: author.xmp["dc:creator"],
         oversized,
         absent,
@@ -105,6 +109,8 @@ test("Input metadata keeps bounded fields and uses valid title fallbacks", async
       oversized: { title: "file.pdf", coverPage: 1 },
       fallback: "Info title",
       filename: ["file.pdf", 1],
+      localized: "Titre",
+      unrelated: ["Info title", 1],
       absent: { title: "file.pdf", coverPage: 1 },
     })
   } finally {
@@ -232,7 +238,8 @@ test(
       )
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async () => {
-        const { Documents, openPDF, thumbnail } = await import("/src/pdf.ts")
+        const { openPDF } = await import("/src/renderer.ts")
+        const { Documents, thumbnail } = await import("/src/pdf.ts")
         const { Processor } = await import("/src/processor.ts")
         const input = new Uint8Array(await (await fetch("/preview.pdf")).arrayBuffer())
         const processor = new Processor()
@@ -281,7 +288,8 @@ test("A thumbnail only retains the same Source page across style refreshes", asy
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
       const { mount, unmount, tick, Pdf, fromStore, writable } = await import("/test/support/preview.ts")
-      const { openPDF, releaseRasters } = await import("/src/pdf.ts")
+      const { openPDF } = await import("/src/renderer.ts")
+      const { releaseRasters } = await import("/src/pdf.ts")
       const data = await (await fetch("/dolor.pdf")).arrayBuffer()
       const tasks = await Promise.all([0, 1, 2].map(() => openPDF(new Uint8Array(data.slice(0)))))
       const pdfs = await Promise.all(tasks.map((task) => task.promise))
@@ -340,7 +348,8 @@ test("A cancelled raster can restart immediately and follow its page to a new su
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { acquireRaster, cachedRaster, migrateRasters, openPDF, releaseRasters } = await import("/src/pdf.ts")
+      const { openPDF } = await import("/src/renderer.ts")
+      const { acquireRaster, cachedRaster, migrateRasters, releaseRasters } = await import("/src/pdf.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const pdf = await task.promise
       const next = {}
@@ -374,7 +383,7 @@ test("Overlapping preview generations release their own pages and never paint st
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
       const { mount, unmount, tick, Pdf } = await import("/test/support/preview.ts")
-      const { loadRenderer } = await import("/src/pdf.ts")
+      const { loadRenderer } = await import("/src/renderer.ts")
       await loadRenderer()
       const frames = new Map(),
         requests = [],
@@ -523,7 +532,8 @@ test(
           await page.goto(server.resolvedUrls.local[0])
           const result = await page.evaluate(async () => {
             const { mount, unmount, tick, Pdf } = await import("/test/support/preview.ts")
-            const { openPDF, releaseRasters } = await import("/src/pdf.ts")
+            const { openPDF } = await import("/src/renderer.ts")
+            const { releaseRasters } = await import("/src/pdf.ts")
             const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
             const pdf = await task.promise
             const target = document.createElement("div")
@@ -584,87 +594,60 @@ test(
   },
 )
 
-test("Input inspection bounds pending metadata and releases pages on completion, cancellation, and failure", async () => {
+test("Opening reads page geometry, labels and sections with one rendering probe", async () => {
   const server = await serve()
-  let browser
+  const browser = await launch(chromium)
   try {
-    browser = await launch(chromium, { channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
-    const result = await page.evaluate(async () => {
-      const { inspectPDF } = await import("/src/pdf.ts")
-      const results = []
-      for (const mode of ["complete", "cancel", "failure"]) {
-        let pending = 0,
-          peak = 0,
-          acquired = 0,
-          released = 0,
-          labels = 0,
-          failure
-        const pdf = {
-          numPages: 100,
-          getPage: async (number) => {
-            acquired++
-            peak = Math.max(peak, ++pending)
-            await Promise.resolve()
-            pending--
-            return {
-              getViewport: () => {
-                if (mode === "failure" && number === 8) throw new Error("Invalid page geometry")
-                return { width: number * 72, height: 144 }
+    const result = await page.evaluate(
+      async (data) => {
+        const { Opening } = await import("/src/pdf.ts")
+        const { loadRenderer } = await import("/src/renderer.ts")
+        const renderer = await loadRenderer()
+        const open = renderer.open
+        const requested = []
+        renderer.open = (bytes) => {
+          const task = open(bytes)
+          return {
+            destroy: () => task.destroy(),
+            promise: task.promise.then((pdf) => ({
+              numPages: pdf.numPages,
+              getPage(number) {
+                requested.push(number)
+                return pdf.getPage(number)
               },
-              render: () => ({ promise: Promise.resolve() }),
-              cleanup: () => released++,
-            }
-          },
-          getPageLabels: async () => {
-            labels++
-            return ["Cover"]
-          },
+            })),
+          }
         }
-        let geometry
+        const job = new Opening()
         try {
-          geometry = await inspectPDF(pdf, () => mode === "cancel" && acquired > 1)
-        } catch (error) {
-          failure = error.message
+          const input = await job.read(new Uint8Array(data), "Book.pdf", 1)
+          return {
+            requested,
+            count: input.sizes.length,
+            first: input.sizes[0],
+            last: input.sizes.at(-1),
+            label: input.labels[0],
+            target: input.outline.find((entry) => entry.title === "Last")?.page,
+          }
+        } finally {
+          renderer.open = open
+          job.dispose()
         }
-        results.push({
-          mode,
-          peak,
-          acquired,
-          released,
-          labels,
-          failure,
-          count: geometry?.sizes.length,
-          first: geometry?.sizes[0],
-          last: geometry?.sizes.at(-1),
-          names: geometry?.labels,
-        })
-      }
-      return results
-    })
-    assert.deepEqual(result[0], {
-      mode: "complete",
-      peak: 16,
-      acquired: 100,
-      released: 100,
-      labels: 1,
-      failure: undefined,
-      count: 100,
-      first: { width: 25.4, height: 50.8 },
-      last: { width: 2540, height: 50.8 },
-      names: ["Cover"],
-    })
-    for (const entry of result.slice(1)) {
-      assert.equal(entry.peak, 16)
-      assert.equal(entry.acquired, 17)
-      assert.equal(entry.released, entry.acquired)
-      assert.equal(entry.labels, 0)
-      assert.equal(entry.count, undefined)
-    }
-    assert.equal(result[2].failure, "Invalid page geometry")
+      },
+      [...fixture({ count: 100, labels: ["Cover"], outline: [{ title: "Last", page: 99 }] })],
+    )
+    assert.deepEqual(result.requested, [1])
+    assert.equal(result.count, 100)
+    assert.equal(result.label, "Cover")
+    assert.equal(result.target, 99)
+    assert.deepEqual(
+      [result.first.width, result.first.height, result.last.width, result.last.height].map(Math.round),
+      [210, 297, 297, 210],
+    )
   } finally {
-    await browser?.close()
+    await browser.close()
   }
 })
 
@@ -755,7 +738,8 @@ test(
       await page.goto(server.resolvedUrls.local[0])
       const result = await page.evaluate(async () => {
         const { mount, unmount, tick, Pdf } = await import("/test/support/preview.ts")
-        const { loadRenderer, releaseRasters } = await import("/src/pdf.ts")
+        const { loadRenderer } = await import("/src/renderer.ts")
+        const { releaseRasters } = await import("/src/pdf.ts")
         await loadRenderer()
         let renders = 0
         const errors = []
@@ -820,7 +804,8 @@ test("Document ownership releases tasks and rasters once, including validation f
     const page = await browser.newPage()
     await page.goto(server.resolvedUrls.local[0])
     const result = await page.evaluate(async () => {
-      const { Documents, cacheRaster, cachedRaster, verifyPDF } = await import("/src/pdf.ts")
+      const { verifyPDF } = await import("/src/renderer.ts")
+      const { Documents, cacheRaster, cachedRaster } = await import("/src/pdf.ts")
       const documents = new Documents(),
         opened = {},
         styled = {}
@@ -940,7 +925,7 @@ test("Source replacement retains opened rasters for comparison and releases them
     await setup(page)
     await page.goto(server.resolvedUrls.local[0])
     await page.evaluate(async () => {
-      const { openPDF } = await import("/src/pdf.ts")
+      const { openPDF } = await import("/src/renderer.ts")
       const task = await openPDF(new Uint8Array(await (await fetch("/dolor.pdf")).arrayBuffer()))
       const prototype = Object.getPrototypeOf(await task.promise)
       const getPage = prototype.getPage

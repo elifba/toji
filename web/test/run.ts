@@ -51,7 +51,7 @@ const minimal: Record<string, string[]> = {
     "Overlapping preview generations release their own pages and never paint stale results",
     "Thumbnails retain fine guides without reusing Page rasters or changing Page pixels",
     "Thumbnail allocation stays within its pixel limit and releases failed renders",
-    "Input inspection bounds pending metadata and releases pages on completion, cancellation, and failure",
+    "Opening reads page geometry, labels and sections with one rendering probe",
   ],
   "startup-opening": ["The first PDF previews before validation and commits only after success"],
   "startup-offline": ["Startup import and mount failures offer reload in development and production"],
