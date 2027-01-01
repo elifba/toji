@@ -1,0 +1,178 @@
+namespace cli
+
+priv const USAGE: str = "Usage: toji COMMAND INPUT [OPTIONS]"
+
+priv const HELP_BASE: str = r#"
+       toji --help
+       toji --version
+
+Commands and required options:
+  describe PDF
+  profiles PDF
+  verify PDF
+  style PDF --output PDF (--overrides JSON | --profile ID [--set ID])
+  reset PDF --output PDF [--ids JSON]
+  extract PDF --output PDF --pages JSON
+  compose PLAN --output PDF --inputs JSON
+  apply RECIPE --output PDF
+  resolve RECIPE
+  align RECIPE --output JSON
+"#
+
+priv const HELP_IMPRINT_CMD: str = "  imprint SVG --output PDF --declaration JSON\n"
+priv const HELP_RECIPE_OPTS: str = "\nRecipe options: [--inputs JSON | --root DIRECTORY] [--force] [--verbose] [--jsonl]\n"
+priv const HELP_IMPRINT_OPTS: str = "Imprint options: [--width PIXELS] [--height PIXELS] [--dpi DPI] [--preview PNG]\n"
+
+priv fn help_text(with_imprinter: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str(USAGE)
+    out.push_str(HELP_BASE)
+    if with_imprinter { out.push_str(HELP_IMPRINT_CMD) }
+    out.push_str(HELP_RECIPE_OPTS)
+    if with_imprinter { out.push_str(HELP_IMPRINT_OPTS) }
+    out.into_str_lossy()
+}
+
+priv fn dispatch(
+    op: str, args: Args, mut cancel: Cancel,
+) needs { Renderer, std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
+    match op {
+        "describe" => run_describe(args, mut cancel)?,
+        "profiles" => run_profiles(args, mut cancel)?,
+        "verify" => run_verify(args, mut cancel)?,
+        "style" => run_style(args, mut cancel)?,
+        "reset" => run_reset(args, mut cancel)?,
+        "extract" => run_extract(args, mut cancel)?,
+        "compose" => run_compose(args, mut cancel)?,
+        "apply" => run_recipe(args, "apply", mut cancel)?,
+        "resolve" => run_recipe(args, "resolve", mut cancel)?,
+        "align" => run_recipe(args, "align", mut cancel)?,
+        "imprint" => {
+            if !Renderer.enabled() { fail HostError { message: "SVG production is disabled in this build." } }
+            run_imprint(args, mut cancel)?
+        },
+        _ => fail HostError { message: "Unknown command." },
+    }
+}
+
+priv fn emit_failure(
+    error: engine.Error, jsonl: bool, verify_mode: bool,
+) needs { std.os.Libc } fails { StdoutError } {
+    if verify_mode {
+        write_stdout(encode_verify_failure(error).view_of())?
+    }
+    if jsonl && error.checks.len() > 0 {
+        emit_checks(error.checks, .Jsonl)?
+    }
+    let bytes = encode_error(error, jsonl)
+    if jsonl { write_stdout(bytes.view_of())? }
+    else { write_stderr(bytes.view_of()) }
+}
+
+priv fn emit_host_failure(
+    code: str, message: str, jsonl: bool,
+) needs { std.os.Libc } fails { StdoutError } {
+    if jsonl {
+        write_stdout(encode_host_error(code, message).view_of())?
+    } else {
+        let safe = sanitize_controls(message)
+        write_stderr("toji: $safe\n")
+    }
+}
+
+pub fn execute(
+    raw_args: [std.bytes.Bytes],
+) -> u8 needs { Renderer, std.os.Libc, std.sys.ProcSys, std.sys.Signals, std.sys.Random } {
+    ignore_sigpipe()
+    let jsonl = scan_jsonl(raw_args)
+    let op = if raw_args.len() >= 1 {
+        std.text.from_utf8_slice(raw_args[0].view_of()) catch { std.Malformed { .. } => "unknown" }
+    } else {
+        ""
+    }
+    let verify_mode = op == "verify"
+    let cancel = open_cancel() catch {
+        e => {
+            emit_host_failure("host-error", e.message, jsonl) catch {
+                StdoutError {} => write_stderr("toji: Cannot write stdout.\n"),
+            }
+            return 2
+        }
+    }
+    defer close_cancel(move cancel)
+    let status = dispatch_all(raw_args, op, mut cancel)
+    match move status {
+        .Ok => 0,
+        .Cancelled => {
+            if (try emit_host_failure("cancelled", "Operation cancelled.", jsonl)) is .Err(StdoutError {}) {
+                write_stderr("toji: Cannot write stdout.\n")
+                return 2
+            }
+            130
+        },
+        .Stdout => {
+            write_stderr("toji: Cannot write stdout.\n")
+            2
+        },
+        .Host(message) => {
+            if (try emit_host_failure("host-error", message, jsonl)) is .Err(StdoutError {}) {
+                write_stderr("toji: Cannot write stdout.\n")
+                return 2
+            }
+            2
+        },
+        .Domain(err) => {
+            if (try emit_failure(err, jsonl, verify_mode)) is .Err(StdoutError {}) {
+                write_stderr("toji: Cannot write stdout.\n")
+                return 2
+            }
+            1
+        },
+    }
+}
+
+priv enum Outcome {
+    Ok,
+    Cancelled,
+    Stdout,
+    Host(str),
+    Domain(engine.Error),
+}
+
+priv fn dispatch_all(
+    raw_args: [std.bytes.Bytes], op: str, mut cancel: Cancel,
+) -> Outcome needs { Renderer, std.os.Libc, std.sys.Signals, std.sys.Random } {
+    if raw_args.len() == 1 && op == "--help" {
+        write_stdout(help_text(Renderer.enabled())) catch { StdoutError {} => return .Stdout }
+        return .Ok
+    }
+    if raw_args.len() == 1 && op == "--version" {
+        run_version() catch { StdoutError {} => return .Stdout }
+        return .Ok
+    }
+    if raw_args.len() < 2 { return .Host(USAGE) }
+    let args = parse_args(raw_args) catch { HostError { message } => return .Host(message) }
+    dispatch(op, args, mut cancel) catch {
+        CancelError {} => return .Cancelled,
+        StdoutError {} => return .Stdout,
+        HostError { message } => return .Host(message),
+        engine.Error { code, message, source, location, checks } => {
+            return .Domain(engine.Error { code, message, source, location, checks })
+        },
+    }
+    .Ok
+}
+
+pub fn unpack_args(packed: [u8]) -> Vec<std.bytes.Bytes> fails { HostError } {
+    let out: Vec<std.bytes.Bytes> = []
+    let pos = 0u64
+    while pos < packed.len() {
+        if packed.len() - pos < 4 { fail HostError { message: "Invalid packed arguments." } }
+        let len = std.bytes.load_u32_le(packed, pos).to_u64()
+        pos += 4
+        if len > packed.len() - pos { fail HostError { message: "Invalid packed arguments." } }
+        out.push(std.bytes.Bytes.from_vec(packed[pos..pos + len].to_vec()))
+        pos += len
+    }
+    move out
+}

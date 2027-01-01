@@ -716,8 +716,8 @@ is required to obtain it on paper. For 0.20 mm, `u = 1, s = 2` needs approximate
 For `[a b c d e f]`, define `sx = hypot(a,b)` and `sy = hypot(c,d)`. Both must be finite and positive. Uniformity
 requires `abs(sx/sy - 1) <= 1e-9` and `abs((a/sx)*(c/sy) + (b/sx)*(d/sy)) <= 1e-9`. Use `s = sx`. Translation has no
 effect. This relative tolerance permits floating-point composition without admitting visible skew or nonuniform scale.
-Serialized width must remain positive and reproduce the requested width within `1e-8` mm. Unrepresentable widths fail
-instead of becoming hairlines or clamped values.
+Serialized width must remain positive and reproduce the requested width within a relative tolerance of `1e-9`.
+Unrepresentable widths fail instead of becoming hairlines or clamped values.
 
 ## Producer and consumer obligations
 

@@ -85,7 +85,7 @@ const matrices = {
   ],
 }
 for (const [file, names] of [...Object.entries(minimal), ...Object.entries(matrices)]) {
-  const source = readFileSync(new URL(`${file}.test.js`, import.meta.url), "utf8")
+  const source = readFileSync(new URL(`browser/${file}.test.js`, import.meta.url), "utf8")
   for (const name of names) assert.ok(source.includes(JSON.stringify(name)), `Missing browser check: ${name}`)
 }
 
@@ -121,7 +121,7 @@ export function select(mode: string, group?: string, args: string[] = []) {
     flags.unshift(`${option}=${pattern(names)}`)
   } else flags.push(...args)
   if (mode === "standard") flags.unshift(`--test-skip-pattern=${pattern(Object.values(matrices).flat())}`)
-  return { files: files.map((file) => `test/${file}.test.js`).toSorted(), flags }
+  return { files: files.map((file) => `test/browser/${file}.test.js`).toSorted(), flags }
 }
 
 export function matrix(mode: string) {

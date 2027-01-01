@@ -2,5 +2,5 @@ Package {
     name: "imprint"
     src: "."
     caps: []
-    deps: [Dep { name: "x.pdf" }, Dep { name: "toji" }]
+    deps: [Dep { name: "x.pdf" }, Dep { name: "engine" }]
 }

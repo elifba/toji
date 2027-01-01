@@ -1,0 +1,17 @@
+Package {
+    name: "preserve"
+    src: "."
+    entry: "preserve.main"
+    ffi: Ffi {
+        symbols: ["qpdf_*", "inspect_page", "inspect_event"]
+        common: Link { lib_dirs: ["."], libs: ["inspect", "qpdf"] }
+        macos: Link {
+            libs: ["c++"]
+            ld_flags: ["-L@QPDF_LIBDIR@"]
+        }
+        linux: Link {
+            libs: ["stdc++"]
+            ld_flags: ["-L@QPDF_LIBDIR@"]
+        }
+    }
+}

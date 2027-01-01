@@ -1,8 +1,8 @@
 # Demo sources
 
 This directory retains optional production sources for Toji demos. Normal builds, tests, and runtime use the versioned
-outputs in [web/test/fixtures](../../web/test/fixtures/README.md). They never load this Makefile or require its
-producers. Remake a sample only on request. A source change alone does not refresh an application fixture.
+outputs in [web/demos](../../web/demos/README.md). They never load this Makefile or require its producers. Remake a
+sample only on request. A source change alone does not refresh an application fixture.
 
 ## Samples
 

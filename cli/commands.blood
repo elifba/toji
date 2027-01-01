@@ -1,0 +1,278 @@
+namespace cli
+
+priv fn at_request(move e: engine.Error, location: str) -> engine.Error {
+    let code = if e.code == "invalid-contract" { "invalid-request" } else { e.code }
+    engine.Error { code, message: e.message, source: "request", location: location.clone(), checks: e.checks }
+}
+
+priv fn parse_request_doc(bytes: [u8], mut doc: std.json.Doc) fails { engine.Error } {
+    engine.parse(mut doc, bytes, "request", engine.REQUEST_LIMIT) catch {
+        e => fail at_request(move e, "")
+    }
+}
+
+pub fn parse_bindings(
+    path: [u8], mut cancel: Cancel,
+) -> std.Map<str, std.bytes.Bytes> needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    let raw = read_input(path, engine.REQUEST_LIMIT, mut cancel)?
+    let doc = std.json.Doc.new()
+    parse_request_doc(raw.view_of(), mut doc)?
+    let root = doc.root()
+    if !root.is_object() { fail engine.Error { code: "invalid-request", message: "Expected an object.", source: "request", location: "" } }
+    if root.len() > engine.INPUT_LIMIT { fail engine.Error { code: "limit-exceeded", message: "Inputs exceed 32.", source: "request", location: "" } }
+    let result: std.Map<str, std.bytes.Bytes> = std.Map.new()
+    let it = root.fields()
+    while it.next(root) is .Some(field) {
+        let id = field.key_str()
+        let loc = "/${engine.pointer(id)}"
+        engine.validate_input_id(id) catch { e => fail at_request(move e, loc) }
+        let file = field.value.as_str_bytes() ?? {
+            fail engine.Error { code: "invalid-request", message: "Expected a string.", source: "request", location: loc }
+        }
+        if std.bytes.eq(file, "-") { fail HostError { message: "PDF bindings require file paths." } }
+        result.insert(move id, std.bytes.Bytes.from_vec(file.to_vec()))
+    }
+    move result
+}
+
+priv fn write_json_line(data: [u8]) needs { std.os.Libc } fails { StdoutError } {
+    if !has_json_controls(data) {
+        write_stdout(data)?
+        write_stdout("\n")?
+        return
+    }
+    let out = escape_json_controls(data)
+    out.push_byte('\n')
+    write_stdout(out.view_of())?
+}
+
+priv fn finish_changed(
+    args: Args, pdf: [u8], mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError } {
+    install_output(option_bytes(args, "--output")?, pdf, [], mut cancel)?
+    write_stdout("{\"ok\":true}\n")?
+}
+
+priv fn open_validated(
+    path: [u8], mut cancel: Cancel,
+) -> engine.Validated needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    let bytes = read_input(path, engine.PDF_LIMIT, mut cancel)?
+    check_cancel(mut cancel)?
+    let doc = engine.open_pdf(bytes.view_of())?
+    let active = engine.Validated.inspect(move doc, false)?
+    check_cancel(mut cancel) catch {
+        e => {
+            engine.Validated.release(.Some(move active))
+            fail e
+        }
+    }
+    move active
+}
+
+pub fn run_describe(
+    args: Args, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, [])?
+    let active = open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    let described = active.describe()?
+    check_cancel(mut cancel)?
+    write_json_line(described.view_of())?
+}
+
+pub fn run_profiles(
+    args: Args, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, [])?
+    let active = open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    let sets_raw = active.profile_sets()?
+    check_cancel(mut cancel)?
+    write_json_line(sets_raw.view_of())?
+}
+
+pub fn run_verify(
+    args: Args, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, [])?
+    let active = open_validated(args.input.view_of(), mut cancel)?
+    let has_manifest = active.has_manifest
+    engine.Validated.release(.Some(move active))
+    check_cancel(mut cancel)?
+    if !has_manifest { fail engine.Error { code: "missing-contract", message: "PDF has no toji.json attachment." } }
+    write_stdout("{\"valid\":true,\"version\":1}\n")?
+}
+
+pub fn run_style(
+    args: Args, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, ["--output"], ["--overrides", "--profile", "--set"])?
+    let use_profile = args.options.contains("--profile")
+    if use_profile == args.options.contains("--overrides") {
+        fail HostError { message: "Supply exactly one of --overrides and --profile." }
+    }
+    if args.options.contains("--set") && !use_profile {
+        fail HostError { message: "--set requires --profile." }
+    }
+    if !use_profile {
+        let overrides = read_input(option_bytes(args, "--overrides")?, engine.REQUEST_LIMIT, mut cancel)?
+        let active = open_validated(args.input.view_of(), mut cancel)?
+        defer engine.Validated.release(.Some(move active))
+        let (pdf, next) = active.style(overrides.view_of(), .None, false)?
+        engine.Validated.release(move next)
+        finish_changed(args, pdf.view_of(), mut cancel)?
+        return
+    }
+    let profile_id = std.text.from_utf8_slice(option_bytes(args, "--profile")?) catch {
+        _ => fail HostError { message: "Profile ID must be valid UTF-8." }
+    }
+    let set_filter: Option<str> = if args.options.contains("--set") {
+        .Some(std.text.from_utf8_slice(option_bytes(args, "--set")?) catch {
+            _ => fail HostError { message: "Set ID must be valid UTF-8." }
+        })
+    } else {
+        .None
+    }
+    let active = open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    if !active.has_paint() {
+        fail engine.Error { code: "missing-contract", message: "PDF has no editable Toji paint." }
+    }
+    let sets_bytes = active.profile_sets()?
+    let doc = std.json.Doc.new()
+    doc.parse_bytes_into_with(sets_bytes.view_of(), std.json.ParseOptions { max_depth: engine.MAX_DEPTH, surrogates: .Reject }) catch {
+        std.json.Bad { .. } => fail engine.invalid("Invalid profile sets."),
+    }
+    let sets = doc.root()
+    let available = engine.array_writer()
+    let match_count = 0u64
+    let matched_overrides = ""
+    let matched_reset = ""
+    if sets.is_array() {
+        let sit = sets.elems()
+        while sit.next(sets) is .Some(set) {
+            let sid = match set.get("id") { .Some(v) => v.as_str() ?? "", .None => "" }
+            let ids_out = engine.array_writer()
+            if set.get("profiles") is .Some(choices) && choices.is_array() {
+                let cit = choices.elems()
+                while cit.next(choices) is .Some(choice) {
+                    let cid = match choice.get("id") { .Some(v) => v.as_str() ?? "", .None => "" }
+                    ids_out.str(cid)
+                    let set_ok = match set_filter {
+                        .Some(expected) => sid == expected,
+                        .None => true,
+                    }
+                    if cid == profile_id && set_ok {
+                        match_count += 1
+                        if match_count == 1 {
+                            if choice.get("overrides") is .Some(ov) {
+                                matched_overrides = engine.raw_json(ov)?
+                            }
+                            if set.get("parameters") is .Some(sp) {
+                                matched_reset = engine.raw_json(sp)?
+                            }
+                        }
+                    }
+                }
+            }
+            ids_out.end_array()
+            available.begin_object()
+            available.field_str("set", sid)
+            available.key("profiles")
+            let ids_raw = std.text.from_utf8_slice(ids_out.view_of()) catch { std.Malformed { .. } => "[]" }
+            available.raw(ids_raw) catch { std.json.Bad { .. } => fail engine.invalid("Invalid profile ID list.") }
+            available.end_object()
+        }
+    }
+    available.end_array()
+    if match_count != 1 {
+        let prefix = if match_count == 0 {
+            "Unknown profile selection. "
+        } else {
+            "Ambiguous profile ID. Use --set. "
+        }
+        let avail = std.text.from_utf8_slice(available.view_of()) catch { std.Malformed { .. } => "[]" }
+        fail HostError { message: "${prefix}Available set and profile IDs: $avail" }
+    }
+    let (pdf, next) = active.style(matched_overrides, .Some(matched_reset), false)?
+    engine.Validated.release(move next)
+    finish_changed(args, pdf.view_of(), mut cancel)?
+}
+
+pub fn run_reset(
+    args: Args, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, ["--output"], ["--ids"])?
+    let has_ids = args.options.contains("--ids")
+    let ids = if has_ids {
+        read_input(option_bytes(args, "--ids")?, engine.REQUEST_LIMIT, mut cancel)?
+    } else {
+        std.bytes.Bytes.new()
+    }
+    let active = open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    check_cancel(mut cancel)?
+    let (pdf, next) = if has_ids {
+        active.style("{}", .Some(ids.view_of()), false)?
+    } else {
+        active.style("{}", .None, false)?
+    }
+    engine.Validated.release(move next)
+    finish_changed(args, pdf.view_of(), mut cancel)?
+}
+
+pub fn run_extract(
+    args: Args, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, ["--pages", "--output"])?
+    let pages = read_input(option_bytes(args, "--pages")?, engine.REQUEST_LIMIT, mut cancel)?
+    let active = open_validated(args.input.view_of(), mut cancel)?
+    defer engine.Validated.release(.Some(move active))
+    let (pdf, next) = active.extract(pages.view_of(), false)?
+    engine.Validated.release(move next)
+    finish_changed(args, pdf.view_of(), mut cancel)?
+}
+
+pub fn run_compose(
+    args: Args, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, ["--inputs", "--output"])?
+    let plan = read_input(args.input.view_of(), engine.REQUEST_LIMIT, mut cancel)?
+    let paths = parse_bindings(option_bytes(args, "--inputs")?, mut cancel)?
+    let inputs: Vec<engine.Input> = []
+    let remaining = engine.PDF_LIMIT
+    for id in paths.keys_view() {
+        let .Some(file_view) = paths.get_view(id) else { continue }
+        let bytes = read_input(file_view.view_of(), remaining, mut cancel)?
+        remaining -= bytes.len()
+        inputs.push(engine.Input { id: id.clone(), bytes: move bytes })
+    }
+    let artifact = engine.compose(plan.view_of(), inputs.view_of())?
+    install_output(option_bytes(args, "--output")?, artifact.document.view_of(), [], mut cancel)?
+    write_json_line(artifact.provenance.view_of())?
+}
+
+pub fn run_version() needs { Renderer, std.os.Libc } fails { StdoutError } {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("version", VERSION)
+    out.field_u64("contract", 1)
+    out.field_str("blood", BLOOD_VERSION)
+    out.field_str("veinSha256", VEIN_SHA256)
+    if Renderer.versions() is .Some(extra) {
+        let doc = std.json.Doc.new()
+        if (try doc.parse_bytes_into_with(extra, std.json.ParseOptions { max_depth: 4, surrogates: .Reject })) is .Ok(_) {
+            let root = doc.root()
+            if root.is_object() {
+                let it = root.fields()
+                while it.next(root) is .Some(field) {
+                    out.key(field.key_str())
+                    let raw = std.text.from_utf8_slice(field.value.raw_bytes()) catch { std.Malformed { .. } => continue }
+                    out.raw(raw) catch { std.json.Bad { .. } => continue }
+                }
+            }
+        }
+    }
+    out.end_object()
+    write_json_line(out.view_of())?
+}

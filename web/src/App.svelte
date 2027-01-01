@@ -9,54 +9,50 @@
   import { onDestroy, onMount, tick } from "svelte"
   import { trackInputModality } from "@elifba/alef/ui"
   import { SvelteSet } from "svelte/reactivity"
-  import { animateRemoval } from "./edits.ts"
-  import { downloadInputs, downloadName, plan, sizeOf } from "./model.ts"
-  import type { Source } from "./model.ts"
-  import type { Inspection } from "./Page.svelte"
-  import type { Magnification } from "./Lens.svelte"
+  import { animateRemoval } from "./state/edits.ts"
+  import { downloadInputs, downloadName, plan, sizeOf } from "./model/workspace.ts"
+  import type { Source } from "./model/workspace.ts"
+  import type { Inspection } from "./dom/viewport.ts"
+  import type { Magnification } from "./dom/viewport.ts"
   import {
     applicable,
-    applyEdits,
-    applyProfile,
     counterparts,
     current,
     draftError,
-    editStyle,
     feedback,
     matchingProfile,
-    propagate,
-    resolve,
-    resetStyles,
     peerProfiles,
+    resolve,
     usage,
     visibleProfiles,
-  } from "./styles.ts"
-  import { cover } from "./pdf.ts"
-  import { Inputs } from "./inputs.svelte.ts"
-  import { schedulePreviews } from "./preview.svelte.ts"
-  import Export from "./Export.svelte"
-  import Print from "./Print.svelte"
-  import Filename from "./Filename.svelte"
-  import Recipe from "./Recipe.svelte"
-  import Load from "./Load.svelte"
-  import type { Alignment } from "./Align.svelte"
-  import type { Snapshot } from "./Export.svelte"
-  import Landing from "./Landing.svelte"
-  import Examples from "./Examples.svelte"
-  import Feedback, { provideFeedback } from "./Feedback.svelte"
-  import type Header from "./Header.svelte"
-  import Align from "./Align.svelte"
-  import Offline from "./Offline.svelte"
-  import Style from "./Style.svelte"
-  import Sources from "./Sources.svelte"
-  import type Composer from "./Composer.svelte"
-  import type { TourStep } from "./Tour.svelte"
-  import type { Sequence } from "./pages.ts"
-  import { openExample, initialViews } from "./examples.ts"
-  import FilePicker from "./FilePicker.svelte"
-  import InputPicker from "./InputPicker.svelte"
-  import Masthead from "./Masthead.svelte"
-  import { isAppleTouch } from "./platform.ts"
+  } from "./model/styles.ts"
+  import { applyProfileChoice, applyStyleEdit, applyStyleReset } from "./state/styling.ts"
+  import { cover } from "./runtime/pdf.ts"
+  import { Inputs } from "./state/inputs.svelte.ts"
+  import { schedulePreviews } from "./state/preview.svelte.ts"
+  import Export from "./dialogs/Export.svelte"
+  import Print from "./dialogs/Print.svelte"
+  import Filename from "./dialogs/Filename.svelte"
+  import Recipe from "./dialogs/Recipe.svelte"
+  import Load from "./recipe/Load.svelte"
+  import type { Alignment } from "./recipe/Align.svelte"
+  import type { Snapshot } from "./dialogs/Export.svelte"
+  import Landing from "./shell/Landing.svelte"
+  import Examples from "./dialogs/Examples.svelte"
+  import Feedback, { provideFeedback } from "./ui/Feedback.svelte"
+  import type Status from "./shell/Status.svelte"
+  import Align from "./recipe/Align.svelte"
+  import Offline from "./shell/Offline.svelte"
+  import Editor from "./style/Editor.svelte"
+  import Sources from "./workspace/Sources.svelte"
+  import type Composer from "./workspace/Composer.svelte"
+  import type { TourStep } from "./state/pane.svelte.ts"
+  import type { Sequence } from "./model/pages.ts"
+  import { openExample, initialViews } from "./state/demos.ts"
+  import FilePicker from "./ui/FilePicker.svelte"
+  import InputPicker from "./workspace/InputPicker.svelte"
+  import Masthead from "./shell/Masthead.svelte"
+  import { isAppleTouch, isStandalone } from "./dom/platform.ts"
 
   let { home }: { home: () => Promise<void> } = $props()
   const query = new URLSearchParams(location.search)
@@ -67,6 +63,7 @@
   const inputPDFURLs = new Map<string, string>()
   let perFileProfiles = $state(false)
   const styleFolds = new SvelteSet<string>()
+  const removalStops = new Set<() => void>()
   let logoReplay = $state(0)
   let magnification = $state<Magnification>(16)
   let message = $state("")
@@ -74,7 +71,7 @@
   let messageRevision = $state(0)
   const firstAction = "Select pages · Use + to add to Output."
   let failure = $state.raw<string | string[]>("")
-  let header = $state<ReturnType<typeof Header>>()
+  let header = $state<ReturnType<typeof Status>>()
   let headerActive = $state(false)
   provideFeedback((item) => header?.report(item) ?? (() => {}))
   let updating = $state(false)
@@ -92,12 +89,12 @@
   let installationTip = $state(false)
   let alignment = $state.raw<Alignment>()
   let composer = $state<ReturnType<typeof Composer>>(null!)
-  let composerModule: Promise<typeof import("./Composer.svelte")> | undefined
+  let composerModule: Promise<typeof import("./workspace/Composer.svelte")> | undefined
   let examples: ReturnType<typeof Examples>
   let inputMenu = $state<HTMLDetailsElement>()
   let exampleApproved = false
   function preloadComposer() {
-    return (composerModule ??= import("./Composer.svelte").catch((reason) => {
+    return (composerModule ??= import("./workspace/Composer.svelte").catch((reason) => {
       composerModule = undefined
       throw reason
     }))
@@ -122,7 +119,9 @@
   const active = $derived(inputs.active)
   const loading = $derived(inputs.loading)
   const footerStatus = $derived(matching ? recipeStatus : message)
-  const unsaved = $derived(output.modified || sources.some((source) => source.modified))
+  const unsaved = $derived(
+    output.modified || sources.some((source) => source.modified || Object.keys(source.drafts).length > 0),
+  )
   const landing = $derived(!active && !parts.length && !matching)
   const sourceId = $derived(active?.id)
   const description = $derived(active?.input.description)
@@ -132,9 +131,11 @@
   const styleable = $derived(controls.length > 0)
   const profiles = $derived(visibleProfiles(description, controls))
   const hasProfiles = $derived(profiles.length > 0)
+  const overrideKeySignature = $derived(active ? Object.keys(active.overrides).toSorted().join("\0") : "")
   const shareable = $derived.by(() => {
     if (!active || sources.length < 2) return false
-    const ids = [...new Set([...controls, ...Object.keys(active.overrides)])]
+    const overrideKeys = overrideKeySignature ? overrideKeySignature.split("\0") : []
+    const ids = [...new Set([...controls, ...overrideKeys])]
     return sources.some((source) => {
       if (source.id === active.id) return false
       return (
@@ -152,7 +153,11 @@
   const downloadError = $derived.by(() => {
     try {
       downloadInputs(parts, sources)
-      return outputSources.map((source) => draftError(source, counts)).find(Boolean)
+      for (const source of outputSources) {
+        const problem = draftError(source, counts)
+        if (problem) return problem
+      }
+      return undefined
     } catch (reason) {
       return reason instanceof Error ? reason.message : "Invalid Download inputs."
     }
@@ -263,8 +268,16 @@
     }
     for (const sheet of document.querySelectorAll<HTMLElement>(
       ".selection-panel .page-image canvas, .selection-panel .page-scroll canvas",
-    ))
-      animateRemoval(sheet, () => {})
+    )) {
+      let stop: (() => void) | undefined
+      stop = animateRemoval(sheet, () => {
+        if (stop) removalStops.delete(stop)
+      })
+      if (stop) removalStops.add(stop)
+    }
+    const prefix = `${id}:`
+    for (const key of styleFolds) if (key.startsWith(prefix)) styleFolds.delete(key)
+    if (alignment?.inputs.some((item) => item.inputId === input.id)) alignment = undefined
     const inputURL = inputPDFURLs.get(id)
     if (inputURL) URL.revokeObjectURL(inputURL)
     inputPDFURLs.delete(id)
@@ -276,82 +289,29 @@
   }
   function changeStyle(id: string, text: string, immediate = false) {
     if (!active) return
-    const entry = active.input.description.parameters[id]
-    const { state, error: invalid } = editStyle(entry, id, text, active)
-    choices(
-      { ...active, ...state },
-      invalid ? undefined : `Updated ${entry.parameter.schema.title ?? id}.`,
-      invalid ? [] : [id],
-      immediate,
-    )
-    const title = entry.parameter.schema.title ?? id
-    if (invalid) error(`Invalid value for ${title}. ${invalid}`)
-    else {
-      failure = ""
-    }
+    const result = applyStyleEdit(sources, active, id, text, perFileProfiles)
+    inputs.sources = result.sources
+    schedulePreviews(result.affected, counts, active.id, immediate)
+    if (result.message) info(result.message)
+    if (result.error) error(result.error)
+    else failure = ""
   }
   function resetStyle(id?: string) {
     if (!active) return
     failure = ""
-    choices(
-      { ...active, ...resetStyles(active, id) },
-      id
-        ? `Restored ${active.input.description.parameters[id].parameter.schema.title ?? id} to the original style.`
-        : "Restored all original styles.",
-      id ? [id] : [...new Set([...Object.keys(active.overrides), ...Object.keys(active.drafts)])],
-      true,
-    )
+    const result = applyStyleReset(sources, active, id, perFileProfiles)
+    inputs.sources = result.sources
+    schedulePreviews(result.affected, counts, active.id, true)
+    if (result.message) info(result.message)
   }
   function changeProfile(setId: string, profileId: string) {
     if (!active) return
-    const set = active.input.description.profileSets?.find((item) => item.id === setId)
-    const profile = set?.profiles.find((item) => item.id === profileId)
-    if (!set || !profile) return
+    const result = applyProfileChoice(sources, active, setId, profileId, perFileProfiles)
+    if (!result) return
     failure = ""
-    const affected: Source[] = []
-    inputs.sources = sources.map((source) => {
-      if (perFileProfiles && source.id !== active.id) return source
-      let next = source
-      const matches =
-        source.id === active.id ? [{ set, profile }] : peerProfiles(set, profile.name, source.input.description)
-      for (const { set: candidate, profile: choice } of matches) {
-        const alreadyMatches = matchingProfile(candidate, next.overrides, next.drafts)?.id === choice.id
-        if (alreadyMatches && next.profiles?.[candidate.id] === choice.id) continue
-        next = { ...next, ...applyProfile(candidate, choice, next), modified: next.modified || !alreadyMatches }
-      }
-      if (next !== source) affected.push(next)
-      return next
-    })
-    schedulePreviews(affected, counts, active.id, true)
-    info(`Applied ${profile.name} profile${affected.length > 1 ? ` to ${affected.length} files` : ""}.`)
-  }
-  function choices(source: Source, text?: string, ids: string[] = [], immediate = false) {
-    const original = active!
-    let skipped = 0
-    const affected: Source[] = []
-    inputs.sources = sources.map((target) => {
-      if (target.id === source.id) {
-        const next = { ...source, modified: true }
-        if (text) affected.push(next)
-        return next
-      }
-      if (perFileProfiles || !ids.length) return target
-      const result = propagate(original, source, target, ids)
-      skipped += result.skipped
-      if (!result.edits.length) return target
-      const next = {
-        ...target,
-        ...applyEdits(target, result.overrides, result.edits),
-        modified: target.modified || result.changed,
-      }
-      affected.push(next)
-      return next
-    })
-    schedulePreviews(affected, counts, original.id, immediate)
-    if (text)
-      info(
-        `${text}${skipped ? ` Kept ${skipped} incompatible or different parameter${skipped === 1 ? "" : "s"}.` : ""}`,
-      )
+    inputs.sources = result.sources
+    schedulePreviews(result.affected, counts, active.id, true)
+    info(result.message)
   }
   function schedule(id: string) {
     const source = sources.find((item) => item.id === id)
@@ -445,10 +405,7 @@
       history.replaceState(history.state, "", url)
     }
     if (demo === null) {
-      const standalone =
-        matchMedia("(display-mode: standalone)").matches ||
-        (navigator as Navigator & { standalone?: boolean }).standalone === true
-      if (!installationTipSeen && !standalone && (isAppleTouch() || (import.meta.env.DEV && reset))) {
+      if (!installationTipSeen && !isStandalone() && (isAppleTouch() || (import.meta.env.DEV && reset))) {
         try {
           installationTip = reset || localStorage.getItem("toji:installation") !== "seen"
         } catch {
@@ -485,6 +442,8 @@
       .finally(() => (demoLoading = false))
   })
   onDestroy(() => {
+    for (const stop of removalStops) stop()
+    removalStops.clear()
     for (const url of inputPDFURLs.values()) URL.revokeObjectURL(url)
     inputs.dispose()
   })
@@ -493,7 +452,7 @@
 {#snippet sourceStyling(toolbarOnly = false)}
   {#if active}
     {#key active.id}
-      <Style
+      <Editor
         source={active}
         {controls}
         counts={counts.get(active.id) ?? new Map()}
@@ -644,7 +603,9 @@
         {tour}
       />
     {:catch}
-      <p role="alert">The workspace could not load. <button onclick={() => location.reload()}>Reload</button></p>
+      <p role="alert">
+        The workspace could not load. <button type="button" onclick={() => location.reload()}>Reload</button>
+      </p>
     {/await}
   {/if}
 </main>
@@ -703,5 +664,5 @@
 <Examples bind:this={examples} navigate={example} workspace={!!active || parts.length > 0} />
 
 {#if probe && demo === "grid" && active}
-  {#await import("./Geometry.svelte") then module}<module.default />{/await}
+  {#await import("./probe/Geometry.svelte") then module}<module.default />{/await}
 {/if}

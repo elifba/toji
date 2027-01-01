@@ -1,0 +1,359 @@
+namespace engine
+
+priv struct BoundRegion {
+    priv index: u64,
+    priv outer: u64,
+    priv marks: Vec<u64>,
+}
+
+priv struct PageEdits {
+    priv regions: Vec<BoundRegion> = [],
+    priv paints: Vec<x.pdf.Paint> = [],
+    priv latent: Vec<u64> = [],
+    priv latent_flags: Vec<bool> = [],
+    priv invalidate_preview: bool = false,
+}
+
+priv fn check_scope(
+    page: x.pdf.EditPage, mark: x.pdf.Mark, base: Baseline,
+    latent: bool, selected: Choices, unit: f64,
+) -> x.pdf.IsolatedPath fails { Error } {
+    let g = mark.graphics
+    if mark.optional || !g.normal_blend || g.masked || g.stroke_overprint || g.fill_overprint ||
+        g.alpha_is_shape || !g.isolated_groups || !g.default_colors {
+        fail unsupported("Unsupported editable painting context.")
+    }
+    let path = page.isolated(mark) catch { e => fail pdf_error(e) }
+    if latent && !(if base.op == "s" { path.closed_implicit } else { path.closed }) {
+        fail invalid("Open subpath cannot acquire fill.")
+    }
+    let (op, style) = effective(base, latent, selected, unit, g.matrix)?
+    if path.operator != op || path.style != style { fail invalid("Current paint disagrees with saved choices.") }
+    move path
+}
+
+pub fn geometry_key_into(page: x.pdf.EditPage, index: u64, mut buffer: std.bytes.Bytes) fails { Error } {
+    buffer.clear()
+    let matrix = page.geometry_bytes_into(index, mut buffer) catch { e => fail pdf_error(e) }
+    for v in [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f] {
+        let bits = if v == 0.0 { 0u64 } else { v.to_bits() }
+        buffer.push_u64_le(bits)
+    }
+}
+
+priv fn check_fills(page: x.pdf.EditPage, paths: x.pdf.Paths, latent: [u64], latent_flags: [bool]) fails { Error } {
+    if latent.len() == 0 { return }
+    let strokes: Map<Vec<u8>, ()> = Map.with_capacity(latent.len())
+    let buf = std.bytes.Bytes.new()
+    for index in latent {
+        geometry_key_into(page, index, mut buf)?
+        if strokes.index_of_slice_opt(buf.view_of()) is .None {
+            strokes.insert(buf.view_of().to_vec(), ())
+        }
+    }
+    for i in 0..paths.len() {
+        if i < latent_flags.len() && latent_flags[i] { continue }
+        let op = paths.operator_bytes(i) catch { e => fail pdf_error(e) }
+        if !std.bytes.eq(op, "s") && !std.bytes.eq(op, "S") {
+            geometry_key_into(page, i, mut buf)?
+            if strokes.index_of_slice_opt(buf.view_of()).is_some() {
+                fail invalid("Latent stroke duplicates a separate fill.")
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq, Hash)
+priv struct MemoKey {
+    priv target_slot: u64,
+    priv base: u64,
+    priv latent: bool,
+    priv unit_bits: u64,
+    priv scale_bits: u64,
+}
+
+priv struct MemoPaint {
+    priv op: str,
+    priv style: x.pdf.PathStyle,
+    priv compiled: x.pdf.CompiledPaint,
+}
+
+@derive(Copy)
+priv struct RegionFlags {
+    priv track_marks: bool,
+    priv apply_paints: bool,
+    priv compute_summaries: bool,
+    priv has_previews: bool,
+}
+
+@derive(Copy)
+priv struct TraverseConfig {
+    priv compute_summaries: bool = true,
+    priv validated_input: bool = false,
+    priv skip_unedited: bool = false,
+    priv record_costs: bool = false,
+}
+
+@derive(Copy)
+priv struct RegionContext {
+    priv region_index: u64,
+    priv outer_index: u64,
+    priv target_slot: u64,
+    priv unit: f64,
+    priv flags: RegionFlags,
+}
+
+priv fn check_region(
+    page: x.pdf.EditPage, content: x.pdf.Content, reg: Region, model: Manifest,
+    changes: Changes, ctx: RegionContext, changed_params: [bool],
+    mut paint_memo: Map<MemoKey, MemoPaint>, mut edits: PageEdits, mut summaries: Vec<Summary>,
+) fails { Error } {
+    let outer = content.marks[ctx.outer_index]
+    if !outer.balanced || !outer.empty_properties { fail invalid("Invalid region scope.") }
+    let .Some(selected) = model.selected.get_cloned(reg.target) else { fail invalid("Unbound target.") }
+    let .Some(links) = model.bindings.get_view(reg.target) else { fail invalid("Missing bindings.") }
+    // The first step counts within the region. All later steps count within one Form.
+    let counts: Map<(u64, str), u64> = Map.new()
+    let frames: Map<(u64, str, u64), u64> = Map.new()
+    for i in outer.first_frame..outer.end_frame {
+        let call = content.frames[i]
+        let key = (call.parent, call.resource.clone())
+        let n = counts.get_cloned(key) ?? 0
+        counts.insert(move key, n + 1)
+        frames.insert((call.parent, call.resource.clone(), n), i)
+    }
+    let count = region_len(reg)
+    let expected_frames: Vec<u64> = Vec.with_capacity(count)
+    let wanted_slot: Map<u64, u64> = Map.new()
+    let wanted_buckets: Vec<Map<str, u64>> = []
+    for i in 0..count {
+        let steps = region_steps(model, reg, i)
+        let frame = 0u64
+        for step in steps {
+            let key = (frame, step.name.clone(), step.occurrence)
+            let .Some(child) = frames.get_cloned(key) else { fail invalid("Unresolved Form invocation.") }
+            if content.frames[child].inherited { fail invalid("Missing Form resources.") }
+            frame = child
+        }
+        expected_frames.push(frame)
+        let marker = region_marker(model, reg, i)
+        let b = if wanted_slot.get_cloned(frame) is .Some(existing) { existing } else {
+            let n = wanted_buckets.len()
+            wanted_buckets.push(Map.new())
+            wanted_slot.insert(frame, n)
+            n
+        }
+        if wanted_buckets[b].contains_str(marker) { fail invalid("Duplicate paint locator.") }
+        wanted_buckets[b].insert(move marker, i)
+    }
+    let found = 0u64
+    let update = changes.targets.get_cloned(reg.target)
+    let unit_bits = if ctx.unit == 0.0 { 0u64 } else { ctx.unit.to_bits() }
+    let marks: Vec<u64> = if ctx.flags.track_marks { Vec.with_capacity(count) } else { [] }
+    for i in (ctx.outer_index + 1)..outer.next {
+        let mark = content.marks[i]
+        if mark.tag != "Figure" { continue }
+        let matched: Option<u64> = if found < count && mark.frame == expected_frames[found] &&
+            region_marker_eq(model, reg, found, mark.property) {
+            .Some(found)
+        } else if wanted_slot.get_cloned(mark.frame) is .Some(b) {
+            wanted_buckets[b].get_cloned_str(mark.property)
+        } else {
+            .None
+        }
+        let .Some(n) = matched else { continue }
+        if n != found { fail invalid("Ambiguous or out-of-order paint marker.") }
+        if !mark.empty_properties || mark.next != i + 1 { fail invalid("Invalid paint marker.") }
+        let base_idx = region_base(reg, n)
+        let latent = region_latent(model, reg, n)
+        let base = model.bases[base_idx]
+        let path = check_scope(page, mark, base, latent, selected, ctx.unit)?
+        if ctx.flags.compute_summaries {
+            for (parameter, prop) in links {
+                observe(mut summaries[parameter], prop, base, latent, page.index().to_u64(), ctx.unit, mark.graphics.matrix)?
+            }
+        } else if ctx.flags.has_previews && !edits.invalidate_preview {
+            for (parameter, prop) in links {
+                if parameter < changed_params.len() && changed_params[parameter] &&
+                    eligible(prop, Capability { stroke: base.strokes, fill: base.fills || latent }) {
+                    edits.invalidate_preview = true
+                    break
+                }
+            }
+        }
+        if latent {
+            let pid = mark.first_path
+            edits.latent.push(pid)
+            if pid < edits.latent_flags.len() { edits.latent_flags[pid] = true }
+        }
+        if ctx.flags.track_marks { marks.push(i) }
+        if ctx.flags.apply_paints && update is .Some(next) {
+            let scale_bits = if base.strokes && next.width_bound {
+                let scale = uniform_scale(mark.graphics.matrix)?
+                scale.to_bits()
+            } else { 0u64 }
+            let memo_key = MemoKey {
+                target_slot: ctx.target_slot, base: base_idx, latent,
+                unit_bits, scale_bits,
+            }
+            if paint_memo.get_view(memo_key) is .Some(cached) {
+                if cached.op != path.operator || cached.style != path.style {
+                    edits.paints.push(path.paint_compiled(cached.compiled))
+                }
+            } else {
+                let (op, style) = effective(base, latent, next, ctx.unit, mark.graphics.matrix)?
+                let values = operands(base, style)?
+                let compiled = x.pdf.Paint.compile(values, op) catch { e => fail pdf_error(e) }
+                if op != path.operator || style != path.style {
+                    edits.paints.push(path.paint_compiled(compiled))
+                }
+                paint_memo.insert(memo_key, MemoPaint { op: move op, style: move style, compiled: move compiled })
+            }
+        }
+        found += 1
+    }
+    if found != count { fail invalid("Unresolved paint locator.") }
+    if ctx.flags.track_marks && marks.len() > 0 {
+        edits.regions.push(BoundRegion { index: ctx.region_index, outer: ctx.outer_index, marks: move marks })
+    }
+}
+
+pub fn inspect_page(mut page: x.pdf.EditPage, mut budget: Budget, capture: bool = false) -> x.pdf.Content fails { Error } {
+    let bytes = if capture { std.num.min<u64>(budget.bytes, PDF_LIMIT) } else { budget.bytes }
+    let limits = x.pdf.ContentLimits { bytes, stream: STREAM_LIMIT, frames: budget.visits }
+    let content = if capture {
+        page.capture(limits) catch { e => fail pdf_error(e) }
+    } else { page.content(limits) catch { e => fail pdf_error(e) } }
+    consume(mut budget, content.bytes)?
+    budget.visits -= content.frames.len()
+    move content
+}
+
+priv fn traverse_opts(
+    doc: x.pdf.Document, mut draft: x.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
+    mut budget: Budget, config: TraverseConfig, retained: Option<[Option<u64>]>, prior_costs: [(u64, u64)],
+    mut out_costs: Vec<(u64, u64)>,
+) -> Vec<Summary> fails { Error } {
+    let definitions = member(root, "parameters")?
+    let summaries: Vec<Summary> = if config.compute_summaries {
+        let s: Vec<Summary> = Vec.with_capacity(definitions.len())
+        for _ in 0..definitions.len() { s.push(Summary {}) }
+        move s
+    } else { [] }
+    let pages = draft.pages()
+    let has_previews = !model.previews.is_empty() && !changes.values.is_empty()
+    let changed_params: Vec<bool> = if has_previews && !config.compute_summaries {
+        let flags: Vec<bool> = Vec.with_capacity(definitions.len())
+        let fields = definitions.fields()
+        while fields.next(definitions) is .Some(field) {
+            flags.push(changes.values.contains(field.key_str()))
+        }
+        move flags
+    } else { [] }
+    let target_memo: Map<str, u64> = Map.new()
+    let paint_memo: Map<MemoKey, MemoPaint> = Map.new()
+    for p in 0..model.pages.len() {
+        let regions = model.pages[p]
+        if regions.len() == 0 {
+            if config.record_costs { out_costs.push((0u64, 0u64)) }
+            continue
+        }
+        let page_edited = if changes.targets.is_empty() { false } else {
+            for reg in regions { if changes.targets.contains(reg.target) { break true } } else { false }
+        }
+        let page_retained = match retained {
+            .Some(idx) => p < idx.len() && idx[p].is_some(),
+            .None => true,
+        }
+        if config.skip_unedited && (!page_edited || !page_retained) {
+            if p < prior_costs.len() {
+                let (bytes_cost, visits_cost) = prior_costs[p]
+                consume(mut budget, bytes_cost)?
+                visit(mut budget, visits_cost)?
+            }
+            continue
+        }
+        let before_bytes = budget.bytes
+        let before_visits = budget.visits
+        let source = doc.pages().get(p.to_i64()) catch { e => fail pdf_error(e) }
+        let unit = source.user_unit()
+        let page = pages.get(p.to_i64()) catch { e => fail pdf_error(e) }
+        let content = inspect_page(mut page, mut budget)?
+        let names: Map<str, u64> = Map.new()
+        for i in 0..regions.len() {
+            let name = regions[i].marker
+            if names.contains_str(name) { fail invalid("Repeated region name.") }
+            names.insert(name.clone(), i)
+        }
+        let found: Vec<bool> = Vec.filled(regions.len(), false)
+        let found_count = 0u64
+        let edits = PageEdits { latent_flags: if config.validated_input { [] } else { Vec.filled(content.paths.len(), false) } }
+        let end = 0u64
+        for index in 0..content.marks.len() {
+            let mark = content.marks[index]
+            if mark.frame != 0 || mark.tag != "Figure" { continue }
+            let .Some(i) = names.get_cloned_str(mark.property) else { continue }
+            if index < end || found[i] { fail invalid("Nested or ambiguous region.") }
+            found[i] = true
+            found_count += 1
+            end = mark.next
+            let target_slot = target_memo.ensure_str(regions[i].target, target_memo.len())
+            let ctx = RegionContext {
+                region_index: i,
+                outer_index: index,
+                target_slot,
+                unit,
+                flags: RegionFlags {
+                    track_marks: page_edited && page_retained,
+                    apply_paints: page_retained,
+                    compute_summaries: config.compute_summaries,
+                    has_previews,
+                },
+            }
+            check_region(page, content, regions[i], model, changes, ctx, changed_params.view_of(), mut paint_memo, mut edits, mut summaries)?
+        }
+        if found_count != regions.len() { fail invalid("Missing region.") }
+        if !config.validated_input {
+            check_fills(page, content.paths, edits.latent, edits.latent_flags)?
+        }
+        if edits.paints.len() != 0 {
+            let report = page.apply_report(edits.paints) catch { e => fail pdf_error(e) }
+            if report.renamed_forms {
+                let after = inspect_page(mut page, mut budget)?
+                if after.marks.len() != content.marks.len() || after.frames.len() != content.frames.len() {
+                    fail invalid("Paint changed the marked content structure.")
+                }
+                for binding in edits.regions {
+                    rebind(after, binding, regions[binding.index], model, mut changes)?
+                }
+            }
+        }
+        if has_previews && !config.compute_summaries && edits.invalidate_preview {
+            let _ = changes.pages.insert(p)
+        }
+        if config.record_costs {
+            out_costs.push((before_bytes - budget.bytes, before_visits - budget.visits))
+        }
+    }
+    if config.compute_summaries {
+        summarize(definitions, model.schemas, mut summaries)?
+        if has_previews {
+            let fields = definitions.fields()
+            for i in 0..summaries.len() {
+                let .Some(field) = fields.next(definitions) else { fail invalid("Missing parameter.") }
+                if changes.values.contains(field.key_str()) {
+                    for page in summaries[i].pages { let _ = changes.pages.insert(page) }
+                }
+            }
+        }
+    }
+    move summaries
+}
+
+priv fn traverse(
+    doc: x.pdf.Document, mut draft: x.pdf.Draft, model: Manifest, mut changes: Changes, root: std.json.DocNode,
+    mut budget: Budget,
+) -> Vec<Summary> fails { Error } {
+    let costs: Vec<(u64, u64)> = []
+    traverse_opts(doc, mut draft, model, mut changes, root, mut budget, TraverseConfig {}, .None, [], mut costs)?
+}

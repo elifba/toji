@@ -50,7 +50,7 @@ def magna
   directory = File.join(ROOT, ".local/var/demo/magna")
   FileUtils.mkdir_p(directory)
   source = File.join(ROOT, ".local/var/demo/dolor/dolor.pdf")
-  source = File.join(ROOT, "web/test/fixtures/dolor.pdf") unless File.file?(source)
+  source = File.join(ROOT, "web/demos/dolor.pdf") unless File.file?(source)
   inputs = File.join(directory, "inputs.json")
   File.write(inputs, JSON.generate("fixture" => source))
   staged = File.join(directory, "composed.pdf")
@@ -66,12 +66,12 @@ end
 
 def install
   files = {
-    "dolor/dolor.pdf" => "web/test/fixtures/dolor.pdf",
-    "minim/minim.pdf" => "web/test/fixtures/recipe/minim.pdf",
-    "culpa/culpa.pdf" => "web/test/fixtures/recipe/culpa.pdf",
-    "nulla/nulla.json" => "web/test/fixtures/recipe/nulla.json",
-    "lorem/lorem.pdf" => "web/test/fixtures/toc/lorem.pdf",
-    "ipsum/ipsum.pdf" => "web/test/fixtures/toc/ipsum.pdf",
+    "dolor/dolor.pdf" => "web/demos/dolor.pdf",
+    "minim/minim.pdf" => "web/demos/recipe/minim.pdf",
+    "culpa/culpa.pdf" => "web/demos/recipe/culpa.pdf",
+    "nulla/nulla.json" => "web/demos/recipe/nulla.json",
+    "lorem/lorem.pdf" => "web/demos/toc/lorem.pdf",
+    "ipsum/ipsum.pdf" => "web/demos/toc/ipsum.pdf",
     "magna/magna.pdf" => ".local/var/fixtures/magna.pdf"
   }
   files.each do |source, destination|
@@ -83,7 +83,7 @@ def install
     FileUtils.cp(source, destination)
   end
 
-  FileUtils.cp(File.join(__dir__, "magna/magna.json"), File.join(ROOT, "web/test/fixtures/magna.json"))
+  FileUtils.cp(File.join(__dir__, "magna/magna.json"), File.join(ROOT, "web/demos/magna.json"))
 end
 
 ARGV.each { |name| name == "install" ? install : remake(name) }

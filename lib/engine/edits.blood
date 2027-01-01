@@ -1,0 +1,97 @@
+namespace engine
+
+priv struct ReboundLocator {
+    priv steps: Vec<(str, u64)>,
+    priv marker: str,
+    priv base_idx: u64,
+    priv fill: str,
+}
+
+priv struct Changes {
+    priv values: std.BTreeMap<str, Option<str>>,
+    priv targets: std.BTreeMap<str, Choices>,
+    priv pages: std.BTreeSet<u64>,
+    priv records: std.BTreeMap<str, Vec<ReboundLocator>>,
+    priv bytes_left: u64 = MANIFEST_LIMIT,
+}
+
+priv fn changeset() -> Changes {
+    Changes {
+        values: std.BTreeMap.new(), targets: std.BTreeMap.new(), pages: std.BTreeSet.new(), records: std.BTreeMap.new(),
+    }
+}
+
+priv fn clear(mut c: Choices, p: Property) {
+    match p {
+        .Width => { c.width = .None },
+        .StrokeColor => { c.stroke = .None },
+        .FillColor => { c.fill = .None },
+        .StrokeOpacity => { c.stroke_alpha = .None },
+        .FillOpacity => { c.fill_alpha = .None },
+        .Display => { c.hidden = .None },
+    }
+}
+
+priv fn assign(
+    mut changes: Changes, model: Manifest, index: u64, id: str, definition: std.json.DocNode, next: Option<std.json.DocNode>,
+) fails { Error } {
+    let binding = member(definition, "binding")?
+    let schema: view Schema = model.schemas[index]
+    let p = schema.property
+    let old = definition.get("value")
+    if next is .Some(value) {
+        choice(schema, value)?
+        if old is .Some(previous) {
+            if numeric(p) {
+                if real(previous)? == real(value)? { return }
+            } else if text(previous)? == text(value)? { return }
+        }
+        changes.values.insert(id.clone(), .Some(canonical_scalar(value)?))
+    } else {
+        if old is .None { return }
+        changes.values.insert(id.clone(), .None)
+    }
+    for target in ids(member(binding, "targets")?)? {
+        let .Some(saved) = model.selected.get_cloned(target) else { fail invalid("Unknown target.") }
+        let current = changes.targets.get_cloned(target) ?? saved
+        if next is .Some(value) { select(mut current, p, value)? } else { clear(mut current, p) }
+        changes.targets.insert(target.clone(), current)
+    }
+}
+
+priv fn requested(
+    parameters: std.json.DocNode, model: Manifest, patch: std.json.DocNode, resets: Option<std.json.DocNode>,
+) -> Changes fails { Error } {
+    if !patch.is_object() { fail invalid("Expected an object of overrides.") }
+    let updates = index_object(patch)
+    let reset: std.BTreeSet<str> = std.BTreeSet.new()
+    if resets is .Some(list) {
+        for id in ids(list, true)? { let _ = reset.insert(id.clone()) }
+    }
+    let changes = changeset()
+    let matched = 0u64
+    let index = 0u64
+    let it = parameters.fields()
+    while it.next(parameters) is .Some(field) {
+        let id = field.key_str()
+        let remove = resets is .None || reset.remove(id)
+        let value = updates.get_cloned(id)
+        if value is .Some(_) { matched += 1 }
+        if remove || value is .Some(_) {
+            assign(mut changes, model, index, id, field.value, value) catch {
+                e => fail at_request(move e, "/${pointer(id)}")
+            }
+        }
+        index += 1
+    }
+    if matched != updates.len() {
+        let known = index_object(parameters)
+        let keys = patch.fields()
+        while keys.next(patch) is .Some(field) {
+            let id = field.key_str()
+            if !known.contains(id) { fail at_request(invalid("Unknown parameter ID."), "/${pointer(id)}") }
+        }
+    }
+    if !reset.is_empty() { fail invalid("Unknown reset parameter ID.") }
+    move changes
+}

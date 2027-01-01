@@ -2,6 +2,7 @@
 .DEFAULT_GOAL := help
 .NOTPARALLEL:
 platform := $(shell uname -s | tr A-Z a-z)-$(shell uname -m)
+export BUNDLE_GEMFILE ?= $(abspath test/Gemfile)
 export TOJI_CLI ?= $(abspath .local/var/$(platform)/cpp/build/native/toji)
 samples := dolor minim culpa magna nulla lorem ipsum
 

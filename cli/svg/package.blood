@@ -1,0 +1,11 @@
+Package {
+    name: "cli_svg"
+    src: "."
+    ffi: Ffi {
+        symbols: ["toji_cli_run", "toji_svg_*", "signal"]
+    }
+    deps: [
+        Dep { name: "engine" },
+        Dep { name: "cli", allow_ffi: true },
+    ]
+}

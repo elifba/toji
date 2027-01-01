@@ -13,7 +13,7 @@ import {
 } from "node:fs"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { dirname, join, resolve } from "node:path"
+import { dirname, basename, join, resolve } from "node:path"
 import { homedir } from "node:os"
 
 const version = readFileSync(resolve("../VERSION"), "utf8").trim()
@@ -48,12 +48,12 @@ const wasm = resolve(process.env.TOJI_WASM_DIR ?? "../.local/var/package/wasm")
 const cache = process.platform === "darwin" ? join(homedir(), "Library/Caches/Toji") : join(homedir(), ".cache/toji")
 let outputDirectory = resolve("../.local/var/js/dist")
 const examples = new Map([
-  ["dolor.pdf", "test/fixtures/dolor.pdf"],
-  ["nulla.json", "test/fixtures/recipe/nulla.json"],
-  ["recipe/minim.pdf", "test/fixtures/recipe/minim.pdf"],
-  ["recipe/culpa.pdf", "test/fixtures/recipe/culpa.pdf"],
-  ["toc/lorem.pdf", "test/fixtures/toc/lorem.pdf"],
-  ["toc/ipsum.pdf", "test/fixtures/toc/ipsum.pdf"],
+  ["dolor.pdf", "demos/dolor.pdf"],
+  ["nulla.json", "demos/recipe/nulla.json"],
+  ["recipe/minim.pdf", "demos/recipe/minim.pdf"],
+  ["recipe/culpa.pdf", "demos/recipe/culpa.pdf"],
+  ["toc/lorem.pdf", "demos/toc/lorem.pdf"],
+  ["toc/ipsum.pdf", "demos/toc/ipsum.pdf"],
 ])
 const screencasts: { id: string }[] = JSON.parse(readFileSync("public/help/catalog.json", "utf8"))
 
@@ -177,6 +177,22 @@ function prepare() {
     if (statSync(file).isDirectory()) {
       if (!readdirSync(file).length) rmSync(file, { recursive: true, force: true })
     } else if (!contents.has(path)) rmSync(file, { force: true })
+  }
+  const currentName = basename(assets)
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000
+  try {
+    for (const entry of readdirSync(dirname(assets))) {
+      if (entry === currentName || entry.startsWith("stage-")) continue
+      const sibling = join(dirname(assets), entry)
+      try {
+        if (statSync(sibling).isDirectory() && statSync(sibling).mtimeMs < cutoff)
+          rmSync(sibling, { recursive: true, force: true })
+      } catch {
+        /* Ignore snapshots removed concurrently. */
+      }
+    }
+  } catch {
+    /* Ignore inaccessible snapshot parent directories. */
   }
   return assets
 }

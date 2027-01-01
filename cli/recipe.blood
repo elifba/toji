@@ -1,0 +1,183 @@
+namespace cli
+
+priv fn emit_checks(
+    report: [u8], mode: CheckMode,
+) needs { std.os.Libc } fails { StdoutError } {
+    for line in format_recipe_checks(report, mode) {
+        if mode is .Jsonl { write_stdout(line.view_of())? }
+        else { write_stderr(line.view_of()) }
+    }
+}
+
+priv fn fail_fallback_report() -> str { "{\"state\":\"error\",\"inputs\":[]}" }
+
+priv fn input_error_report(id: str, move error: engine.Error) -> engine.Error {
+    let location = "/inputs/${engine.pointer(id)}"
+    let reported = if error.source.len() == 0 || error.location.len() == 0 {
+        engine.Error {
+            code: error.code,
+            message: error.message,
+            source: "request",
+            location: location.clone(),
+        }
+    } else {
+        error
+    }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("state", "error")
+    out.key("inputs")
+    out.begin_array()
+    out.begin_object()
+    out.field_str("input", id)
+    out.field_str("state", "error")
+    out.key("diagnostics")
+    out.begin_array()
+    push_error_object(mut out, reported, false)
+    out.end_array()
+    out.end_object()
+    out.end_array()
+    out.end_object()
+    let checks = std.text.from_utf8_slice(out.view_of()) catch { std.Malformed { .. } => fail_fallback_report() }
+    engine.Error {
+        code: reported.code,
+        message: reported.message,
+        source: reported.source,
+        location: reported.location,
+        checks: move checks,
+    }
+}
+
+priv fn read_recipe_input(
+    mapped: bool, root: [u8], id: str, label: [u8], remaining: u64, mut cancel: Cancel,
+) -> std.bytes.Bytes needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    if mapped {
+        read_input(label, remaining, mut cancel) catch {
+            CancelError {} => fail CancelError {},
+            HostError { message } => {
+                fail HostError {
+                    message: "Cannot bind Recipe Input ${quote_str(id)} from ${quote_bytes(label)}: $message",
+                }
+            },
+            engine.Error { code, message, source, location, checks } => {
+                fail input_error_report(id, engine.Error { code, message, source, location, checks })
+            },
+        }
+    } else {
+        read_at(root, id, remaining, mut cancel) catch {
+            CancelError {} => fail CancelError {},
+            HostError { message } => {
+                fail HostError {
+                    message: "Cannot bind Recipe Input ${quote_str(id)} from ${quote_bytes(label)}: $message",
+                }
+            },
+            engine.Error { code, message, source, location, checks } => {
+                fail input_error_report(id, engine.Error { code, message, source, location, checks })
+            },
+        }
+    }
+}
+
+pub fn run_recipe(
+    args: Args, operation: str, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
+    if operation != "resolve" {
+        validate_args(args, ["--output"], ["--root", "--inputs", "--force", "--verbose", "--jsonl"])?
+    } else {
+        validate_args(args, [], ["--root", "--inputs", "--force", "--verbose", "--jsonl"])?
+    }
+    let mapped = args.options.contains("--inputs")
+    if mapped && args.options.contains("--root") {
+        fail HostError { message: "Use --inputs for explicit bindings or --root for filename lookup." }
+    }
+    let recipe_bytes = read_input(args.input.view_of(), RECIPE_LIMIT, mut cancel)?
+    let defs_bytes = engine.recipe_inputs(recipe_bytes.view_of())?
+    let defs_doc = std.json.Doc.new()
+    defs_doc.parse_bytes_into_with(defs_bytes.view_of(), std.json.ParseOptions { max_depth: 8, surrogates: .Reject }) catch {
+        std.json.Bad { .. } => fail engine.Error { code: "invalid-request", message: "Invalid Recipe inputs.", source: "request", location: "/inputs" },
+    }
+    let defs = defs_doc.root()
+    let paths: std.Map<str, std.bytes.Bytes> = std.Map.new()
+    if mapped {
+        paths = parse_bindings(option_bytes(args, "--inputs")?, mut cancel)?
+        for id in paths.keys_view() {
+            if defs.get(id) is .None {
+                fail engine.Error {
+                    code: "invalid-request",
+                    message: "Unknown Recipe Input binding.",
+                    source: "request",
+                    location: "/inputs/${engine.pointer(id)}",
+                }
+            }
+        }
+        if paths.len() != defs.len() {
+            fail engine.Error {
+                code: "invalid-request",
+                message: "Recipe Input bindings do not match.",
+                source: "request",
+                location: "/inputs",
+            }
+        }
+    }
+    let has_root = args.options.contains("--root")
+    let root_bytes = if has_root {
+        std.bytes.Bytes.from_vec(option_bytes(args, "--root")?.to_vec())
+    } else {
+        std.bytes.Bytes.from_vec(std.bytes.of_str("."))
+    }
+    if has_root { check_directory(root_bytes.view_of(), mut cancel)? }
+    let inputs: Vec<engine.Input> = []
+    let remaining = engine.PDF_LIMIT
+    let it = defs.fields()
+    while it.next(defs) is .Some(field) {
+        let id = field.key_str()
+        let label = if mapped {
+            match paths.get_view(id) {
+                .Some(v) => std.bytes.Bytes.from_vec(v.view_of().to_vec()),
+                .None => std.bytes.Bytes.from_vec(std.bytes.of_str(id)),
+            }
+        } else {
+            std.bytes.Bytes.from_vec(std.bytes.of_str(id))
+        }
+        let bytes = read_recipe_input(mapped, root_bytes.view_of(), id, label.view_of(), remaining, mut cancel)?
+        remaining -= bytes.len()
+        inputs.push(engine.Input { id: move id, bytes: move bytes })
+    }
+    check_cancel(mut cancel)?
+    let bound: Vec<engine.Bound> = []
+    defer engine.release_bound(move bound)
+    let force = args.options.contains("--force")
+    let resolved = engine.resolve_bound(recipe_bytes.view_of(), inputs.view_of(), force, mut bound)?
+    check_cancel(mut cancel)?
+    let jsonl = args.options.contains("--jsonl")
+    let verbose = args.options.contains("--verbose")
+    let check_mode = if jsonl { CheckMode.Jsonl } else if verbose { CheckMode.Verbose } else { CheckMode.ReviewOnly }
+    emit_checks(resolved.checks.view_of(), check_mode)?
+    let result_bytes = if operation == "resolve" {
+        resolved.plan
+    } else if operation == "align" {
+        install_output(option_bytes(args, "--output")?, resolved.aligned.view_of(), "\n", mut cancel)?
+        std.bytes.Bytes.from_vec(std.bytes.of_str("{\"ok\":true}"))
+    } else {
+        let artifact = engine.compose_bound(resolved.plan.view_of(), inputs.view_of(), bound.view_of())?
+        install_output(option_bytes(args, "--output")?, artifact.document.view_of(), [], mut cancel)?
+        artifact.provenance
+    }
+    if jsonl {
+        let prefix = "{\"type\":\"result\",\"operation\":${quote_str(operation)},\"result\":"
+        if result_bytes.len() > PIPELINE_LIMIT - prefix.len() - 1 {
+            fail engine.limit("Serialized JSON exceeds the trusted byte limit.")
+        }
+        let line = std.bytes.Bytes.with_capacity(prefix.len() + result_bytes.len() + 2)
+        line.push_str(prefix)
+        line.push_bytes(result_bytes.view_of())
+        line.push_str("}\n")
+        if !has_json_controls(line.view_of()) {
+            write_stdout(line.view_of())?
+        } else {
+            write_stdout(escape_json_controls(line.view_of()).view_of())?
+        }
+    } else {
+        write_json_line(result_bytes.view_of())?
+    }
+}

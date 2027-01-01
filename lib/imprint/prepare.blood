@@ -1,7 +1,7 @@
 namespace imprint
 
 priv struct Captured {
-    priv bases: std.json.Writer = toji.object_writer(),
+    priv bases: std.json.Writer = engine.object_writer(),
     priv ids: std.BTreeMap<str, str> = std.BTreeMap.new(),
     priv paints: Vec<x.pdf.Paint> = [],
     priv records: Vec<PaintRecord> = [],
@@ -22,8 +22,8 @@ priv fn encode_color(mut out: std.json.Writer, parts: Vec<str>, stroke: bool) {
     out.end_object()
 }
 
-priv fn remember(mut capture: Captured, base: toji.Baseline) -> str fails { toji.Error } {
-    let out = toji.object_writer()
+priv fn remember(mut capture: Captured, base: engine.Baseline) -> str fails { engine.Error } {
+    let out = engine.object_writer()
     out.field_str("paint", base.op)
     out.field_str("width", base.spelling.width)
     out.key("stroke")
@@ -39,38 +39,38 @@ priv fn remember(mut capture: Captured, base: toji.Baseline) -> str fails { toji
     if capture.ids.get_cloned(encoded) is .Some(id) { return move id }
     let id = "B${capture.ids.len()}"
     capture.bases.key(id)
-    toji.emit(mut capture.bases, encoded)?
-    if capture.bases.len() > toji.MANIFEST_LIMIT { fail toji.limit("Captured baselines exceed 16 MiB.") }
+    engine.emit(mut capture.bases, encoded)?
+    if capture.bases.len() > engine.MANIFEST_LIMIT { fail engine.limit("Captured baselines exceed 16 MiB.") }
     capture.ids.insert(move encoded, id.clone())
     move id
 }
 
-priv fn original(move op: str, sample: x.pdf.Sample, hidden: bool) -> toji.Baseline fails { toji.Error } {
+priv fn original(move op: str, sample: x.pdf.Sample, hidden: bool) -> engine.Baseline fails { engine.Error } {
     if op == "F" { op = "f" }
     let strokes = op != "f" && op != "f*"
     let fills = op != "s" && op != "S"
     let style = sample.style.clone()
     if !fills { style.fill_alpha = 0.0 }
     let spelling = x.pdf.PaintOperands {
-        width: toji.decimal(style.width)?, stroke: toji.components(style.stroke)?, fill: toji.components(style.fill)?,
-        stroke_alpha: toji.decimal(style.stroke_alpha)?, fill_alpha: toji.decimal(style.fill_alpha)?,
+        width: engine.decimal(style.width)?, stroke: engine.components(style.stroke)?, fill: engine.components(style.fill)?,
+        stroke_alpha: engine.decimal(style.stroke_alpha)?, fill_alpha: engine.decimal(style.fill_alpha)?,
     }
     let even_odd = op.byte(op.len() - 1) == '*'
-    toji.Baseline { strokes, fills, op: move op, style: move style, spelling: move spelling, hidden, even_odd }
+    engine.Baseline { strokes, fills, op: move op, style: move style, spelling: move spelling, hidden, even_odd }
 }
 
 priv fn capture_paths(
     page: x.pdf.EditPage, content: x.pdf.Content, source: Declaration, targets: [str], mut capture: Captured,
-) fails { toji.Error } {
+) fails { engine.Error } {
     let filled: Map<Vec<u8>, ()> = Map.new()
     let geom_buf = std.bytes.Bytes.new()
     let need_fill = false
     source.targets.for_each { _, value => if value.latent { need_fill = true } }
     if need_fill {
         for i in 0..content.paths.len() {
-            let op = content.paths.operator_bytes(i) catch { e => fail toji.pdf_error(e) }
+            let op = content.paths.operator_bytes(i) catch { e => fail engine.pdf_error(e) }
             if !std.bytes.eq(op, "s") && !std.bytes.eq(op, "S") {
-                toji.geometry_key_into(page, i, mut geom_buf)?
+                engine.geometry_key_into(page, i, mut geom_buf)?
                 if filled.index_of_slice_opt(geom_buf.view_of()) is .None {
                     filled.insert(geom_buf.view_of().to_vec(), ())
                 }
@@ -82,37 +82,37 @@ priv fn capture_paths(
     for run in 0..targets.len() {
         let target = targets[run]
         if target == "" { continue }
-        let .Some(info) = source.targets.get_view(target) else { fail invalid("Unknown rendered target.") }
+        let .Some(info) = source.targets.get_view(target) else { fail imprinter_error("Unknown rendered target.") }
         while next < content.marks.len() && (content.marks[next].frame != 0 || content.marks[next].tag != "Figure") {
             next += 1
         }
-        if next >= content.marks.len() { fail invalid("Missing rendered region.") }
+        if next >= content.marks.len() { fail imprinter_error("Missing rendered region.") }
         let outer = content.marks[next]
         if outer.property != "R$run" || !outer.balanced {
-            fail invalid("Unexpected rendered region.")
+            fail imprinter_error("Unexpected rendered region.")
         }
         next = outer.next
-        if outer.first_path == outer.end_path { fail invalid("Selected element has no editable paths.") }
-        if outer.end_path - outer.first_path > 500_000 - capture.records.len() {
-            fail toji.limit("More than 500000 paint occurrences.")
+        if outer.first_path == outer.end_path { fail imprinter_error("Selected element has no editable paths.") }
+        if outer.end_path - outer.first_path > engine.OCCURRENCE_LIMIT - capture.records.len() {
+            fail engine.limit("More than 500000 paint occurrences.")
         }
         for i in outer.first_path..outer.end_path {
             let sample = page.sample(i, info.width) catch {
-                x.pdf.Error.Invalid { reason } => fail invalid(reason),
-                e => fail toji.pdf_error(e),
+                x.pdf.Error.Invalid { reason } => fail imprinter_error(reason),
+                e => fail engine.pdf_error(e),
             }
-            let op = content.paths.operator(i) catch { e => fail toji.pdf_error(e) }
+            let op = content.paths.operator(i) catch { e => fail engine.pdf_error(e) }
             let base = original(move op, sample, info.hidden)?
-            let duplicate = if !filled.is_empty() {
-                toji.geometry_key_into(page, i, mut geom_buf)?
+            let duplicate = if !base.fills && info.latent && sample.closed && !filled.is_empty() {
+                engine.geometry_key_into(page, i, mut geom_buf)?
                 filled.index_of_slice_opt(geom_buf.view_of()).is_some()
             } else { false }
             let latent = !base.fills && info.latent && sample.closed && !duplicate
-            let (operator, style) = toji.effective(base, latent, info.selected, 1.0, sample.matrix)?
+            let (operator, style) = engine.effective(base, latent, info.selected, 1.0, sample.matrix)?
             let marker = "P${counts[sample.frame]}"
             counts[sample.frame] += 1
-            let values = toji.operands(base, style)?
-            let change = sample.isolate(marker, values, operator) catch { e => fail toji.pdf_error(e) }
+            let values = engine.operands(base, style)?
+            let change = sample.isolate(marker, values, operator) catch { e => fail engine.pdf_error(e) }
             let id = remember(mut capture, base)?
             let fill = if base.fills { "existing" } else if latent { "latent" } else { "none" }
             capture.records.push(PaintRecord { index: i, marker: move marker, baseline: move id, fill: move fill })
@@ -122,14 +122,14 @@ priv fn capture_paths(
 }
 
 priv struct Metadata {
-    priv areas: std.json.Writer = toji.object_writer(),
-    priv targets: std.json.Writer = toji.object_writer(),
-    priv sets: toji.RecordSets = toji.RecordSets {},
+    priv areas: std.json.Writer = engine.object_writer(),
+    priv targets: std.json.Writer = engine.object_writer(),
+    priv sets: engine.RecordSets = engine.RecordSets {},
 }
 
 priv fn capture_metadata(
     targets: [str], content: x.pdf.Content, capture: Captured, fixed: u64,
-) -> Metadata fails { toji.Error } {
+) -> Metadata fails { engine.Error } {
     let data = Metadata {}
     let seen: std.BTreeSet<str> = std.BTreeSet.new()
     let repeated: std.BTreeSet<str> = std.BTreeSet.new()
@@ -150,13 +150,13 @@ priv fn capture_metadata(
         }
         let id = "R$i"
         regions[pos].push(id.clone())
-        let out = toji.array_writer()
+        let out = engine.array_writer()
         let shared = false
         let refs: std.BTreeSet<str> = std.BTreeSet.new()
         while index < capture.records.len() {
             let rec = capture.records[index]
-            let path = content.paths.get(rec.index.to_i64()) catch { e => fail toji.pdf_error(e) }
-            if path.calls.len() == 0 || path.calls.len() > 16 { fail toji.limit("Invalid Form depth.") }
+            let path = content.paths.get(rec.index.to_i64()) catch { e => fail engine.pdf_error(e) }
+            if path.calls.len() == 0 || path.calls.len() > engine.FORM_DEPTH_LIMIT { fail engine.limit("Invalid Form depth.") }
             if path.calls[0].marker != id { break }
             shared = shared || repeated.contains(path.calls[0].resource)
             let _ = refs.insert(rec.baseline.clone())
@@ -165,8 +165,8 @@ priv fn capture_metadata(
                 let call = path.calls[step]
                 steps.push((call.resource.clone(), if step == 0 { 0u64 } else { call.occurrence }))
             }
-            toji.write_locator(mut out, steps, rec.marker, rec.baseline, rec.fill)
-            if out.len() > toji.MANIFEST_LIMIT { fail toji.limit("Captured records exceed 16 MiB.") }
+            engine.write_locator(mut out, steps, rec.marker, rec.baseline, rec.fill)
+            if out.len() > engine.MANIFEST_LIMIT { fail engine.limit("Captured records exceed 16 MiB.") }
             index += 1
         }
         out.end_array()
@@ -175,46 +175,46 @@ priv fn capture_metadata(
         data.areas.field_u64("page", 0)
         data.areas.field_str("marker", id)
         if shared {
-            data.areas.field_str("recordSet", toji.store_records(mut data.sets, out.finish())?)
+            data.areas.field_str("recordSet", engine.store_records(mut data.sets, out.finish())?)
             data.areas.key("baselineRefs")
             data.areas.begin_object()
             refs.for_each { key => data.areas.field_str(key, key) }
             data.areas.end_object()
-        } else { toji.section(mut data.areas, "records", out)? }
+        } else { engine.section(mut data.areas, "records", out)? }
         data.areas.end_object()
-        if fixed + data.areas.len() + data.sets.data.len() > toji.MANIFEST_LIMIT {
-            fail toji.limit("Captured records exceed 16 MiB.")
+        if fixed + data.areas.len() + data.sets.data.len() > engine.MANIFEST_LIMIT {
+            fail engine.limit("Captured records exceed 16 MiB.")
         }
     }
     data.areas.end_object()
-    if index != capture.records.len() { fail invalid("Lost a captured record.") }
+    if index != capture.records.len() { fail imprinter_error("Lost a captured record.") }
     ids.for_each { id, pos => data.targets.field(id, regions[pos]) }
     data.targets.end_object()
     let sets = if data.sets.ids.is_empty() { 0u64 } else { data.sets.data.len() + r#","recordSets":}"#.len() }
-    if fixed + data.areas.len() + data.targets.len() + sets > toji.MANIFEST_LIMIT {
-        fail toji.limit("Captured manifest exceeds 16 MiB.")
+    if fixed + data.areas.len() + data.targets.len() + sets > engine.MANIFEST_LIMIT {
+        fail engine.limit("Captured manifest exceeds 16 MiB.")
     }
     move data
 }
 
 /// Mark selected paint on one rendered page and attach metadata before the only PDF write.
-pub fn prepare(move draft: x.pdf.Draft, move source: Declaration, targets: [str]) -> std.bytes.Bytes fails { toji.Error } {
-    let budget = toji.Budget {}
+priv fn prepare(move draft: x.pdf.Draft, move source: Declaration, targets: [str]) -> std.bytes.Bytes fails { engine.Error } {
+    let budget = engine.new_budget()
     let pages = draft.pages()
-    if pages.len() != 1 { fail invalid("Expected one rendered page.") }
-    let page = pages.first() catch { e => fail toji.pdf_error(e) }
+    if pages.len() != 1 { fail imprinter_error("Expected one rendered page.") }
+    let page = pages.first() catch { e => fail engine.pdf_error(e) }
     let capture = Captured {}
     let data = if source.targets.len() > 0 {
-        let content = toji.inspect_page(mut page, mut budget, true)?
+        let content = engine.inspect_page(mut page, mut budget, true)?
         capture_paths(page, content, source, targets, mut capture)?
         capture.bases.end_object()
         // Include the enclosing field names, commas and final brace before expanding streams.
         let fixed = source.out.len() + capture.bases.len() + r#","regions":,"targets":,"baselines":}"#.len()
         let metadata = capture_metadata(targets, content, capture, fixed)?
-        let report = page.apply_report(capture.paints) catch { e => fail toji.pdf_error(e) }
+        let report = page.apply_report(capture.paints) catch { e => fail engine.pdf_error(e) }
         if report.renamed_forms {
-            let after = toji.inspect_page(mut page, mut budget)?
-            if content.frames.len() != after.frames.len() { fail invalid("Changed Form structure.") }
+            let after = engine.inspect_page(mut page, mut budget)?
+            if content.frames.len() != after.frames.len() { fail imprinter_error("Changed Form structure.") }
             metadata = capture_metadata(targets, after, capture, fixed)?
         }
         move metadata
@@ -226,18 +226,18 @@ pub fn prepare(move draft: x.pdf.Draft, move source: Declaration, targets: [str]
         move empty
     }
     let Declaration { out, preview, .. } = move source
-    toji.section(mut out, "regions", data.areas)?
-    toji.section(mut out, "targets", data.targets)?
-    toji.section(mut out, "baselines", capture.bases)?
-    toji.write_sets(mut out, mut data.sets)?
+    engine.section(mut out, "regions", data.areas)?
+    engine.section(mut out, "targets", data.targets)?
+    engine.section(mut out, "baselines", capture.bases)?
+    engine.write_sets(mut out, mut data.sets)?
     out.end_object()
-    if out.len() > toji.MANIFEST_LIMIT { fail toji.limit("Captured manifest exceeds 16 MiB.") }
+    if out.len() > engine.MANIFEST_LIMIT { fail engine.limit("Captured manifest exceeds 16 MiB.") }
     let files = draft.attachments()
     if move preview is .Some(png) {
-        files.add("preview.png", "image/png", move png) catch { e => fail toji.pdf_error(e) }
+        files.add("preview.png", "image/png", move png) catch { e => fail engine.pdf_error(e) }
     }
-    files.add(toji.MANIFEST, "application/json", out.finish_bytes()) catch { e => fail toji.pdf_error(e) }
-    toji.finish(move draft, true, mut budget) catch {
+    files.add(engine.MANIFEST, "application/json", out.finish_bytes()) catch { e => fail engine.pdf_error(e) }
+    engine.finish(move draft, true, mut budget) catch {
         e => {
             if e.source == "manifest" && e.location.starts_with("/parameters/") { e.source = "declaration" }
             fail move e

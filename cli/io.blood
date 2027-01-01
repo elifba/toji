@@ -1,0 +1,438 @@
+namespace cli
+
+@derive(Copy)
+pub struct CancelError {}
+pub struct HostError { pub message: str }
+@derive(Copy)
+pub struct StdoutError {}
+
+pub linear struct Cancel {
+    priv watcher: Option<std.sys.SignalWatcher> = .None,
+}
+
+pub fn open_cancel() -> Cancel needs { std.sys.Signals } fails { HostError } {
+    let watcher = std.sys.Signals.open([.Int, .Term]) catch {
+        _ => fail HostError { message: "Cannot install interruption handlers." }
+    }
+    Cancel { watcher: .Some(move watcher) }
+}
+
+pub fn close_cancel(move cancel: Cancel) needs { std.sys.Signals } {
+    let Cancel { watcher } = move cancel
+    if move watcher is .Some(w) {
+        let _closed = match (try std.sys.Signals.close(move w)) {
+            .Ok => true,
+            .Err(_) => false,
+        }
+    }
+}
+
+pub fn check_cancel(mut cancel: Cancel) needs { std.sys.Signals } fails { CancelError } {
+    if cancel.watcher is .Some(w) {
+        let got = std.sys.Signals.try_recv(w) catch { std.sys.IoError { .. } => .None }
+        if got.is_some() { fail CancelError {} }
+    }
+}
+
+pub fn ignore_sigpipe() needs { std.sys.ProcSys } {
+    let _ = std.sys.ProcSys.signal(std.os.SIGPIPE, std.os.SIG_IGN)
+}
+
+priv fn write_all_fd(fd: i32, data: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    let pos = 0u64
+    while pos < data.len() {
+        let slice = data[pos..data.len()]
+        let n = std.os.Libc.write(fd, slice) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                fail e
+            }
+        }
+        if n <= 0 { fail std.os.Errno { code: std.os.EIO } }
+        pos += n.to_u64()
+    }
+}
+
+pub fn write_stdout(data: [u8]) needs { std.os.Libc } fails { StdoutError } {
+    write_all_fd(1, data) catch { _ => fail StdoutError {} }
+}
+
+pub fn write_stderr(data: [u8]) needs { std.os.Libc } {
+    // Best-effort diagnostic output; a broken stderr cannot be reported elsewhere.
+    let _wrote = match (try write_all_fd(2, data)) {
+        .Ok => true,
+        .Err(_) => false,
+    }
+}
+
+priv fn open_error(code: i32, what: str, mut cancel: Cancel) needs { std.sys.Signals } fails { CancelError, HostError } {
+    check_cancel(mut cancel)?
+    if code == std.os.ELOOP { fail HostError { message: "$what must not follow symlinks." } }
+    if code == std.os.ENOENT { fail HostError { message: "$what does not exist." } }
+    if code == std.os.ENOTDIR { fail HostError { message: "$what is not a directory." } }
+    if code == std.os.EACCES { fail HostError { message: "Permission denied opening $what." } }
+    fail HostError { message: "Cannot open $what." }
+}
+
+priv fn open_bytes_retry(
+    path: [u8], flags: i32, mode: u32, what: str, mut cancel: Cancel,
+) -> std.os.Fd needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError } {
+    while true {
+        check_cancel(mut cancel)?
+        let fd = std.os.open_bytes(path, flags, mode) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                open_error(e.code, what, mut cancel)?
+                fail HostError { message: "Cannot open $what." }
+            }
+        }
+        return move fd
+    }
+    fail HostError { message: "Cannot open $what." }
+}
+
+priv fn open_dir_retry(
+    path: [u8], what: str, mut cancel: Cancel,
+) -> std.os.DirFd needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError } {
+    while true {
+        check_cancel(mut cancel)?
+        let dir = std.os.DirFd.open_dir_bytes(path) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                open_error(e.code, what, mut cancel)?
+                fail HostError { message: "Cannot open $what." }
+            }
+        }
+        return move dir
+    }
+    fail HostError { message: "Cannot open $what." }
+}
+
+priv fn open_dir_at_retry(
+    parent: std.os.DirFd, name: [u8], what: str, mut cancel: Cancel,
+) -> std.os.DirFd needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError } {
+    while true {
+        check_cancel(mut cancel)?
+        let dir = std.os.DirFd.open_dir_at_nofollow_bytes(parent, name) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                open_error(e.code, what, mut cancel)?
+                fail HostError { message: "Cannot open $what." }
+            }
+        }
+        return move dir
+    }
+    fail HostError { message: "Cannot open $what." }
+}
+
+priv fn open_at_retry(
+    parent: std.os.DirFd, name: [u8], flags: i32, what: str, mut cancel: Cancel,
+) -> std.os.Fd needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError } {
+    while true {
+        check_cancel(mut cancel)?
+        let fd = std.os.DirFd.open_at_bytes(parent, name, flags, 0) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                open_error(e.code, what, mut cancel)?
+                fail HostError { message: "Cannot open $what." }
+            }
+        }
+        return move fd
+    }
+    fail HostError { message: "Cannot open $what." }
+}
+
+priv fn poll_readable(
+    fd: i32, mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError } {
+    while true {
+        check_cancel(mut cancel)?
+        let wfd = match cancel.watcher {
+            .Some(w) => match std.sys.Signals.poll_fd(w) {
+                .Some(b) => b.raw_fd(),
+                .None => -1i32,
+            },
+            .None => -1i32,
+        }
+        let batch = std.os.poll_batch(fd, std.os.POLLIN)
+        let nfds = 1u64
+        if wfd >= 0 {
+            batch.items[1] = std.os.PollFd { fd: wfd, events: std.os.POLLIN, revents: 0 }
+            nfds = 2
+        }
+        let _ = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(nfds), -1) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                fail HostError { message: "Cannot read input." }
+            }
+        }
+        check_cancel(mut cancel)?
+        if batch.items[0].revents != 0 { return }
+    }
+}
+
+priv fn read_fd_loop(
+    fd: i32, limit: u64, what: str, is_regular: bool, initial_len: u64, mut cancel: Cancel,
+) -> std.bytes.Bytes needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    if is_regular && initial_len > limit { fail engine.limit("Input exceeds its byte limit.") }
+    let out = if is_regular && initial_len > 0 { std.bytes.Bytes.with_capacity(initial_len) } else { std.bytes.Bytes.new() }
+    let chunk = [0u8; 65536]
+    while true {
+        check_cancel(mut cancel)?
+        if !is_regular { poll_readable(fd, mut cancel)? }
+        let n = std.os.Libc.read(fd, mut chunk) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                if !is_regular && e.code == std.os.EAGAIN { continue }
+                fail HostError { message: "Cannot read $what." }
+            }
+        }
+        if n < 0 { fail HostError { message: "Cannot read $what." } }
+        if n == 0 { break }
+        let count = n.to_u64()
+        if count > limit - out.len() { fail engine.limit("Input exceeds its byte limit.") }
+        out.push_bytes(chunk[0..count])
+    }
+    check_cancel(mut cancel)?
+    move out
+}
+
+priv fn read_fd_bounded(
+    fd: i32, limit: u64, what: str, mut cancel: Cancel,
+) -> std.bytes.Bytes needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    let st = std.sys.CStat { words: [0i64; 18] }
+    let _ = std.os.Libc.fstat(fd, mut st) catch { _ => fail HostError { message: "Cannot inspect $what." } }
+    let meta = std.sys.stat_meta(st)
+    read_fd_loop(fd, limit, what, meta.kind is .File, meta.len, mut cancel)?
+}
+
+pub fn read_input(
+    path: [u8], limit: u64, mut cancel: Cancel,
+) -> std.bytes.Bytes needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    if has_nul(path) { fail HostError { message: "Input path contains a null byte." } }
+    check_cancel(mut cancel)?
+    let label = "input ${quote_bytes(path)}"
+    if std.bytes.eq(path, "-") {
+        return read_fd_bounded(0, limit, label, mut cancel)?
+    }
+    let fd = open_bytes_retry(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0, label, mut cancel)?
+    defer {
+        let _ = try std.os.close(move fd)
+    }
+    let raw = fd.borrow().raw_fd()
+    let data = read_fd_bounded(raw, limit, label, mut cancel)?
+    move data
+}
+
+pub fn check_directory(
+    root: [u8], mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError } {
+    if root.len() == 0 || has_nul(root) {
+        fail HostError { message: "Recipe root must be an existing directory." }
+    }
+    let dir = open_dir_retry(root, "recipe root", mut cancel)?
+    std.os.DirFd.close_quiet(move dir)
+}
+
+priv fn split_lookup_path(file: str) -> (Vec<str>, str) fails { HostError } {
+    if file.len() == 0 || file.starts_with("/") || file.ends_with("/") ||
+        file.contains("\\") || file.contains(":") {
+        fail HostError { message: "Input lookup requires a relative path ID. Use --inputs for this ID." }
+    }
+    if file.contains("//") {
+        fail HostError { message: "Input lookup rejects empty path components. Use --inputs for this ID." }
+    }
+    let parts = file.split("/")
+    for part in parts {
+        if part.len() == 0 || part == "." || part == ".." {
+            fail HostError { message: "Input lookup rejects empty, . and .. path components. Use --inputs for this ID." }
+        }
+    }
+    let last_idx = parts.len() - 1
+    let leaf = parts[last_idx].clone()
+    let lower_suffix = if leaf.len() >= 4 {
+        let tail = leaf[leaf.len() - 4..leaf.len()].clone()
+        std.text.ascii_lower_str(tail)
+    } else {
+        ""
+    }
+    let final_leaf = if lower_suffix == ".pdf" { move leaf } else { "$leaf.pdf" }
+    let parents: Vec<str> = []
+    for i in 0..last_idx { parents.push(parts[i].clone()) }
+    (move parents, move final_leaf)
+}
+
+pub fn read_at(
+    root: [u8], file: str, limit: u64, mut cancel: Cancel,
+) -> std.bytes.Bytes needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError, engine.Error } {
+    check_cancel(mut cancel)?
+    if has_nul(root) || has_nul(file) { fail HostError { message: "Input path contains a null byte." } }
+    let (parents, leaf) = split_lookup_path(file)?
+    let dir = open_dir_retry(root, "recipe root", mut cancel)?
+    for component in parents {
+        let next = open_dir_at_retry(dir, component, "recipe directory", mut cancel) catch {
+            e => {
+                std.os.DirFd.close_quiet(move dir)
+                fail move e
+            }
+        }
+        let old = std.mem.replace(mut dir, move next)
+        std.os.DirFd.close_quiet(move old)
+    }
+    let fd = open_at_retry(
+        dir, leaf, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC,
+        "recipe Input", mut cancel,
+    ) catch {
+        e => {
+            std.os.DirFd.close_quiet(move dir)
+            fail move e
+        }
+    }
+    std.os.DirFd.close_quiet(move dir)
+    defer {
+        let _closed = match (try std.os.close(move fd)) {
+            .Ok => true,
+            .Err(_) => false,
+        }
+    }
+    let st = fd.fstat() catch { _ => fail HostError { message: "Cannot inspect recipe Input." } }
+    let meta = std.sys.stat_meta(st)
+    if !(meta.kind is .File) { fail HostError { message: "Recipe Inputs must be regular files." } }
+    let raw = fd.borrow().raw_fd()
+    read_fd_loop(raw, limit, "recipe Input", true, meta.len, mut cancel)?
+}
+
+priv fn parent_dir(destination: [u8]) -> std.bytes.Bytes {
+    let i = destination.len()
+    while i > 0 && destination[i - 1] != '/' { i -= 1 }
+    if i == 0 { return std.bytes.Bytes.from_vec(std.bytes.of_str(".")) }
+    if i == 1 { return std.bytes.Bytes.from_vec(std.bytes.of_str("/")) }
+    std.bytes.Bytes.from_vec(destination[0..i - 1].to_vec())
+}
+
+priv fn make_temp_path(parent: [u8]) -> std.bytes.Bytes needs { std.sys.Random } fails { HostError } {
+    let rand = std.sys.Random.bytes(6) catch {
+        _ => fail HostError { message: "Cannot create output temporary file." }
+    }
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(parent.len() + 20)
+    out.push_bytes(parent)
+    out.push_str("/.toji-")
+    for b in rand {
+        out.push_byte(digits.byte((b >> 4).to_u64()))
+        out.push_byte(digits.byte((b & 0xf).to_u64()))
+    }
+    move out
+}
+
+priv fn write_fd_cancel(
+    fd: i32, data: [u8], mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals } fails { CancelError, HostError } {
+    let pos = 0u64
+    while pos < data.len() {
+        check_cancel(mut cancel)?
+        let slice = data[pos..data.len()]
+        let n = std.os.Libc.write(fd, slice) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                fail HostError { message: "Cannot write output." }
+            }
+        }
+        if n <= 0 { fail HostError { message: "Cannot write output." } }
+        pos += n.to_u64()
+    }
+}
+
+priv enum WriteOutcome {
+    Ok,
+    Cancelled,
+    Failed(str),
+}
+
+priv fn write_and_sync(
+    fd: i32, bytes: [u8], suffix: [u8], mut cancel: Cancel,
+) -> WriteOutcome needs { std.os.Libc, std.sys.Signals } {
+    write_fd_cancel(fd, bytes, mut cancel) catch {
+        CancelError {} => return .Cancelled,
+        HostError { message } => return .Failed(message),
+    }
+    if suffix.len() > 0 {
+        write_fd_cancel(fd, suffix, mut cancel) catch {
+            CancelError {} => return .Cancelled,
+            HostError { message } => return .Failed(message),
+        }
+    }
+    while true {
+        check_cancel(mut cancel) catch { CancelError {} => return .Cancelled }
+        let _ = std.os.Libc.fsync(fd) catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                return .Failed("Cannot flush output.")
+            }
+        }
+        break
+    }
+    .Ok
+}
+
+priv fn create_temp_file(
+    parent: [u8], mut cancel: Cancel,
+) -> (std.bytes.Bytes, std.os.Fd) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError } {
+    let attempts = 0u64
+    while true {
+        check_cancel(mut cancel)?
+        let candidate = make_temp_path(parent)?
+        let opened = std.os.open_bytes(
+            candidate.view_of(), std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600,
+        ) catch {
+            e => {
+                if e.code == std.os.EEXIST && attempts < 16 {
+                    attempts += 1
+                    continue
+                }
+                check_cancel(mut cancel)?
+                fail HostError { message: "Cannot create output temporary file." }
+            }
+        }
+        return (move candidate, move opened)
+    }
+    fail HostError { message: "Cannot create output temporary file." }
+}
+
+pub fn install_output(
+    destination: [u8], bytes: [u8], suffix: [u8], mut cancel: Cancel,
+) needs { std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError } {
+    check_cancel(mut cancel)?
+    if !valid_output_path(destination) { fail HostError { message: "An explicit output file is required." } }
+    let parent = parent_dir(destination)
+    let (tmp, fd) = create_temp_file(parent.view_of(), mut cancel)?
+    let cleaned = false
+    defer {
+        if !cleaned {
+            let _ = try std.os.unlink_bytes(tmp.view_of())
+        }
+    }
+    let raw = fd.borrow().raw_fd()
+    let write_res = write_and_sync(raw, bytes, suffix, mut cancel)
+    let close_res = try std.os.close(move fd)
+    match move write_res {
+        .Ok => (),
+        .Cancelled => fail CancelError {},
+        .Failed(message) => fail HostError { message },
+    }
+    if close_res is .Err(_) {
+        check_cancel(mut cancel)?
+        fail HostError { message: "Cannot close output." }
+    }
+    check_cancel(mut cancel)?
+    std.os.link_bytes(tmp.view_of(), destination) catch {
+        e => {
+            check_cancel(mut cancel)?
+            if e.code == std.os.EEXIST { fail HostError { message: "Output already exists." } }
+            fail HostError { message: "Cannot install output." }
+        }
+    }
+    if (try std.os.unlink_bytes(tmp.view_of())) is .Ok(_) {
+        cleaned = true
+    }
+}

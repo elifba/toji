@@ -21,7 +21,7 @@ files = {"book" => "dolor", "guides" => "minim", "crossings" => "culpa"}
 files.transform_values! do |name|
   generated = File.expand_path("../../../.local/var/demo/#{name}/#{name}.pdf", __dir__)
   fixture = name == "dolor" ? "#{name}.pdf" : "recipe/#{name}.pdf"
-  File.exist?(generated) ? generated : File.expand_path("../../../web/test/fixtures/#{fixture}", __dir__)
+  File.exist?(generated) ? generated : File.expand_path("../../../web/demos/#{fixture}", __dir__)
 end
 
 bindings = File.join(directory, "inputs.json")

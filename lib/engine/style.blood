@@ -1,0 +1,98 @@
+namespace engine
+
+pub struct Choices {
+    priv width_bound: bool = false,
+    priv width: Option<f64> = .None,
+    priv stroke: Option<x.pdf.DeviceColor> = .None,
+    priv fill: Option<x.pdf.DeviceColor> = .None,
+    priv stroke_alpha: Option<f64> = .None,
+    priv fill_alpha: Option<f64> = .None,
+    priv hidden: Option<bool> = .None,
+}
+
+priv fn rgb(value: std.json.DocNode) -> x.pdf.DeviceColor fails { Error } {
+    let (r, g, b) = parse_hex_rgb(text(value)?)?
+    .RGB(r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
+}
+
+priv fn select(mut values: Choices, p: Property, item: std.json.DocNode) fails { Error } {
+    match p {
+        .Width => { values.width = .Some(real(item)?) },
+        .StrokeColor => { values.stroke = .Some(rgb(item)?) },
+        .FillColor => { values.fill = .Some(rgb(item)?) },
+        .StrokeOpacity => { values.stroke_alpha = .Some(real(item)?) },
+        .FillOpacity => { values.fill_alpha = .Some(real(item)?) },
+        .Display => { values.hidden = .Some(text(item)? == "none") },
+    }
+}
+
+priv fn uniform_scale(m: x.pdf.Matrix) -> f64 fails { Error } {
+    let x = std.f64.hypot(m.a, m.b)
+    let y = std.f64.hypot(m.c, m.d)
+    if !x.is_finite() || !y.is_finite() || x == 0.0 || y == 0.0 || (x / y - 1.0).abs() > 1e-9 ||
+        (m.a / x * (m.c / y) + m.b / x * (m.d / y)).abs() > 1e-9 {
+        fail unsupported("Width binding needs a nonsingular uniform transform.")
+    }
+    x
+}
+
+pub fn effective(
+    base: Baseline, latent: bool, selected: Choices, unit: f64, matrix: x.pdf.Matrix,
+) -> (str, x.pdf.PathStyle) fails { Error } {
+    let style = base.style.clone()
+    if base.strokes {
+        if selected.width_bound {
+            let scale = uniform_scale(matrix)?
+            if selected.width is .Some(mm) {
+                style.width = mm * PT_PER_MM / unit / scale
+                let tol = mm * 1e-9
+                if !style.width.is_finite() || style.width <= 0.0 ||
+                    (style.width * scale * unit * MM_PER_PT - mm).abs() > tol {
+                    fail unsupported("Unrepresentable physical width.")
+                }
+            }
+        }
+        style.stroke = selected.stroke ?? style.stroke
+        style.stroke_alpha = selected.stroke_alpha ?? style.stroke_alpha
+    }
+    if base.fills || latent {
+        style.fill = selected.fill ?? style.fill
+        style.fill_alpha = selected.fill_alpha ?? style.fill_alpha
+    }
+    let op = base.op.clone()
+    if latent && style.fill_alpha > 0.0 {
+        op = if base.op == "s" { "b" } else { "B" }
+        if base.even_odd { op = "$op*" }
+    }
+    if selected.hidden ?? base.hidden {
+        style.stroke_alpha = 0.0
+        style.fill_alpha = 0.0
+    }
+    (move op, move style)
+}
+
+pub fn decimal(n: f64) -> str fails { Error } {
+    if n < 0.0 { fail unsupported("Invalid paint operand.") }
+    let text = x.pdf.decimal(n) catch { e => fail pdf_error(e) }
+    if pdf_number(text)? != n { fail unsupported("Unrepresentable decimal.") }
+    move text
+}
+
+pub fn components(color: x.pdf.DeviceColor) -> Vec<str> fails { Error } {
+    match color {
+        .Gray(gray) => [decimal(gray)?],
+        .RGB(r, g, b) => [decimal(r)?, decimal(g)?, decimal(b)?],
+    }
+}
+
+pub fn operands(base: Baseline, style: x.pdf.PathStyle) -> x.pdf.PaintOperands fails { Error } {
+    let raw = base.spelling
+    let old = base.style
+    x.pdf.PaintOperands {
+        width: if style.width == old.width { raw.width.clone() } else { decimal(style.width)? },
+        stroke: if style.stroke == old.stroke { raw.stroke.clone() } else { components(style.stroke)? },
+        fill: if style.fill == old.fill { raw.fill.clone() } else { components(style.fill)? },
+        stroke_alpha: if style.stroke_alpha == old.stroke_alpha { raw.stroke_alpha.clone() } else { decimal(style.stroke_alpha)? },
+        fill_alpha: if style.fill_alpha == old.fill_alpha { raw.fill_alpha.clone() } else { decimal(style.fill_alpha)? },
+    }
+}

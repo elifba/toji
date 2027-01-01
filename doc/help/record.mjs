@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { machine } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -11,13 +12,40 @@ import * as booklet from "./booklet/booklet.mjs"
 import * as recipe from "./recipe/recipe.mjs"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
-const book = resolve(root, "../kata/srv/ital/book/ital-book-60a4-wxga/ital-book-60a4-wxga.pdf")
+const book = process.env.TOJI_HELP_BOOK
+  ? resolve(process.env.TOJI_HELP_BOOK)
+  : resolve(root, "../kata/srv/ital/book/ital-book-60a4-wxga/ital-book-60a4-wxga.pdf")
 const origin = process.argv[3] ?? "http://127.0.0.1:4173/"
 const scenarios = { booklet, recipe }
 const requested = process.argv[2]
 if (requested !== "all" && !Object.hasOwn(scenarios, requested)) {
   console.log("Usage: node doc/help/record.mjs <booklet|recipe|all> [application URL]")
   process.exit(requested ? 1 : 0)
+}
+if (!existsSync(book)) {
+  throw new Error(`Help recording input PDF not found: ${book}. Set TOJI_HELP_BOOK to an existing PDF.`)
+}
+
+function assertAnimatedWebp(webp, width, height) {
+  assert.ok(webp.length >= 30, "WebP file is truncated")
+  assert.equal(webp.toString("ascii", 0, 4), "RIFF")
+  assert.equal(webp.toString("ascii", 8, 12), "WEBP")
+  assert.equal(webp.toString("ascii", 12, 16), "VP8X")
+  assert.ok((webp[20] & 0x02) !== 0, "WebP VP8X animation flag is not set")
+  assert.equal(webp.readUIntLE(24, 3) + 1, width)
+  assert.equal(webp.readUIntLE(27, 3) + 1, height)
+  let hasAnim = false
+  let hasFrame = false
+  for (let offset = 12; offset + 8 <= webp.length;) {
+    const fourcc = webp.toString("ascii", offset, offset + 4)
+    const size = webp.readUInt32LE(offset + 4)
+    assert.ok(offset + 8 + size <= webp.length, `WebP chunk ${fourcc} is truncated`)
+    if (fourcc === "ANIM") hasAnim = true
+    if (fourcc === "ANMF") hasFrame = true
+    offset += 8 + size + (size % 2)
+  }
+  assert.ok(hasAnim, "Animated WebP is missing an ANIM chunk")
+  assert.ok(hasFrame, "Animated WebP is missing an ANMF frame chunk")
 }
 
 const escapeHtml = (value) =>
@@ -109,11 +137,7 @@ async function encode(id, capture, directory, steps) {
       "-o",
       destination,
     ])
-    const webp = await readFile(destination)
-    assert.equal(webp.toString("ascii", 8, 12), "WEBP")
-    assert.equal(webp.readUIntLE(24, 3) + 1, width)
-    assert.equal(webp.readUIntLE(27, 3) + 1, height)
-    assert.ok(webp.includes(Buffer.from("ANIM")))
+    assertAnimatedWebp(await readFile(destination), width, height)
     await rm(frames, { recursive: true })
   }
   for (const extension of ["webm", "mp4"]) {

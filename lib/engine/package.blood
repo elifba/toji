@@ -2,32 +2,5 @@ Package {
     name: "engine"
     src: "."
     caps: []
-    ffi: Ffi {
-        symbols: [
-            "toji_create",
-            "toji_destroy",
-            "toji_copy",
-            "toji_read",
-            "toji_has_manifest",
-            "toji_declaration",
-            "toji_imprint",
-            "toji_close",
-            "toji_style",
-            "toji_reset",
-            "toji_describe",
-            "toji_recent_describe",
-            "toji_preview",
-            "toji_extract",
-            "toji_fingerprint",
-            "toji_reference",
-            "toji_check_recipe_input",
-            "toji_input",
-            "toji_clear_inputs",
-            "toji_compose",
-            "toji_resolve_recipe",
-            "toji_recipe_inputs",
-            "toji_status",
-        ]
-    }
-    deps: [Dep { name: "x.pdf" }, Dep { name: "toji" }, Dep { name: "imprint" }]
+    deps: [Dep { name: "x.pdf" }]
 }

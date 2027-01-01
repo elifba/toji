@@ -1,8 +1,8 @@
 // Runs WASM requests, captures Input references, and bounds reusable page and style results.
 
 /// <reference lib="webworker" />
-import type { Failure, Success, Request, Reply, Result, Provenance } from "./protocol.ts"
-import type { Reference } from "./recipe.ts"
+import type { Failure, Success, Request, Reply, Result, Provenance } from "./runtime/protocol.ts"
+import type { Reference } from "./model/types.ts"
 
 type ProcessorModule = {
   read(bytes: Uint8Array): number
@@ -31,6 +31,7 @@ let styled:
   | undefined
 const styleLimit = 16 * 1024 * 1024
 let busy = false
+let dirty = false
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { fatal: true })
 
@@ -78,6 +79,7 @@ async function run(request: Request): Promise<Success> {
   let kept = activeDoc
   activeDoc = undefined
   let failed = false
+  let cleanupFailed = false
   let styleKey: string | undefined
   let styleInput: Uint8Array<ArrayBuffer> | undefined
   let keepKind: "source" | "buffer" | "preview" | undefined
@@ -93,6 +95,8 @@ async function run(request: Request): Promise<Success> {
       try {
         wasm.clearInputs()
       } catch (error) {
+        cleanupFailed = true
+        dirty = true
         // oxlint-disable-next-line no-unsafe-finally -- Fail successful work, but preserve an earlier operation error.
         if (!failed) throw error
       }
@@ -232,10 +236,14 @@ async function run(request: Request): Promise<Success> {
       return reply
     }
     if (selection) {
-      if (matchesActive("buffer", request.sourceId) && kept?.bytes) {
-        bytes = kept.bytes
+      const hasChanges = Boolean(
+        request.changes && (request.changes.reset.length || Object.keys(request.changes.overrides).length),
+      )
+      if (matchesActive("buffer", request.sourceId) && (hasChanges || kept?.bytes)) {
+        if (kept?.bytes) bytes = kept.bytes
       } else {
         close()
+        if (!bytes.length) throw new Error("The Input document is unavailable.")
         open()
         bytes = wasm.extract(handle, JSON.stringify(selection.pages))
         close()
@@ -243,7 +251,7 @@ async function run(request: Request): Promise<Success> {
       }
       keepKind = "buffer"
       keepKey = request.sourceId
-      keepBytes = bytes
+      keepBytes = bytes.length > 0 ? (bytes.length <= styleLimit ? bytes : undefined) : kept?.bytes
     } else {
       if (!matchesActive("source", request.sourceId)) {
         close()
@@ -261,6 +269,7 @@ async function run(request: Request): Promise<Success> {
     const hasChanges = Boolean(
       request.changes && (request.changes.reset.length || Object.keys(request.changes.overrides).length),
     )
+    const bufferCached = keepKind === "buffer" ? Boolean(keepBytes) : undefined
     if (hasChanges && request.changes) {
       const changes = request.changes
       styleKey = JSON.stringify({ overrides: changes.overrides, reset: changes.reset })
@@ -272,7 +281,7 @@ async function run(request: Request): Promise<Success> {
             activeDoc = { kind: keepKind, key: keepKey, handle, bytes: keepBytes }
             handle = 0
           }
-          return reused
+          return { ...reused, cached: bufferCached }
         }
       }
       bytes = wasm.style(handle, JSON.stringify(changes.overrides), JSON.stringify(changes.reset))
@@ -293,6 +302,7 @@ async function run(request: Request): Promise<Success> {
       description,
       reference,
       provenance,
+      cached: bufferCached,
     }
     remember(reply, descriptionBytes.byteLength)
     return reply
@@ -304,10 +314,13 @@ async function run(request: Request): Promise<Success> {
       try {
         close()
       } catch (error) {
+        cleanupFailed = true
+        dirty = true
         // oxlint-disable-next-line no-unsafe-finally -- Fail successful work, but preserve an earlier operation error.
         if (!failed) throw error
       }
     }
+    if (cleanupFailed) dirty = true
   }
 }
 
@@ -325,20 +338,25 @@ self.addEventListener("message", async (event: MessageEvent<Request>) => {
     return
   }
   busy = true
+  dirty = false
   try {
     reply = await run(request)
   } catch (error) {
-    try {
-      module?.destroy?.()
-    } catch {
-      /* Discard trapped or partially initialized modules. */
+    const failure = failureFrom(error)
+    // Preserve the instantiated WASM module across clean status-1 domain errors.
+    if (dirty || failure.kind !== "processor") {
+      try {
+        module?.destroy?.()
+      } catch {
+        /* Discard trapped or partially initialized modules. */
+      }
+      module = undefined
     }
-    module = undefined
     activeDoc = undefined
     styled = undefined
     reply = {
       revision: request.revision,
-      failure: failureFrom(error),
+      failure,
     }
   } finally {
     busy = false

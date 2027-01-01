@@ -3,4 +3,4 @@ Checks: >-
   cppcoreguidelines-init-variables, cppcoreguidelines-pro-type-member-init, cppcoreguidelines-owning-memory,
   cppcoreguidelines-slicing
 WarningsAsErrors: "*"
-HeaderFilterRegex: "(^|/)(lib|cli)/.*"
+HeaderFilterRegex: "(^|/)lib/.*"

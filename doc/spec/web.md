@@ -306,7 +306,7 @@ MiB. The cache accepts only catalog entries with matching byte lengths and SHA-2
 examples and remove changed or retired hashes. New downloads bypass the HTTP cache, so stale responses cannot populate a
 new catalog entry. User PDFs and generated files never enter this cache. If optional storage is unavailable, an online
 demo still opens. Core offline installation and updates do not depend on demo downloads. The
-[fixture guide](../../web/test/fixtures/README.md) lists the retained outputs and refresh steps. The
+[fixture guide](../../web/demos/README.md) lists the retained outputs and refresh steps. The
 [demo sources](../demo/README.md) retain optional generators. Toji builds, tests, and runs from its retained outputs.
 Only an explicit remake requires the producer tools.
 
@@ -826,7 +826,7 @@ source JSON file.
 
 Development-only Recipe assessment demos use `?demo=recipe-<case>`. Cases are `ready`, `update`, `review`, `count`,
 `unnamed`, `compat`, `format`, `style`, and `page`. They select the relevant fixture PDFs automatically for UI
-inspection. The [shared fixture guide](../../lib/test/fixtures/README.md) defines each case and its generation command.
+inspection. The [shared fixture guide](../../test/fixtures/README.md) defines each case and its generation command.
 These entries are absent from production and the offline cache and never appear in the logo's examples menu. CLI, WASM,
 and browser e2e tests consume the same generated cases.
 
@@ -1104,14 +1104,14 @@ it reports a failure. Missing or incompatible assets block installation. Failure
 and report repeated failures.
 
 Each worker runs one operation at a time and loads only its bundled processor module. A failed operation discards the
-WASM instance and extracted-page cache before the next request. Cleanup errors fail successful work without replacing an
-earlier operation error. The workspace retains at most one idle processing worker. Completing another operation releases
-the previous idle worker. Active operations keep independent cancellation. Ordinary Inputs release their validation
-worker after opening. Repeated Style requests for the same cached Input and page sequence reuse the extracted bytes
-without sending the complete PDF again. For consecutive PNG requests on the same immutable Input, the worker keeps the
-validated PDF open. A different Input, a different operation, failure, or worker disposal ends this reuse. Cancellation,
-replacement, or Input removal stops obsolete processing and preview work. Later operations start usable workers. Input
-bytes remain available for retry.
+extracted-page cache and resets the active WASM session state before the next request; fatal WASM traps destroy the
+instance. Cleanup errors fail successful work without replacing an earlier operation error. The workspace retains at
+most one idle processing worker. Completing another operation releases the previous idle worker. Active operations keep
+independent cancellation. Ordinary Inputs release their validation worker after opening. Repeated Style requests for the
+same cached Input and page sequence reuse the extracted bytes without sending the complete PDF again. For consecutive
+PNG requests on the same immutable Input, the worker keeps the validated PDF open. A different Input, a different
+operation, failure, or worker disposal ends this reuse. Cancellation, replacement, or Input removal stops obsolete
+processing and preview work. Later operations start usable workers. Input bytes remain available for retry.
 
 A worker retains at most four completed Style or single-Input composition results for one exact input buffer. The 16 MiB
 budget counts the retained input, result PDFs, request keys, descriptions, and Provenance records. Reuse requires exact
@@ -1169,7 +1169,7 @@ during a zoom update preserves its pending anchor.
 
 ## Acceptance
 
-[Model tests](../../web/test/model.test.ts) cover composition, identities, ordering, and style requests.
+[Model tests](../../web/test/unit/model.test.ts) cover composition, identities, ordering, and style requests.
 [Browser tests](../../web/test/) cover actual PDF edits, keyboard routing, focus, cancellation, recovery, demo, and
 offline updates. Layout reference cases and their input matrix belong in [GUI contract](gui.md#validation). These
 documents describe current requirements, not a claim of physical-device or accessibility certification.

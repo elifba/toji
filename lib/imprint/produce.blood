@@ -1,0 +1,178 @@
+namespace imprint
+
+priv fn imprinter_error(message: str) -> engine.Error {
+    engine.Error { code: "imprinter-error", message: message.clone() }
+}
+
+priv fn number(value: std.json.DocNode, key: str) -> f64 fails { engine.Error } {
+    let .Some(item) = value.get(key) else { fail imprinter_error("Missing coordinate.") }
+    let .Some(n) = item.as_f64() else { fail imprinter_error("Invalid coordinate.") }
+    if !n.is_finite() { fail imprinter_error("Nonfinite coordinate.") }
+    n
+}
+
+priv fn artwork(forms: [x.pdf.Form], item: std.json.DocNode) -> u64 fails { engine.Error } {
+    let .Some(index) = item.get("page") else { fail imprinter_error("Missing rendered page.") }
+    let page = index.as_u64() ?? std.u64.MAX
+    if page >= forms.len() { fail imprinter_error("Invalid rendered page.") }
+    page
+}
+
+priv fn place(form: x.pdf.Form, item: std.json.DocNode) -> x.pdf.Layer fails { engine.Error } {
+    let m = x.pdf.Matrix { e: number(item, "x")?, f: number(item, "y")? }
+    let .Some(clips) = item.get("clips") else { fail imprinter_error("Missing clip list.") }
+    if !clips.is_array() || clips.len() > engine.CLIP_LIMIT { fail imprinter_error("Invalid clip list.") }
+    let boxes: Vec<[f64; 8]> = Vec.with_capacity(clips.len())
+    let it = clips.elems()
+    while it.next(clips) is .Some(quad) {
+        if !quad.is_array() || quad.len() != 8 { fail imprinter_error("Invalid clip.") }
+        let points: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let coords = quad.elems()
+        for j in 0..8 {
+            let .Some(value) = coords.next(quad) else { fail imprinter_error("Missing clip point.") }
+            let .Some(n) = value.as_f64() else { fail imprinter_error("Invalid clip point.") }
+            if !n.is_finite() { fail imprinter_error("Nonfinite clip point.") }
+            points[j] = n
+        }
+        boxes.push(points)
+    }
+    x.pdf.Layer { form, transform: m, clips: move boxes }
+}
+
+priv struct Rows {
+    priv area: x.pdf.Rect,
+    priv shared: std.BTreeMap<str, x.pdf.Form> = std.BTreeMap.new(),
+    priv remaining: u64 = engine.PDF_LIMIT,
+}
+
+// Cover the inverse image of the whole output page at every possible row origin.
+priv fn row_bounds(runs: std.json.DocNode, bounds: x.pdf.Rect) -> x.pdf.Rect fails { engine.Error } {
+    let area = bounds
+    let total = 0u64
+    let it = runs.elems()
+    while it.next(runs) is .Some(run) {
+        let .Some(list) = run.get("placements") else { continue }
+        if !list.is_array() || list.len() == 0 { fail imprinter_error("Invalid template placements.") }
+        if list.len() > engine.VISIT_LIMIT { fail engine.limit("Too many placements.") }
+        if list.len() > engine.OCCURRENCE_LIMIT - total { fail engine.limit("Too many total placements.") }
+        total += list.len()
+        let uses = list.elems()
+        while uses.next(list) is .Some(item) {
+            let x = number(item, "x")?
+            let y = number(item, "y")?
+            let x0 = area.x0.min(-x)
+            let y0 = area.y0.min(-y)
+            let x1 = area.x1.max(bounds.x1 - x)
+            let y1 = area.y1.max(bounds.y1 - y)
+            if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+                fail imprinter_error("Placement coordinate overflow.")
+            }
+            area.x0 = x0
+            area.y0 = y0
+            area.x1 = x1
+            area.y1 = y1
+        }
+    }
+    area
+}
+
+// A row owns the template stream and its resources. Each placement of the row
+// has its own clip and translation, so the template page cannot crop a tile.
+priv fn rows(
+    mut draft: x.pdf.Draft, forms: [x.pdf.Form], target: str, list: std.json.DocNode, mut cache: Rows,
+) -> Vec<x.pdf.Layer> fails { engine.Error } {
+    let parts: Vec<x.pdf.Layer> = Vec.with_capacity(list.len())
+    let pages: Vec<u64> = Vec.with_capacity(list.len())
+    let uses = list.elems()
+    while uses.next(list) is .Some(item) {
+        let page = artwork(forms, item)?
+        let part = place(forms[page], item)?
+        parts.push(move part)
+        pages.push(page)
+    }
+    let layers: Vec<x.pdf.Layer> = []
+    let i = 0u64
+    while i < parts.len() {
+        let start = i
+        let origin = parts[start].transform
+        let tiles: Vec<x.pdf.Matrix> = []
+        let key = "${target.len()}:$target:${pages[start]}"
+        while i < parts.len() && pages[i] == pages[start] && parts[i].transform.f == origin.f && parts[i].clips == parts[start].clips {
+            let raw_dx = parts[i].transform.e - origin.e
+            if !raw_dx.is_finite() { fail imprinter_error("Placement offset overflow.") }
+            let dx = if raw_dx == 0.0 { 0.0 } else { raw_dx }
+            key.push(" ")
+            std.text.push_f64_shortest_compact(mut key, dx)
+            tiles.push(x.pdf.Matrix { e: dx })
+            i += 1
+        }
+        let form = if cache.shared.get_cloned(key) is .Some(row) { row } else {
+            let row = draft.repeat(cache.area, parts[start].form, tiles, mut cache.remaining) catch { e => fail engine.pdf_error(e) }
+            cache.shared.insert(move key, row)
+            row
+        }
+        layers.push(x.pdf.Layer { form, transform: origin, clips: std.mem.take(mut parts[start].clips) })
+    }
+    move layers
+}
+
+priv fn assemble(
+    mut draft: x.pdf.Draft, forms: [x.pdf.Form], layout: std.json.DocNode,
+) -> Vec<str> fails { engine.Error } {
+    let width = number(layout, "width")?
+    let height = number(layout, "height")?
+    if width <= 0.0 || height <= 0.0 { fail imprinter_error("Invalid page size.") }
+    let bounds = x.pdf.Rect { x0: 0.0, y0: 0.0, x1: width, y1: height }
+    let .Some(runs) = layout.get("runs") else { fail imprinter_error("Missing layer layout.") }
+    if !runs.is_array() { fail imprinter_error("Invalid layer list.") }
+    if runs.len() > engine.VISIT_LIMIT { fail engine.limit("Too many layers.") }
+    let ids: Vec<str> = []
+    let cache = Rows { area: row_bounds(runs, bounds)? }
+    let layers: Vec<x.pdf.Layer> = []
+    let it = runs.elems()
+    while it.next(runs) is .Some(run) {
+        let .Some(name) = run.get("target") else { fail imprinter_error("Missing layer target.") }
+        let .Some(id) = name.as_str() else { fail imprinter_error("Invalid layer target.") }
+        if run.get("placements") is .Some(list) {
+            if id == "" { fail imprinter_error("Missing template target.") }
+            let expanded = rows(mut draft, forms, id, list, mut cache)?
+            if expanded.len() > engine.VISIT_LIMIT - layers.len() || expanded.len() * engine.CLIP_LIMIT > cache.remaining {
+                fail engine.limit("Too many layers.")
+            }
+            cache.remaining -= expanded.len() * engine.CLIP_LIMIT
+            for i in 0..expanded.len() {
+                let marker = "R${ids.len()}"
+                layers.push(x.pdf.Layer {
+                    form: expanded[i].form,
+                    transform: expanded[i].transform,
+                    clips: std.mem.take(mut expanded[i].clips),
+                    marker: move marker,
+                })
+                ids.push(id.clone())
+            }
+        } else {
+            if layers.len() >= engine.VISIT_LIMIT { fail engine.limit("Too many layers.") }
+            let layer = x.pdf.Layer { form: forms[artwork(forms, run)?] }
+            if id != "" { layer.marker = "R${ids.len()}" }
+            layers.push(move layer)
+            ids.push(move id)
+        }
+    }
+    let pages = draft.pages()
+    let _ = pages.add_layers(x.pdf.Size { width, height }, layers) catch { e => fail engine.pdf_error(e) }
+    move ids
+}
+
+pub fn produce(move source: Declaration, pdf: [u8], layout: [u8]) -> std.bytes.Bytes fails { engine.Error } {
+    if layout.len() > engine.PDF_LIMIT { fail engine.limit("Layer layout exceeds 128 MiB.") }
+    let json = std.json.Doc.new()
+    json.parse_bytes_into_with(layout, std.json.ParseOptions { max_depth: engine.MAX_DEPTH, surrogates: .Reject }) catch { _ => fail imprinter_error("Invalid layer layout.") }
+    let draft = x.pdf.new()
+    let forms: Vec<x.pdf.Form> = if pdf.len() == 0 { [] } else {
+        let layers = engine.open_pdf(pdf)?
+        defer layers.close()
+        draft.import_forms(layers, true) catch { e => fail engine.pdf_error(e) }
+    }
+    let ids = assemble(mut draft, forms, json.root())?
+    prepare(move draft, move source, ids)?
+}

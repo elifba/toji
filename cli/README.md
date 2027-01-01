@@ -8,9 +8,9 @@ paint. Verify accepts any PDF with a valid Toji manifest, including one that dec
 
 ## Build from source
 
-Install GNU Make, Git, `shasum`, [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang 22 or later. For SVG
-production, also install pkg-config and the development libraries for Cairo, librsvg, libxml2, Pango and Fontconfig. Run
-these commands from the repository root.
+Install GNU Make, Git, `shasum` and [Blood](https://github.com/anomalyco/blood) 0.0.28. For SVG production, also install
+Clang 22 or later, pkg-config and the development libraries for Cairo, librsvg, libxml2, Pango and Fontconfig. Run these
+commands from the repository root.
 
 ```sh
 make fetch
@@ -63,5 +63,9 @@ a profile restores omitted parameters in that set to their baselines. Use either
 The [CLI specification](../doc/spec/cli.md) defines options, stdin, exit codes, diagnostics, and output installation.
 The [library specification](../doc/spec/lib.md#svg-declarations) defines SVG declarations.
 
-Command implementations live in [src/command/](src/command/). [command.cpp](src/command.cpp) owns shared argument and
-file handling. Follow the [root build and validation guide](../AGENTS.md#build-and-validation) for CLI checks.
+Command logic, argument parsing, cancellation, and atomic file installation live in Blood across
+[main.blood](main.blood), [commands.blood](commands.blood), [recipe.blood](recipe.blood),
+[imprint.blood](imprint.blood), [args.blood](args.blood), [io.blood](io.blood), and [format.blood](format.blood). The
+core build uses [core/](core/). The Imprinter-enabled build links the Blood CLI static library from [svg/](svg/) with
+the minimal SVG C ABI in [lib/svg/](../lib/svg/). Follow the
+[root build and validation guide](../AGENTS.md#build-and-validation) for CLI checks.

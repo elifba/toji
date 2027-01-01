@@ -1,0 +1,116 @@
+namespace cli_svg
+
+pub fn main() {}
+
+priv extern service SvgSys {
+    fn render(
+        svg: [u8],
+        targets: [u8],
+        width: f64,
+        has_width: bool,
+        height: f64,
+        has_height: bool,
+        dpi: f64,
+    ) -> u64 = "toji_svg_render";
+    fn status(handle: u64) -> u32 = "toji_svg_status";
+    fn copy(handle: u64, kind: u32, offset: u32, mut out: [u8]) -> u32 = "toji_svg_copy";
+    fn free(handle: u64) = "toji_svg_free";
+    fn versions() -> u64 = "toji_svg_versions";
+    fn cleanup() = "toji_svg_cleanup";
+}
+
+priv fn copy_buffer(handle: u64, kind: u32) -> std.bytes.Bytes needs { SvgSys } fails { cli.HostError } {
+    let empty: Vec<u8> = []
+    let total = SvgSys.copy(handle, kind, 0, mut empty)
+    if total == 0 { return std.bytes.Bytes.new() }
+    let out = std.bytes.Bytes.with_capacity(total.to_u64())
+    let chunk = [0u8; 65536]
+    let offset = 0u64
+    let target = total.to_u64()
+    while offset < target {
+        let got = SvgSys.copy(handle, kind, offset.to_u32(), mut chunk).to_u64()
+        if got == 0 || got > target - offset {
+            fail cli.HostError { message: "Incomplete SVG renderer result." }
+        }
+        out.push_bytes(chunk[0..got])
+        offset += got
+    }
+    move out
+}
+
+priv fn decode_svg_error(raw: [u8]) -> engine.Error {
+    let doc = std.json.Doc.new()
+    if (try doc.parse_bytes_into_with(raw, std.json.ParseOptions { max_depth: 8, surrogates: .Reject })) is .Ok(_) {
+        let root = doc.root()
+        if root.is_object() {
+            let code = match root.get("code") { .Some(v) => v.as_str() ?? "imprinter-error", .None => "imprinter-error" }
+            let message = match root.get("message") { .Some(v) => v.as_str() ?? "SVG rendering failed.", .None => "SVG rendering failed." }
+            let source = match root.get("source") { .Some(v) => v.as_str() ?? "", .None => "" }
+            let location = match root.get("location") { .Some(v) => v.as_str() ?? "", .None => "" }
+            return engine.Error { code, message, source, location }
+        }
+    }
+    engine.Error { code: "imprinter-error", message: "SVG rendering failed." }
+}
+
+priv layer NativeRenderer: cli.Renderer needs { SvgSys } {
+    fn enabled() -> bool { true }
+    fn versions() -> Option<str> {
+        let handle = SvgSys.versions()
+        if handle == 0 { return .None }
+        defer SvgSys.free(handle)
+        let bytes = copy_buffer(handle, 0) catch { cli.HostError { .. } => return .None }
+        let text = std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => return .None }
+        .Some(move text)
+    }
+    fn render(
+        svg: [u8], targets: [u8], width: Option<f64>, height: Option<f64>, dpi: f64,
+    ) -> cli.SvgArtwork fails { engine.Error, cli.HostError } {
+        let has_width = width.is_some()
+        let w = width ?? 0.0
+        let has_height = height.is_some()
+        let h = height ?? 0.0
+        let handle = SvgSys.render(svg, targets, w, has_width, h, has_height, dpi)
+        if handle == 0 { fail cli.HostError { message: "Cannot allocate SVG renderer result." } }
+        defer SvgSys.free(handle)
+        let st = SvgSys.status(handle)
+        if st == 0 {
+            let pdf = copy_buffer(handle, 0)?
+            let layout = copy_buffer(handle, 1)?
+            return cli.SvgArtwork { pdf: move pdf, layout: move layout }
+        }
+        let err_bytes = copy_buffer(handle, 0)?
+        if st == 2 {
+            let msg = std.text.from_utf8_slice(err_bytes.view_of()) catch { std.Malformed { .. } => "SVG renderer host failure." }
+            fail cli.HostError { message: msg }
+        }
+        fail decode_svg_error(err_bytes.view_of())
+    }
+    fn cleanup() {
+        SvgSys.cleanup()
+    }
+}
+
+@export("toji_cli_run")
+pub fn cli_run(packed: [u8]) -> i32 {
+    let args = cli.unpack_args(packed) catch {
+        e => {
+            provide { std.os.Libc } {
+                cli.write_stderr("toji: ${e.message}\n")
+            }
+            return 2
+        }
+    }
+    let code = provide {
+        std.sys.SystemProcess,
+        std.sys.Signals.Live,
+        std.sys.Random.Live,
+        std.os.Libc,
+        std.sys.ProcSys,
+        SvgSys,
+        NativeRenderer,
+    } {
+        cli.execute(args.view_of())
+    }
+    code.to_i32()
+}

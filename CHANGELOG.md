@@ -20,6 +20,12 @@
 
 ### Fixed
 
+- Keep the browser WASM processor alive across clean processing errors, and reuse extracted page buffers larger than 16
+  MiB without failing on subsequent unchanged requests.
+- Re-apply active style profiles cleanly when clearing overrides, keep opacity inputs synchronized with slider edits,
+  and avoid clearing status notices on redundant offline updates.
+- Discard stale Recipe Input selections after failed replacements, clean up unused Inputs during Recipe replay, and
+  reset Output covers when returning to the default page.
 - Keep page previews and style edits with the correct PDF when you switch Inputs. Restart a cancelled preview
   immediately when the page becomes visible again.
 - Return the complete PDF and its page details when a Plan keeps the original document unchanged.

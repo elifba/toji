@@ -1,0 +1,49 @@
+/* Styles the development-only Grid geometry probe launcher and dialog. */
+
+@layer components {
+  @scope (.geometry-launcher) {
+    :scope {
+      position: fixed;
+      inset-block-end: max(var(--gap), env(safe-area-inset-bottom, 0px));
+      inset-inline-end: max(var(--gap), env(safe-area-inset-right, 0px));
+      z-index: 10;
+    }
+  }
+  @scope (dialog.geometry-dialog) {
+    :scope {
+      inline-size: min(30rem, calc(100vi - 2 * var(--gap)));
+    }
+    :scope .dialog-heading {
+      align-items: center;
+    }
+    label {
+      display: grid;
+      gap: calc(var(--gap) / 2);
+      margin-block: var(--gap);
+    }
+    .geometry-actions {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--action-width)), 1fr));
+      gap: var(--gap);
+      margin-block: var(--gap);
+    }
+    fieldset {
+      min-inline-size: 0;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    legend {
+      padding: 0;
+      font-weight: 600;
+    }
+  }
+}
+
+@layer views {
+  @scope (dialog.geometry-dialog) {
+    .geometry-actions > button {
+      padding-inline: 0.25em;
+    }
+  }
+}

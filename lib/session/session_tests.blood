@@ -1,0 +1,161 @@
+namespace session
+
+test "failed operations leave the active document open and retired handles stay invalid" {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let doc = draft.finish()?
+    defer doc.close()
+    let session = create()
+    assert session != 0
+    defer destroy(session)
+    let id = read(session, doc.bytes())
+    assert id != 0
+    assert read(session, doc.bytes()) == 0
+    assert status(session) == 2
+    extract(session, id, "[5]")
+    assert status(session) == 1
+    fingerprint(session, id)
+    assert status(session) == 0
+    let digest = [0u8; 64]
+    assert copy(session, false, 0, mut digest) == 64
+    assert std.bytes.eq(digest, engine.fingerprint(doc))
+    close(session, id)
+    let next = read(session, doc.bytes())
+    assert next > id
+    close(session, id)
+    assert status(session) == 2
+    describe(session, next)
+    assert status(session) == 0
+}
+
+test "copy streams across offsets and failure preserves session recovery" {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let doc = draft.finish()?
+    defer doc.close()
+    let session = create()
+    assert session != 0
+    defer destroy(session)
+    let id = read(session, doc.bytes())
+    assert id != 0
+    fingerprint(session, id)
+    assert status(session) == 0
+    let scratch = [0u8; 1]
+    let total = copy(session, false, 0, mut scratch[0..0])
+    assert total == 64
+    let full = [0u8; 64]
+    let part = [0u8; 16]
+    let built: Vec<u8> = []
+    let offset: u32 = 0
+    while offset.to_u64() < total {
+        let got = copy(session, false, offset, mut part)
+        assert got > 0
+        for i in 0..got { built.push(part[i]) }
+        offset += got
+    }
+    assert std.bytes.eq(built.view_of(), engine.fingerprint(doc))
+    assert copy(session, false, 0, mut full) == 64
+    assert copy(session, false, 64, mut part) == 0
+    close(session, id)
+    assert status(session) == 0
+    input(session, "book", doc.bytes())
+    assert status(session) == 0
+    let bad_plan = r#"{"version":2,"sources":{},"parts":[]}"#
+    compose(session, bad_plan)
+    assert status(session) == 1
+    let valid_plan = r#"{"version":1,"sources":{"a":{"input":"book","overrides":{}}},"parts":[{"pages":[{"source":"a","page":0}]}]}"#
+    compose(session, valid_plan)
+    assert status(session) == 0
+    assert copy(session, false, 0, mut scratch[0..0]) > 0
+    clear_inputs(session)
+    assert status(session) == 0
+    recent_describe(session)
+    assert status(session) == 0
+    let description = [0u8; 256]
+    let length = copy(session, false, 0, mut description)
+    assert std.bytes.eq(description[0..length.to_u64()], engine.describe(doc)?.view_of())
+}
+
+test "recent_describe reads derived descriptions without closing active and survives clear_inputs" {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let doc = draft.finish()?
+    defer doc.close()
+    let session = create()
+    assert session != 0
+    defer destroy(session)
+    let id = read(session, doc.bytes())
+    assert id != 0
+    // No-op extract keeps active open and populates recent_describe.
+    extract(session, id, "[0, 1]")
+    assert status(session) == 0
+    recent_describe(session)
+    assert status(session) == 0
+    let noop_desc = [0u8; 256]
+    let noop_len = copy(session, false, 0, mut noop_desc)
+    assert noop_len > 0
+    assert std.bytes.find(noop_desc[0..noop_len.to_u64()], 0, noop_len.to_u64(), r#""pageCount":2"#) < noop_len.to_u64()
+    // Active handle remains usable for a real extract.
+    extract(session, id, "[0]")
+    assert status(session) == 0
+    clear_inputs(session)
+    assert status(session) == 0
+    recent_describe(session)
+    assert status(session) == 0
+    let one_desc = [0u8; 256]
+    let one_len = copy(session, false, 0, mut one_desc)
+    assert one_len > 0
+    assert std.bytes.find(one_desc[0..one_len.to_u64()], 0, one_len.to_u64(), r#""pageCount":1"#) < one_len.to_u64()
+    // Active handle still describes the original 2-page Input.
+    describe(session, id)
+    assert status(session) == 0
+    let orig_desc = [0u8; 256]
+    let orig_len = copy(session, false, 0, mut orig_desc)
+    assert std.bytes.find(orig_desc[0..orig_len.to_u64()], 0, orig_len.to_u64(), r#""pageCount":2"#) < orig_len.to_u64()
+    // Lazy reference computes and returns JSON cleanly.
+    reference(session, id)
+    assert status(session) == 0
+    let ref_buf = [0u8; 256]
+    let ref_len = copy(session, false, 0, mut ref_buf)
+    assert std.bytes.find(ref_buf[0..ref_len.to_u64()], 0, ref_len.to_u64(), r#""sha256":""#) < ref_len.to_u64()
+    // Closing active after a no-op still keeps its lazy recent_describe available.
+    extract(session, id, "[0, 1]")
+    assert status(session) == 0
+    close(session, id)
+    assert status(session) == 0
+    recent_describe(session)
+    assert status(session) == 0
+    let after_close = [0u8; 256]
+    let after_len = copy(session, false, 0, mut after_close)
+    assert std.bytes.find(after_close[0..after_len.to_u64()], 0, after_len.to_u64(), r#""pageCount":2"#) < after_len.to_u64()
+}
+
+test "check_recipe_input reuses validated active state and rejects invalid input ids" {
+    let draft = x.pdf.new()
+    let pages = draft.pages()
+    let _ = pages.add_blank(x.pdf.Size { width: 100.0, height: 100.0 })?
+    let doc = draft.finish()?
+    defer doc.close()
+    let session = create()
+    assert session != 0
+    defer destroy(session)
+    let id = read(session, doc.bytes())
+    assert id != 0
+    let recipe = r#"{"version":1,"inputs":{"book":{}},"sources":{"a":{"input":"book"}},"parts":[{"pages":[{"source":"a","page":0}]}]}"#
+    check_recipe_input(session, id, "book", recipe)
+    assert status(session) == 0
+    let out = [0u8; 1024]
+    let len = copy(session, false, 0, mut out)
+    assert std.bytes.find(out[0..len.to_u64()], 0, len.to_u64(), r#""state":"review""#) < len.to_u64()
+    check_recipe_input(session, id, "bad\u{7}id", recipe)
+    assert status(session) == 1
+    // Calling toji_declaration with !supplied and non-empty preview must fail.
+    if std.os.target() is .Linux || std.os.target() is .MacOs {
+        declaration(session, "{}", "x", false)
+        assert status(session) == 1
+    }
+}

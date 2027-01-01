@@ -1,0 +1,9 @@
+Package {
+    name: "cli"
+    src: "."
+    ffi: Ffi { symbols: ["signal"] }
+    deps: [
+        Dep { name: "engine" },
+        Dep { name: "imprint" },
+    ]
+}

@@ -1,0 +1,316 @@
+namespace engine
+
+priv struct Selection {
+    priv order: Vec<i64>,
+    priv index: Vec<Option<u64>>,
+    priv identity: bool = true,
+}
+
+priv fn selection(bytes: [u8], count: u64) -> Selection fails { Error } {
+    let doc = std.json.Doc.new()
+    parse(mut doc, bytes, "request", REQUEST_LIMIT)?
+    let list = doc.root()
+    if !list.is_array() || list.len() == 0 { fail invalid("Expected a nonempty page list.") }
+    let result = Selection { order: [], index: Vec.filled(count, .None), identity: list.len() == count }
+    let it = list.elems()
+    while it.next(list) is .Some(node) {
+        let n = node.as_u64() ?? std.u64.MAX
+        let i = result.order.len()
+        if n >= count || result.index[n] is .Some(_) {
+            fail Error { code: "invalid-request", source: "request", location: "/$i", message: "Invalid or repeated page index." }
+        }
+        if n != i { result.identity = false }
+        result.order.push(n.to_i64())
+        result.index[n] = .Some(i)
+    }
+    move result
+}
+
+priv struct Retained {
+    priv capabilities: std.BTreeMap<str, Capability> = std.BTreeMap.new(),
+    priv parameters: std.BTreeSet<str> = std.BTreeSet.new(),
+    priv param_targets: std.BTreeMap<str, Vec<str>> = std.BTreeMap.new(),
+    priv targets: std.BTreeSet<str> = std.BTreeSet.new(),
+    priv regions: std.BTreeSet<str> = std.BTreeSet.new(),
+    priv baselines: std.BTreeSet<str> = std.BTreeSet.new(),
+}
+
+priv fn analyze_retained(
+    root: std.json.DocNode, model: Manifest, selected: Selection,
+) -> Retained fails { Error } {
+    let keep = Retained {}
+    for p in 0..model.pages.len() {
+        if selected.index[p] is .None { continue }
+        for reg in model.pages[p] {
+            let cap = keep.capabilities.get_cloned(reg.target) ?? Capability {}
+            for i in 0..region_len(reg) {
+                let base = model.bases[region_base(reg, i)]
+                let latent = region_latent(model, reg, i)
+                cap.stroke = cap.stroke || base.strokes
+                cap.fill = cap.fill || base.fills || latent
+            }
+            keep.capabilities.insert(reg.target.clone(), cap)
+        }
+    }
+    let items = member(root, "parameters")?
+    let fields = items.fields()
+    while fields.next(items) is .Some(field) {
+        let binding = member(field.value, "binding")?
+        let p = property(text(member(binding, "property")?)?)?
+        let targets: Vec<str> = []
+        for id in ids(member(binding, "targets")?)? {
+            if keep.capabilities.get_cloned(id) is .Some(cap) && eligible(p, cap) {
+                let _ = keep.targets.insert(id.clone())
+                targets.push(id.clone())
+            }
+        }
+        if targets.len() == 0 { continue }
+        let name = field.key_str()
+        let _ = keep.parameters.insert(name.clone())
+        keep.param_targets.insert(move name, move targets)
+    }
+    if !keep.parameters.is_empty() {
+        for p in 0..model.pages.len() {
+            if selected.index[p] is .None { continue }
+            for reg in model.pages[p] {
+                if !keep.targets.contains(reg.target) { continue }
+                let _ = keep.regions.insert(reg.id.clone())
+                for i in 0..region_len(reg) {
+                    let _ = keep.baselines.insert(model.baseline_ids[region_base(reg, i)].clone())
+                }
+            }
+        }
+    }
+    move keep
+}
+
+priv fn write_parameter_entry(
+    mut out: std.json.Writer, output_key: str, source_key: str, item: std.json.DocNode,
+    prop: str, targets: Vec<str>, changes: Option<Changes>,
+) fails { Error } {
+    out.key(output_key)
+    out.begin_object()
+    let override_entry: Option<Option<str>> = if changes is .Some(c) { c.values.get_cloned(source_key) } else { .None }
+    if override_entry is .Some(next) {
+        copy_members(mut out, item, ["binding", "value"])?
+        if next is .Some(value) {
+            out.key("value")
+            emit(mut out, value)?
+        }
+    } else {
+        copy_members(mut out, item, ["binding"])?
+    }
+    out.key("binding")
+    out.begin_object()
+    out.field_str("property", prop)
+    out.field("targets", targets)
+    out.end_object()
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+}
+
+priv fn retain_parameters(
+    mut out: std.json.Writer, items: std.json.DocNode, keep: Retained,
+) fails { Error } {
+    out.key("parameters")
+    out.begin_object()
+    let fields = items.fields()
+    while fields.next(items) is .Some(field) {
+        let name = field.key_str()
+        let .Some(targets) = keep.param_targets.get_cloned(name) else { continue }
+        let prop = text(member(member(field.value, "binding")?, "property")?)?
+        write_parameter_entry(mut out, name, name, field.value, prop, targets, .None)?
+    }
+    out.end_object()
+}
+
+priv fn filtered_ids(list: std.json.DocNode, valid: std.BTreeSet<str>) -> Vec<str> fails { Error } {
+    let ids: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(value) {
+        let id = text(value)?
+        if valid.contains(id) { ids.push(move id) }
+    }
+    move ids
+}
+
+priv fn filtered_map(mut out: std.json.Writer, items: std.json.DocNode, valid: std.BTreeSet<str>) fails { Error } {
+    out.begin_object()
+    let it = items.fields()
+    while it.next(items) is .Some(field) {
+        let key = field.key_str()
+        if !valid.contains(key) { continue }
+        let raw = raw_json(field.value)?
+        if out.len() + key.len() + raw.len() + 4 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+        out.key(key)
+        emit(mut out, raw)?
+    }
+    out.end_object()
+}
+
+priv fn retain_regions(
+    mut out: std.json.Writer, root: std.json.DocNode, selected: Selection, keep: Retained,
+) fails { Error } {
+    let targets = member(root, "targets")?
+    out.key("targets")
+    out.begin_object()
+    let owners = targets.fields()
+    while owners.next(targets) is .Some(field) {
+        let id = field.key_str()
+        if keep.targets.contains(id) {
+            out.field(id, filtered_ids(field.value, keep.regions)?)
+            if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+        }
+    }
+    out.end_object()
+    let regions = member(root, "regions")?
+    let sets = if root.get("recordSets") is .Some(all) { index_object(all) } else { std.BTreeMap.new() }
+    let table = RecordSets {}
+    out.key("regions")
+    out.begin_object()
+    let entries = regions.fields()
+    while entries.next(regions) is .Some(field) {
+        let id = field.key_str()
+        if !keep.regions.contains(id) { continue }
+        let old = member(field.value, "page")?.as_u64() ?? std.u64.MAX
+        if old >= selected.index.len() { fail invalid("Unknown region page.") }
+        let .Some(index) = selected.index[old] else { fail invalid("Removed region page.") }
+        let area = record_template(mut table, id, field.value, 0, sets, .None)?
+        write_template(mut out, id, index, area)?
+    }
+    out.end_object()
+    write_sets(mut out, mut table)?
+    out.key("baselines")
+    filtered_map(mut out, member(root, "baselines")?, keep.baselines)?
+}
+
+priv fn retain_groups(
+    mut out: std.json.Writer, root: std.json.DocNode, key: str, valid: std.BTreeSet<str>,
+) fails { Error } {
+    let .Some(groups) = root.get(key) else { return }
+    let arr = array_writer()
+    let it = groups.elems()
+    while it.next(groups) is .Some(group) {
+        let ids = filtered_ids(member(group, "parameters")?, valid)?
+        if ids.len() == 0 { continue }
+        arr.begin_object()
+        copy_members(mut arr, group, ["parameters", "profiles"])?
+        arr.field("parameters", ids)
+        if group.get("profiles") is .Some(profiles) {
+            arr.key("profiles")
+            arr.begin_array()
+            let choices = profiles.elems()
+            while choices.next(profiles) is .Some(profile) {
+                arr.begin_object()
+                copy_members(mut arr, profile, ["overrides"])?
+                arr.key("overrides")
+                filtered_map(mut arr, member(profile, "overrides")?, valid)?
+                arr.end_object()
+            }
+            arr.end_array()
+        }
+        arr.end_object()
+        if arr.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+    }
+    arr.end_array()
+    if arr.len() > 2 { section(mut out, key, arr)? }
+}
+
+priv fn project(
+    root: std.json.DocNode, model: Manifest, selected: Selection, mut unused: std.BTreeSet<str>,
+) -> Option<std.bytes.Bytes> fails { Error } {
+    let keep = analyze_retained(root, model, selected)?
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("version", 1)
+    let pages_node = member(root, "pages")?
+    let pages = index_array(pages_node)
+    model.previews.for_each { name, _ => let _ = unused.insert(name.clone()) }
+    let annotated = false
+    out.key("pages")
+    out.begin_array()
+    for i in selected.order {
+        let idx = i.to_u64()
+        if idx >= pages.len() { fail invalid("Missing page metadata.") }
+        let page = pages[idx]
+        if page.len() != 0 { annotated = true }
+        if page.get("preview") is .Some(value) { let _ = unused.remove(text(value)?) }
+        let raw = raw_json(page)?
+        if out.len() + raw.len() + 2 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+        emit(mut out, raw)?
+    }
+    out.end_array()
+    if keep.parameters.is_empty() && !annotated { return .None }
+    retain_parameters(mut out, member(root, "parameters")?, keep)?
+    retain_regions(mut out, root, selected, keep)?
+    if !keep.parameters.is_empty() {
+        retain_groups(mut out, root, "groups", keep.parameters)?
+        retain_groups(mut out, root, "profileSets", keep.parameters)?
+    }
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+    .Some(out.finish_bytes())
+}
+
+priv fn retain_manifest(
+    mut draft: x.pdf.Draft, root: std.json.DocNode, model: Manifest, selected: Selection,
+) -> bool fails { Error } {
+    let unused: std.BTreeSet<str> = std.BTreeSet.new()
+    let result = project(root, model, selected, mut unused)?
+    let files = draft.attachments()
+    files.prune(unused, PREVIEW_PRUNE_LIMIT) catch { e => fail pdf_error(e) }
+    if move result is .Some(bytes) {
+        files.replace(MANIFEST, move bytes) catch { e => fail pdf_error(e) }
+        return true
+    }
+    files.remove(MANIFEST, true) catch { e => fail pdf_error(e) }
+    false
+}
+
+priv fn apply_page_selection(mut draft: x.pdf.Draft, selected: Selection) fails { Error } {
+    let pages = draft.pages()
+    let all = selected.order.clone()
+    for i in 0..selected.index.len() { if selected.index[i] is .None { all.push(i.to_i64()) } }
+    pages.reorder(all) catch { e => fail pdf_error(e) }
+    while pages.len() > selected.order.len() { pages.remove(-1) catch { e => fail pdf_error(e) } }
+}
+
+pub fn extract(doc: x.pdf.Document, request: [u8]) -> std.bytes.Bytes fails { Error } {
+    let manifest = std.json.Doc.new()
+    let model = Manifest {}
+    let preview_out: Option<PreviewIndex> = .None
+    let budget = Budget {}
+    let has_manifest = load_manifest(doc, mut manifest, mut model, mut budget, mut preview_out, false)?
+    let selected = selection(request, doc.pages().len()) catch { e => fail request_error(move e) }
+    if selected.identity && (!has_manifest || !model.has_paint()) {
+        return std.bytes.Bytes.from_vec(doc.bytes().to_vec())
+    }
+    let draft = doc.draft() catch { e => fail pdf_error(e) }
+    if has_manifest && model.has_paint() {
+        let changes = changeset()
+        let _ = traverse(doc, mut draft, model, mut changes, manifest.root(), mut budget)?
+    }
+    if selected.identity { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
+    apply_page_selection(mut draft, selected)?
+    let retained = has_manifest && retain_manifest(mut draft, manifest.root(), model, selected)?
+    finish(move draft, retained, mut budget)?
+}
+
+pub fn Validated.extract(
+    active: Validated, request: [u8], retain: bool,
+) -> (std.bytes.Bytes, Option<Validated>) fails { Error } {
+    let budget = Budget {}
+    charge_validation(mut budget, active.load_cost)?
+    charge_validation(mut budget, active.traverse_cost)?
+    let selected = selection(request, active.doc.pages().len()) catch { e => fail request_error(move e) }
+    if selected.identity {
+        return (std.bytes.Bytes.from_vec(active.doc.bytes().to_vec()), .None)
+    }
+    let draft = active.doc.draft() catch { e => fail pdf_error(e) }
+    apply_page_selection(mut draft, selected)?
+    let retained = if active.has_manifest {
+        let manifest = parse_cached_manifest(active.manifest.view_of())?
+        retain_manifest(mut draft, manifest.root(), active.model, selected)?
+    } else { false }
+    finalize_output(move draft, retained, retain, mut budget)?
+}

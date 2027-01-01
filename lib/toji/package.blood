@@ -1,6 +1,0 @@
-Package {
-    name: "toji"
-    src: "."
-    caps: []
-    deps: [Dep { name: "x.pdf" }]
-}

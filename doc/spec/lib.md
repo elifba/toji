@@ -389,7 +389,7 @@ retains the active document. Each immutable Document retains at most 16 MiB of v
 attachment identity. Larger previews remain accessible through bounded decoding. Derived Documents build their own
 preview index after validation. The host copies the bytes before another operation and owns image decoding and disposal.
 
-The WASM module exports a Blood session API wrapped by `lib/engine/processor.mjs`. Sessions return structured processor
+The WASM module exports a Blood session API wrapped by `lib/wasm/processor.mjs`. Sessions return structured processor
 (`1`) and host (`2`) status codes and error records through the shared copy buffer instead of JavaScript exception
 emulation.
 
@@ -408,9 +408,9 @@ without closing the active document handle.
 `toji_input(session, idPointer, idSize, pdfPointer, pdfSize)` copies valid UTF-8 IDs and PDF bytes into a separate
 registry. Duplicate IDs fail. `toji_clear_inputs(session)` releases registered bytes and bound Recipe inputs. They
 otherwise persist until cleared or session destruction. `toji_compose(session, planPointer, planSize)` uses the native
-interpreter against that registry. The session retains a single most-recent validated Document slot (`recent`) and its
-description for exact-byte reuse across calls. Failure clears `bound`, `recent`, and the recent description; Input
-updates and clearing the registry release only registered bytes and bound Recipe inputs.
+interpreter against that registry. The session retains a single most-recent validated Document slot (`recent`). Its
+description is computed lazily on `toji_recent_describe`. Failure clears `bound`, `recent`, and the cached description;
+Input updates and clearing the registry release only registered bytes and bound Recipe inputs.
 
 Results belong to the session until the next operation and are copied before another call or cleanup.
 `toji_status(session)` distinguishes success (`0`), structured processor failure (`1`), and host failure (`2`). The host
@@ -562,12 +562,12 @@ content, page order, copies, Blanks, and styles. Profile intent or dynamic selec
 representation; it cannot be inferred from an equivalent concrete snapshot.
 
 `recipe_inputs(recipe)` validates the unbound record and returns its Input definitions as JSON. It reads no files.
-`recipe_reference(document)` returns a current factual Input reference as JSON.
-`check_recipe_input(recipe, id, document)` returns one Input assessment without generating a Plan. Both use an immutable
-validated Document. `resolve_recipe_bound(recipe, inputs, force)` assesses bound Inputs and returns `Resolution` with
-`plan`, `checks`, `intent`, and `aligned` JSON strings. The `plan` member contains the Plan. `intent` maps each Input
-instance ID to `profiles`, a local profile-set-ID-to-profile-ID map, and `edits`, an array of explicitly overridden
-local parameter IDs. Equal-valued edits and null baseline resets retain their explicit intent.
+`Validated.reference()` returns a current factual Input reference as JSON. `Validated.check_recipe_input(id, recipe)`
+returns one Input assessment without generating a Plan. Both use an immutable validated Document.
+`resolve_recipe_bound(recipe, inputs, force)` assesses bound Inputs and returns `Resolution` with `plan`, `checks`,
+`intent`, and `aligned` JSON strings. The `plan` member contains the Plan. `intent` maps each Input instance ID to
+`profiles`, a local profile-set-ID-to-profile-ID map, and `edits`, an array of explicitly overridden local parameter
+IDs. Equal-valued edits and null baseline resets retain their explicit intent.
 
 Hosts use the checks, intent, and aligned Recipe for further editing and export. Composition uses the Plan. Resolution
 returns only JSON records. The resolver applies the JSON limits to the generated Plan and aligned Recipe separately.

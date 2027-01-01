@@ -1,0 +1,7 @@
+Package {
+    name: "cli_core"
+    src: "."
+    entry: "cli_core.main"
+    ffi: Ffi { symbols: ["signal"] }
+    deps: [Dep { name: "cli", allow_ffi: true }]
+}

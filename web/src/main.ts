@@ -17,7 +17,7 @@ if ((window as Window & { tojiSupported?: boolean }).tojiSupported) {
     loading.replaceChildren(heading, message, reload)
     target.replaceChildren(loading)
   }
-  void Promise.all([import("svelte"), import("./App.svelte"), import("./main.css")])
+  void Promise.all([import("svelte"), import("./App.svelte"), import("./css/main.css")])
     .then(([{ mount, unmount, flushSync }, { default: App }]) => {
       async function home() {
         try {

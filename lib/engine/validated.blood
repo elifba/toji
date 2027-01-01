@@ -1,0 +1,133 @@
+namespace engine
+
+pub linear struct Validated {
+    pub doc: x.pdf.Document,
+    pub reference_cache: Option<std.bytes.Bytes>,
+    pub has_manifest: bool,
+    pub previews: PreviewIndex,
+    priv description: Option<std.bytes.Bytes> = .None,
+    priv labels: Vec<Option<str>>,
+    priv manifest: std.bytes.Bytes,
+    priv model: Manifest,
+    priv summaries: Vec<Summary>,
+    priv load_cost: Budget,
+    priv traverse_cost: Budget,
+    priv page_costs: Vec<(u64, u64)>,
+}
+
+priv fn parse_cached_manifest(raw: [u8]) -> std.json.Doc fails { Error } {
+    let doc = std.json.Doc.new()
+    if !raw.is_empty() {
+        doc.parse_bytes_into_with(raw, std.json.ParseOptions { max_depth: MAX_DEPTH, surrogates: .Reject }) catch {
+            _ => fail invalid("Invalid cached manifest.")
+        }
+    }
+    move doc
+}
+
+pub fn Validated.has_paint(active: Validated) -> bool {
+    active.has_manifest && active.model.has_paint()
+}
+
+pub fn Validated.inspect(move doc: x.pdf.Document, retain_previews: bool) -> Validated fails { Error } {
+    let budget = Budget {}
+    build_validated(move doc, retain_previews, retain_previews, .None, mut budget)?
+}
+
+pub fn Validated.release(move held: Option<Validated>) {
+    if move held is .Some(active) {
+        let Validated { doc, .. } = move active
+        doc.close()
+    }
+}
+
+pub fn Validated.reference(mut active: Validated) -> std.bytes.Bytes fails { Error } {
+    if active.reference_cache is .Some(bytes) { return bytes.clone() }
+    let count = active.doc.pages().len()
+    let page_index = PageIndex { count }
+    let ref_out = object_writer()
+    let manifest = parse_cached_manifest(active.manifest.view_of())?
+    let current = reference(active.doc, manifest, mut page_index)?
+    write_reference(mut ref_out, current)?
+    ref_out.end_object()
+    let bytes = ref_out.finish_bytes()
+    active.reference_cache = .Some(bytes.clone())
+    move bytes
+}
+
+pub fn Validated.describe(mut active: Validated) -> std.bytes.Bytes fails { Error } {
+    if active.description is .Some(bytes) { return bytes.clone() }
+    let manifest = parse_cached_manifest(active.manifest.view_of())?
+    let bytes = encode_description(
+        active.doc, manifest, active.model, active.labels.view_of(), active.summaries.view_of(),
+    )?
+    active.description = .Some(bytes.clone())
+    move bytes
+}
+
+pub fn Validated.profile_sets(active: Validated) -> std.bytes.Bytes fails { Error } {
+    if !active.has_manifest { return std.bytes.Bytes.from_vec(std.bytes.of_str("[]")) }
+    let manifest = parse_cached_manifest(active.manifest.view_of())?
+    let .Some(sets) = manifest.root().get("profileSets") else {
+        return std.bytes.Bytes.from_vec(std.bytes.of_str("[]"))
+    }
+    if sets.is_null() { return std.bytes.Bytes.from_vec(std.bytes.of_str("[]")) }
+    std.bytes.Bytes.from_vec(sets.raw_bytes().to_vec())
+}
+
+priv fn collect_preview_names(manifest: std.json.Doc) -> PreviewIndex fails { Error } {
+    let previews = PreviewIndex {}
+    if !manifest.is_empty() && manifest.root().get("pages") is .Some(pages_node) {
+        let it = pages_node.elems()
+        let idx = 0u64
+        while it.next(pages_node) is .Some(page_node) {
+            if page_node.get("preview") is .Some(value) {
+                previews.names.insert(idx, text(value)?)
+            }
+            idx += 1
+        }
+    }
+    move previews
+}
+
+priv fn build_validated(
+    move doc: x.pdf.Document, retain_previews: bool, cache_images: bool, expected_manifest: Option<bool>,
+    mut budget: Budget,
+) -> Validated fails { Error } {
+    errdefer doc.close()
+    let labels = doc.labels(MANIFEST_LIMIT, TEXT_LIMIT) catch { e => fail pdf_error(e) }
+    let start = budget
+    let manifest = std.json.Doc.new()
+    let model = Manifest {}
+    let preview_out: Option<PreviewIndex> = if retain_previews { .Some(PreviewIndex {}) } else { .None }
+    let has_manifest = load_manifest(doc, mut manifest, mut model, mut budget, mut preview_out, cache_images)?
+    if expected_manifest is .Some(expected) && has_manifest != expected {
+        fail invalid("Unexpected output manifest state.")
+    }
+    let load_cost = diff_budget(start, budget)
+    let before_traverse = budget
+    let page_costs: Vec<(u64, u64)> = []
+    let summaries: Vec<Summary> = if model.has_paint() {
+        let draft = doc.draft() catch { e => fail pdf_error(e) }
+        let changes = changeset()
+        traverse_opts(
+            doc, mut draft, model, mut changes, manifest.root(), mut budget,
+            TraverseConfig { record_costs: true }, .None, [], mut page_costs,
+        )?
+    } else { [] }
+    let traverse_cost = diff_budget(before_traverse, budget)
+    let index = match move preview_out {
+        .Some(collected) => move collected,
+        .None => PreviewIndex {},
+    }
+    let manifest_raw = if has_manifest {
+        std.bytes.Bytes.from_vec(manifest.raw().to_vec())
+    } else {
+        std.bytes.Bytes.new()
+    }
+    Validated {
+        doc: move doc, reference_cache: .None, has_manifest, previews: move index, description: .None,
+        labels: move labels, manifest: move manifest_raw, model: move model, summaries: move summaries,
+        load_cost, traverse_cost, page_costs: move page_costs,
+    }
+}

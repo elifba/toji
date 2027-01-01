@@ -45,10 +45,11 @@ caches. Preserve retained measurements before cleaning `.local/tmp/`.
 ## Browser checks
 
 Use the pinned Node version and the root commands in [AGENTS](../AGENTS.md#setup-and-checks). Run one browser suite per
-host at a time. Standard fixtures reuse one Vite server per file through `test/server.ts`. `test/browsers.js` reuses one
-default browser process per engine and file. Each scenario closes its own contexts and storage. Custom launch
-requirements retain separate processes. Production startup scenarios share one scoped build and keep separate preview
-servers. Custom server scenarios own their server lifecycle. Install a missing browser with:
+host at a time. Standard fixtures reuse one Vite server per file through `test/integration/server.ts`.
+`test/integration/browsers.ts` reuses one default browser process per engine and file. Each scenario closes its own
+contexts and storage. Custom launch requirements retain separate processes. Production startup scenarios share one
+scoped build and keep separate preview servers. Custom server scenarios own their server lifecycle. Install a missing
+browser with:
 
 ```sh
 npm --prefix web exec -- playwright install chromium webkit
@@ -103,8 +104,8 @@ content, geometry, or interaction requirements.
 `npm run test:browser -- standard grid --test-name-pattern='scroll'`. In minimal mode a name filter narrows the critical
 checks in the selected group. The runner reports an error if none match. The [runner table](../web/test/run.ts) assigns
 each browser file to one CI group and lists its dependencies. Add new files to that table. Each file has its own server,
-browser contexts and storage. The [runner tests](../web/test/runner.test.ts) check file coverage and the browser and
-Recipe requirements.
+browser contexts and storage. The [runner tests](../web/test/unit/runner.test.ts) check file coverage and the browser
+and Recipe requirements.
 
 `npm test` selects the fast `.test.ts` files. The browser runner selects `.test.js` integration files, including asset
 verification. Minimal mode omits the asset case; standard and full include it. Both runners use Node's test runner. The
@@ -121,7 +122,7 @@ TOJI_CLI="$PWD/.local/var/$(uname -s | tr A-Z a-z)-$(uname -m)/cpp/build/native/
 Measure projection time and retained heap on the overlapping bookmark fixture.
 
 ```sh
-node --expose-gc --test --test-name-pattern='Non-monotonic bookmarks' web/test/outline.test.ts
+node --expose-gc --test --test-name-pattern='Non-monotonic bookmarks' web/test/unit/outline.test.ts
 ```
 
 Grid tests own viewport boundaries and continuous scrolling. Boundary sweeps omit mouse viewports already covered by
@@ -165,7 +166,7 @@ substitute for the native sharing API. No physical Android result is available.
 
 Grid browser scenarios supply their PDF through request routing. They do not require the manual
 `.local/var/fixtures/magna.pdf` fixture. Native geometry collectors use that copy. Explicitly remake and install `magna`
-before collecting measurements. The [fixture guide](../web/test/fixtures/README.md) owns the refresh steps; the
+before collecting measurements. The [fixture guide](../web/demos/README.md) owns the refresh steps; the
 [demo guide](demo/README.md) owns optional production.
 
 Before merging changes to shared layout, Grid/Page geometry, or calibration rules, run the affected full groups:
@@ -329,7 +330,7 @@ profile points, CSS viewport, safe area, and rendered Grid bounds are separate m
 browser UI independently. An installed web app has its own shell; do not count one capture as both Safari and Chrome. Do
 not subtract estimated browser bars from an already measured CSS viewport.
 
-The shared [dimension inputs](../web/test/dim.json) contain:
+The shared [dimension inputs](../web/test/measure/dim.json) contain:
 
 | Section      | Responsibility                                                                            |
 | ------------ | ----------------------------------------------------------------------------------------- |
@@ -350,7 +351,7 @@ Standard groups use the recorded iOS 27.0 runtime; Duo requires the recorded iOS
 
 Historical Android measurements belong in retained evidence under `.local/var/viewport/android/2026-10-22/`. The
 historical inventory is in `.local/var/viewport/inventory.json`. Active dimension inputs are in
-[`web/test/dim.json`](../web/test/dim.json).
+[`web/test/measure/dim.json`](../web/test/measure/dim.json).
 
 Keep panel pixels, configured density, target-model attribution, actual CSS bounds, and raw screenshots together. Target
 names and custom density seeds do not establish tested OEM devices. Equal panels do not establish equal DPR, system
@@ -446,16 +447,16 @@ npm run measure:simulator -- --case 744x1133-coarse --mode standalone-pwa --out 
 ```
 
 The collector reuses one UI-test build. It creates dedicated simulators for the selected groups in
-[`dim.json`](../web/test/dim.json), opens actual Safari, and installs a separate fixture web app through Add to Home
-Screen. It closes a restored Geometry dialog before waiting for its launcher. It reuses that fixture app when its Home
-Screen icon is already present. It checks portrait and landscape in both shells. Fullscreen is attempted only when the
-native page exposes the API. Every exported state must match the requested mode and orientation at visual scale 1. On
-integrated displays, the export must match the selected screen geometry and native screenshot dimensions. The collector
-supports app placement on the primary display. Alternate integrated displays and rotation failures remain explicit gaps;
-powering another integrated screen off is not a supported placement method. Unsupported and failed states remain
-coverage gaps. The collector retains native Grid screenshots, JSON/CSV, acquisition logs, and Xcode result bundles.
-`catalog.json` groups actual viewport, safe area, input capabilities, pane layout, and the Normal Grid bounds for each
-pane. Model names remain provenance.
+[`dim.json`](../web/test/measure/dim.json), opens actual Safari, and installs a separate fixture web app through Add to
+Home Screen. It closes a restored Geometry dialog before waiting for its launcher. It reuses that fixture app when its
+Home Screen icon is already present. It checks portrait and landscape in both shells. Fullscreen is attempted only when
+the native page exposes the API. Every exported state must match the requested mode and orientation at visual scale 1.
+On integrated displays, the export must match the selected screen geometry and native screenshot dimensions. The
+collector supports app placement on the primary display. Alternate integrated displays and rotation failures remain
+explicit gaps; powering another integrated screen off is not a supported placement method. Unsupported and failed states
+remain coverage gaps. The collector retains native Grid screenshots, JSON/CSV, acquisition logs, and Xcode result
+bundles. `catalog.json` groups actual viewport, safe area, input capabilities, pane layout, and the Normal Grid bounds
+for each pane. Model names remain provenance.
 
 For a manual capture, set `SIMULATOR_UDID` to an available simulator's UUID, then open the probe:
 

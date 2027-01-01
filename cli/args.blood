@@ -1,0 +1,150 @@
+namespace cli
+
+pub struct Args {
+    pub input: std.bytes.Bytes,
+    pub options: std.Map<str, std.bytes.Bytes>,
+}
+
+pub fn valueless_flag(key: str) -> bool {
+    key == "--force" || key == "--verbose" || key == "--jsonl"
+}
+
+pub fn is_recipe_command(op: str) -> bool {
+    op == "apply" || op == "resolve" || op == "align"
+}
+
+pub fn scan_jsonl(raw_args: [std.bytes.Bytes]) -> bool {
+    if raw_args.len() < 3 { return false }
+    let op = std.text.from_utf8_slice(raw_args[0].view_of()) catch { std.Malformed { .. } => return false }
+    if !is_recipe_command(op) { return false }
+    let i = 2u64
+    while i < raw_args.len() {
+        let view = raw_args[i].view_of()
+        if std.bytes.eq(view, "--jsonl") { return true }
+        if view.len() >= 2 && view[0] == '-' && view[1] == '-' {
+            let is_switch = std.bytes.eq(view, "--force") || std.bytes.eq(view, "--verbose")
+            if !is_switch { i += 1 }
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn has_nul(bytes: [u8]) -> bool {
+    for b in bytes { if b == 0 { return true } }
+    false
+}
+
+pub fn valid_output_path(path: [u8]) -> bool {
+    if path.len() == 0 || std.bytes.eq(path, "-") || has_nul(path) { return false }
+    if path[path.len() - 1] == '/' { return false }
+    let start = path.len()
+    while start > 0 && path[start - 1] != '/' { start -= 1 }
+    let name = path[start..path.len()]
+    name.len() > 0 && !std.bytes.eq(name, ".") && !std.bytes.eq(name, "..")
+}
+
+pub fn parse_args(raw_args: [std.bytes.Bytes]) -> Args fails { HostError } {
+    if raw_args.len() < 2 { fail HostError { message: "Usage: toji COMMAND INPUT [OPTIONS]" } }
+    let options: std.Map<str, std.bytes.Bytes> = std.Map.new()
+    let i = 2u64
+    while i < raw_args.len() {
+        let key_bytes = raw_args[i].view_of()
+        let key = std.text.from_utf8_slice(key_bytes) catch {
+            _ => fail HostError { message: "Invalid or duplicate option." }
+        }
+        if !key.starts_with("--") { fail HostError { message: "Invalid or duplicate option." } }
+        if options.contains(key) { fail HostError { message: "Invalid or duplicate option." } }
+        if valueless_flag(key) {
+            options.insert(move key, std.bytes.Bytes.new())
+        } else {
+            if i + 1 >= raw_args.len() { fail HostError { message: "Invalid or duplicate option." } }
+            i += 1
+            options.insert(move key, std.bytes.Bytes.from_vec(raw_args[i].view_of().to_vec()))
+        }
+        i += 1
+    }
+    Args { input: std.bytes.Bytes.from_vec(raw_args[1].view_of().to_vec()), options: move options }
+}
+
+priv fn contains_key(list: [str], key: str) -> bool {
+    for item in list { if item == key { return true } }
+    false
+}
+
+pub fn validate_args(args: Args, required: [str], optional: [str] = []) fails { HostError } {
+    let file_opts = ["--overrides", "--ids", "--pages", "--inputs", "--declaration", "--preview"]
+    for req in required {
+        if !args.options.contains(req) { fail HostError { message: "Missing option: $req" } }
+    }
+    let stdin_count = if std.bytes.eq(args.input.view_of(), "-") { 1u64 } else { 0u64 }
+    for key in args.options.keys_view() {
+        if !contains_key(required, key) && !contains_key(optional, key) {
+            fail HostError { message: "Unexpected option: $key" }
+        }
+        let .Some(val_view) = args.options.get_view(key) else { continue }
+        let val = val_view.view_of()
+        if key == "--output" {
+            if !valid_output_path(val) {
+                fail HostError { message: "An explicit output file is required." }
+            }
+        } else if contains_key(file_opts, key) && std.bytes.eq(val, "-") {
+            stdin_count += 1
+        }
+    }
+    if stdin_count > 1 { fail HostError { message: "Only one input can use stdin." } }
+}
+
+priv fn is_strict_float(raw: str) -> bool {
+    if raw.len() == 0 { return false }
+    let i = 0u64
+    if raw.byte(i) == '-' { i += 1 }
+    if i >= raw.len() { return false }
+    let digits = 0u64
+    while i < raw.len() && raw.byte(i) >= '0' && raw.byte(i) <= '9' {
+        digits += 1
+        i += 1
+    }
+    if i < raw.len() && raw.byte(i) == '.' {
+        i += 1
+        while i < raw.len() && raw.byte(i) >= '0' && raw.byte(i) <= '9' {
+            digits += 1
+            i += 1
+        }
+    }
+    if digits == 0 { return false }
+    if i < raw.len() && (raw.byte(i) == 'e' || raw.byte(i) == 'E') {
+        i += 1
+        if i < raw.len() && (raw.byte(i) == '+' || raw.byte(i) == '-') { i += 1 }
+        let exp_digits = 0u64
+        while i < raw.len() && raw.byte(i) >= '0' && raw.byte(i) <= '9' {
+            exp_digits += 1
+            i += 1
+        }
+        if exp_digits == 0 { return false }
+    }
+    i == raw.len()
+}
+
+pub fn parse_dimension(key: str, raw: [u8]) -> f64 fails { HostError } {
+    let text = std.text.from_utf8_slice(raw) catch {
+        _ => fail HostError { message: "Invalid $key: expected a finite positive number." }
+    }
+    if !is_strict_float(text) {
+        fail HostError { message: "Invalid $key: expected a finite positive number." }
+    }
+    let n = std.num.parse_f64(text) catch {
+        _ => fail HostError { message: "Invalid $key: expected a finite positive number." }
+    }
+    if !n.is_finite() || n <= 0.0 {
+        fail HostError { message: "Invalid $key: expected a finite positive number." }
+    }
+    n
+}
+
+pub fn option_bytes(args: Args, key: str) -> [u8] from { args } fails { HostError } {
+    let .Some(val) = args.options.get_view(key) else {
+        fail HostError { message: "Missing option: $key" }
+    }
+    val.view_of()
+}

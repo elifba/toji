@@ -1,0 +1,238 @@
+namespace engine
+
+priv fn write_parameters(mut out: std.json.Writer, items: std.json.DocNode, changes: Changes) fails { Error } {
+    out.begin_object()
+    let fields = items.fields()
+    while fields.next(items) is .Some(field) {
+        let id = field.key_str()
+        out.key(id)
+        if changes.values.get_cloned(id) is .Some(next) {
+            out.begin_object()
+            copy_members(mut out, field.value, ["value"])?
+            if next is .Some(value) {
+                if out.len() + value.len() + 10 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+                out.key("value")
+                emit(mut out, value)?
+            }
+            out.end_object()
+        } else {
+            let raw = raw_json(field.value)?
+            if out.len() + raw.len() + 2 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+            emit(mut out, raw)?
+        }
+    }
+    out.end_object()
+}
+
+priv fn write_pages(
+    mut out: std.json.Writer, items: std.json.DocNode, changes: Changes, mut unused: std.BTreeSet<str>,
+) fails { Error } {
+    let keep: std.BTreeSet<str> = std.BTreeSet.new()
+    out.begin_array()
+    let it = items.elems()
+    let i = 0u64
+    while it.next(items) is .Some(page) {
+        let omit = changes.pages.contains(i)
+        if page.get("preview") is .Some(value) {
+            let name = text(value)?
+            if omit {
+                if !keep.contains(name) { let _ = unused.insert(move name) }
+            } else {
+                let _ = unused.remove(name)
+                let _ = keep.insert(move name)
+            }
+        }
+        if omit {
+            out.begin_object()
+            copy_members(mut out, page, ["preview"])?
+            out.end_object()
+        } else {
+            let raw = raw_json(page)?
+            if out.len() + raw.len() + 2 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+            emit(mut out, raw)?
+        }
+        i += 1
+    }
+    out.end_array()
+}
+
+priv fn write_regions(
+    mut out: std.json.Writer, root: std.json.DocNode, model: Manifest, changes: Changes,
+) fails { Error } {
+    let used: std.BTreeSet<str> = std.BTreeSet.new()
+    let regions = member(root, "regions")?
+    out.key("regions")
+    out.begin_object()
+    let it = regions.fields()
+    while it.next(regions) is .Some(field) {
+        let key = field.key_str()
+        out.key(key)
+        let item = field.value
+        if changes.records.get_view(key) is .Some(locators) {
+            out.begin_object()
+            out.key("page")
+            emit(mut out, raw_json(member(item, "page")?)?)?
+            out.field_str("marker", text(member(item, "marker")?)?)
+            out.key("records")
+            out.begin_array()
+            for loc in locators {
+                write_locator(mut out, loc.steps, loc.marker, model.baseline_ids[loc.base_idx], loc.fill)
+                if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+            }
+            out.end_array()
+            out.end_object()
+        } else {
+            if item.get("recordSet") is .Some(id) { let _ = used.insert(text(id)?) }
+            let raw = raw_json(item)?
+            if out.len() + raw.len() + 2 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+            emit(mut out, raw)?
+        }
+    }
+    out.end_object()
+    if used.is_empty() { return }
+    let sets = member(root, "recordSets")?
+    out.key("recordSets")
+    out.begin_object()
+    let all = sets.fields()
+    while all.next(sets) is .Some(field) {
+        let key = field.key_str()
+        if used.contains(key) {
+            let raw = raw_json(field.value)?
+            if out.len() + key.len() + raw.len() + 4 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+            out.key(key)
+            emit(mut out, raw)?
+        }
+    }
+    out.end_object()
+}
+
+priv fn encode_manifest(
+    root: std.json.DocNode, model: Manifest, changes: Changes, mut unused: std.BTreeSet<str>,
+) -> std.bytes.Bytes fails { Error } {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    let fields = root.fields()
+    while fields.next(root) is .Some(field) {
+        if field.key_eq("recordSets") || field.key_eq("regions") { continue }
+        out.key(field.key_str())
+        if field.key_eq("pages") {
+            write_pages(mut out, field.value, changes, mut unused)?
+        } else if field.key_eq("parameters") {
+            write_parameters(mut out, field.value, changes)?
+        } else {
+            let raw = raw_json(field.value)?
+            if out.len() + raw.len() + 2 > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+            emit(mut out, raw)?
+        }
+    }
+    write_regions(mut out, root, model, changes)?
+    out.end_object()
+    if out.len() > MANIFEST_LIMIT { fail limit("Output manifest exceeds 16 MiB.") }
+    out.finish_bytes()
+}
+
+priv fn update_manifest(mut draft: x.pdf.Draft, root: std.json.DocNode, model: Manifest, changes: Changes) fails { Error } {
+    let unused: std.BTreeSet<str> = std.BTreeSet.new()
+    let encoded = encode_manifest(root, model, changes, mut unused)?
+    let files = draft.attachments()
+    files.prune(unused, PREVIEW_PRUNE_LIMIT) catch { e => fail pdf_error(e) }
+    files.replace(MANIFEST, move encoded) catch { e => fail pdf_error(e) }
+}
+
+priv fn finalize_output(
+    move draft: x.pdf.Draft, has_manifest: bool, retain: bool, mut budget: Budget,
+) -> (std.bytes.Bytes, Option<Validated>) fails { Error } {
+    if retain {
+        let next = finish_validated(move draft, has_manifest, mut budget)?
+        let out = std.bytes.Bytes.from_vec(next.doc.bytes().to_vec())
+        return (move out, .Some(move next))
+    }
+    (finish(move draft, has_manifest, mut budget)?, .None)
+}
+
+/// Combine a patch and a reset. Omit the reset list to restore all unpatched parameters.
+pub fn style(
+    doc: x.pdf.Document, overrides: [u8], reset: Option<[u8]>,
+) -> std.bytes.Bytes fails { Error } {
+    let model = Manifest {}
+    let manifest = std.json.Doc.new()
+    let preview_out: Option<PreviewIndex> = .None
+    let budget = Budget {}
+    if !load_manifest(doc, mut manifest, mut model, mut budget, mut preview_out, false)? || !model.has_paint() {
+        fail Error { code: "missing-contract", message: "PDF has no editable Toji paint." }
+    }
+    let patch = std.json.Doc.new()
+    let ids = std.json.Doc.new()
+    parse(mut patch, overrides, "request", REQUEST_LIMIT)?
+    if reset is .Some(bytes) { parse(mut ids, bytes, "request", REQUEST_LIMIT)? }
+    let list: Option<std.json.DocNode> = if ids.is_empty() { .None } else { .Some(ids.root()) }
+    let items = member(manifest.root(), "parameters")?
+    let changes = requested(items, model, patch.root(), list) catch { e => fail request_error(move e) }
+    let draft = doc.draft() catch { e => fail pdf_error(e) }
+    let no_costs: Vec<(u64, u64)> = []
+    let _ = traverse_opts(
+        doc, mut draft, model, mut changes, manifest.root(), mut budget,
+        TraverseConfig { compute_summaries: true }, .None, [], mut no_costs,
+    )?
+    if changes.values.is_empty() { return std.bytes.Bytes.from_vec(doc.bytes().to_vec()) }
+    update_manifest(mut draft, manifest.root(), model, changes)?
+    finish(move draft, true, mut budget)?
+}
+
+pub fn Validated.style(
+    active: Validated, overrides: [u8], reset: Option<[u8]>, retain: bool,
+) -> (std.bytes.Bytes, Option<Validated>) fails { Error } {
+    if !active.has_paint() {
+        fail Error { code: "missing-contract", message: "PDF has no editable Toji paint." }
+    }
+    let budget = Budget {}
+    charge_validation(mut budget, active.load_cost)?
+    let patch = std.json.Doc.new()
+    let ids = std.json.Doc.new()
+    parse(mut patch, overrides, "request", REQUEST_LIMIT)?
+    if reset is .Some(bytes) { parse(mut ids, bytes, "request", REQUEST_LIMIT)? }
+    let list: Option<std.json.DocNode> = if ids.is_empty() { .None } else { .Some(ids.root()) }
+    let manifest = parse_cached_manifest(active.manifest.view_of())?
+    let items = member(manifest.root(), "parameters")?
+    let changes = requested(items, active.model, patch.root(), list) catch { e => fail request_error(move e) }
+    if changes.values.is_empty() {
+        charge_validation(mut budget, active.traverse_cost)?
+        return (std.bytes.Bytes.from_vec(active.doc.bytes().to_vec()), .None)
+    }
+    let draft = active.doc.draft() catch { e => fail pdf_error(e) }
+    let no_costs: Vec<(u64, u64)> = []
+    let _ = traverse_opts(
+        active.doc, mut draft, active.model, mut changes, manifest.root(), mut budget,
+        TraverseConfig { compute_summaries: false, validated_input: true, skip_unedited: true },
+        .None, active.page_costs.view_of(), mut no_costs,
+    )?
+    update_manifest(mut draft, manifest.root(), active.model, changes)?
+    finalize_output(move draft, true, retain, mut budget)?
+}
+
+priv fn finish_validated(move draft: x.pdf.Draft, has_manifest: bool, mut budget: Budget) -> Validated fails { Error } {
+    if has_manifest { draft.require_version(x.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
+    let result = draft.finish(budget.visits) catch { e => fail pdf_error(e) }
+    let size = result.bytes().len()
+    if size > PDF_LIMIT {
+        result.close()
+        fail limit("Output PDF exceeds 128 MiB.")
+    }
+    if size > budget.bytes {
+        result.close()
+        fail limit("Processor work exceeds 512 MiB.")
+    }
+    budget.bytes -= size
+    build_validated(move result, true, false, .Some(has_manifest), mut budget)?
+}
+
+pub fn finish(move draft: x.pdf.Draft, has_manifest: bool, mut budget: Budget) -> std.bytes.Bytes fails { Error } {
+    if has_manifest { draft.require_version(x.pdf.Version { major: 1, minor: 7 }) catch { e => fail pdf_error(e) } }
+    let result = draft.finish(budget.visits) catch { e => fail pdf_error(e) }
+    errdefer result.close()
+    if result.bytes().len() > PDF_LIMIT { fail limit("Output PDF exceeds 128 MiB.") }
+    let manifest = std.json.Doc.new()
+    consume(mut budget, result.bytes().len())?
+    if validate(result, mut manifest, mut budget)? != has_manifest { fail invalid("Unexpected output manifest state.") }
+    result.into_bytes()
+}

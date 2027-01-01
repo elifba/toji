@@ -2,11 +2,11 @@
 
 import catalog from "../public/help/catalog.json"
 import { mount } from "svelte"
-import Icon from "./Icon.svelte"
-import Logo from "./Logo.svelte"
+import Icon from "./ui/Icon.svelte"
+import Logo from "./ui/Logo.svelte"
 import { Theme, moveTab } from "@elifba/alef/ui"
-import "./shell.css"
-import "./screencasts.css"
+import "./css/shell.css"
+import "./css/screencasts.css"
 
 mount(Logo, { target: document.querySelector(".brand")! })
 mount(Theme, { props: { storageKey: "toji:theme" }, target: document.querySelector(".header-actions")! })
@@ -93,6 +93,13 @@ function loading(container: HTMLElement, image: HTMLImageElement) {
     },
     { once: true, signal: events.signal },
   )
+  return () => {
+    cleanup()
+    if (container.contains(status)) {
+      container.setAttribute("aria-busy", "false")
+      status.remove()
+    }
+  }
 }
 
 if (screencast) {
@@ -132,6 +139,7 @@ if (screencast) {
   animation.height = 1080
   animation.alt = screencast.title
   let selected = video.canPlayType('video/webm; codecs="vp9"') ? "webm" : "mp4"
+  let cancelAnimation: (() => void) | undefined
   const tabs = new Map<string, HTMLButtonElement>()
   function select(format: string) {
     selected = format
@@ -159,10 +167,13 @@ if (screencast) {
       video.replaceChildren()
       video.load()
       if (extension === "webp") {
+        cancelAnimation?.()
         panel.replaceChildren(animation)
         animation.src = `${media}.webp`
-        loading(panel, animation)
+        cancelAnimation = loading(panel, animation)
       } else {
+        cancelAnimation?.()
+        cancelAnimation = undefined
         animation.removeAttribute("src")
         video.src = `${media}.${extension}`
         panel.replaceChildren(video)
@@ -183,7 +194,7 @@ if (screencast) {
   panel.append(video)
   const poster = new Image()
   poster.src = video.poster
-  loading(panel, poster)
+  cancelAnimation = loading(panel, poster)
   const toolbar = document.createElement("div")
   toolbar.className = "screencast-toolbar"
   const introduction = document.createElement("div")

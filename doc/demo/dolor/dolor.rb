@@ -190,7 +190,7 @@ Tempfile.create([".kata-pdf-", ".pdf"], directory) do |temporary|
   HexaPDF::Document.open(path) do |document|
     attachment = document.catalog[:Names][:EmbeddedFiles].each_entry.to_h.fetch("toji.json")[:EF][:F]
     manifest = JSON.parse(attachment.stream)
-    manifest.fetch("groups").sort_by! { %w[Cover Patterns Guides Margins Watermark].index(it.fetch("title")) }
+    manifest.fetch("groups").sort_by! { %w[Cover Patterns Guides Margins Watermark].index(it.fetch("title")) || Float::INFINITY }
     attachment.stream = JSON.generate(manifest)
     document.write(temporary.path, validate: false, update_fields: false)
   end

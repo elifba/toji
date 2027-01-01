@@ -1,0 +1,65 @@
+namespace engine
+
+// Edits preserve execution order, but splitting one shared Form can renumber later calls.
+priv fn rebind(
+    content: x.pdf.Content, binding: BoundRegion, reg: Region, model: Manifest, mut changes: Changes,
+) fails { Error } {
+    let outer = content.marks[binding.outer]
+    let counts: Map<(u64, str), u64> = Map.new()
+    let positions: Vec<u64> = Vec.with_capacity(outer.end_frame - outer.first_frame)
+    for i in outer.first_frame..outer.end_frame {
+        let call = content.frames[i]
+        let key = (call.parent, call.resource.clone())
+        let n = counts.get_cloned(key) ?? 0
+        counts.insert(move key, n + 1)
+        positions.push(n)
+    }
+    let changed = false
+    for i in 0..binding.marks.len() {
+        let steps = region_steps(model, reg, i)
+        let frame = content.marks[binding.marks[i]].frame
+        let depth = 0u64
+        let scan = frame
+        while scan != 0 {
+            if scan < outer.first_frame || scan >= outer.end_frame { fail invalid("Form outside region.") }
+            depth += 1
+            scan = content.frames[scan].parent
+        }
+        if depth != steps.len() { fail invalid("Changed invocation depth.") }
+        scan = frame
+        for j in 0..depth {
+            let step = steps[depth - j - 1]
+            let name = content.frames[scan].resource
+            let n = positions[scan - outer.first_frame]
+            if name != step.name || n != step.occurrence { changed = true }
+            scan = content.frames[scan].parent
+        }
+    }
+    if !changed { return }
+    let list: Vec<ReboundLocator> = Vec.with_capacity(binding.marks.len())
+    for i in 0..binding.marks.len() {
+        let base_idx = region_base(reg, i)
+        let latent = region_latent(model, reg, i)
+        let marker = region_marker(model, reg, i)
+        let frame = content.marks[binding.marks[i]].frame
+        let chain: Vec<u64> = Vec.with_capacity(region_steps(model, reg, i).len())
+        while frame != 0 {
+            chain.push(frame)
+            frame = content.frames[frame].parent
+        }
+        let steps: Vec<(str, u64)> = Vec.with_capacity(chain.len())
+        let entry_cost = 64u64 + marker.len() + model.baseline_ids[base_idx].len()
+        for j in 0..chain.len() {
+            let child = chain[chain.len() - j - 1]
+            let name = content.frames[child].resource
+            entry_cost += 32u64 + name.len()
+            steps.push((name.clone(), positions[child - outer.first_frame]))
+        }
+        let fill = if latent { "latent" } else if model.bases[base_idx].fills { "existing" } else { "none" }
+        entry_cost += fill.len()
+        if entry_cost > changes.bytes_left { fail limit("Updated records exceed 16 MiB.") }
+        changes.bytes_left -= entry_cost
+        list.push(ReboundLocator { steps: move steps, marker: move marker, base_idx, fill: move fill })
+    }
+    changes.records.insert(reg.id.clone(), move list)
+}

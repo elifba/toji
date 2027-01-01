@@ -10,6 +10,7 @@ const exampleCache = `${prefix}examples`
 const examples = new Map(EXAMPLES.map((asset) => [new URL(asset.path, worker.registration.scope).href, asset]))
 const exampleKeys = new Map([...examples].map(([url, asset]) => [url, `${url}?sha256=${asset.sha256}`]))
 const urls = ASSETS.map((asset) => new URL(asset.path, worker.registration.scope).href)
+const urlSet = new Set(urls)
 const entry = new URL("index.html", worker.registration.scope).href
 const entries = [worker.registration.scope, entry]
 
@@ -159,7 +160,7 @@ worker.addEventListener("fetch", (event) => {
     return
   }
   const navigation = event.request.mode === "navigate" && entries.includes(`${url.origin}${url.pathname}`)
-  if (!navigation && !urls.includes(url.href)) return
+  if (!navigation && !urlSet.has(url.href)) return
   event.respondWith(
     (async () => {
       // Cached static bytes already match their build digest, independent of hosting Vary headers.

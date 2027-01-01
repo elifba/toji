@@ -22,7 +22,7 @@ and generated files. Update the owning documents and make sure that relative lin
 
 ## Ownership and files
 
-Follow the [component boundaries](doc/spec.md#ownership). Keep shared CLI file policy in `cli/src/command.*` and real
+Follow the [component boundaries](doc/spec.md#ownership). Keep the Blood CLI and shared file policy in `cli/` and real
 Onyx and Kata integrations in their repositories. The root [Makefile](Makefile) runs the Blood, Node and Minitest
 suites.
 
@@ -30,9 +30,9 @@ Keep project inputs in Git. Keep dependency checkouts in `.local/src/`, builds a
 disposable outputs in `.local/tmp/`, and one-off scripts in `.local/bin/`. Follow
 [tool storage](doc/test.md#tool-storage) for SDKs and caches outside Dropbox.
 
-Builds, tests, and runtime use the versioned [fixtures](web/test/fixtures/README.md). Regenerate demos or capture
-screencasts only on request. Follow the [demo guide](doc/demo/README.md) or [capture guide](doc/help/README.md).
-Published screencasts live in `web/public/help/`.
+Builds, tests, and runtime use the versioned [fixtures](web/demos/README.md). Regenerate demos or capture screencasts
+only on request. Follow the [demo guide](doc/demo/README.md) or [capture guide](doc/help/README.md). Published
+screencasts live in `web/public/help/`.
 
 ## Build and validation
 
@@ -62,6 +62,7 @@ pinned Ruby version, Bundler, OpenSSL development files, `rsvg-convert`, `qpdf` 
 ```sh
 export BUNDLE_PATH="$PWD/.local/var/ruby"
 export BUNDLE_APP_CONFIG="$BUNDLE_PATH"
+export BUNDLE_GEMFILE="$PWD/test/Gemfile"
 bundle install
 make -j4 test-native
 ```
@@ -98,7 +99,7 @@ Physical devices, screen readers, printers, and hosted workflows require their o
 ## Web
 
 Use `svelte-code-writer` and `svelte-core-bestpractices` for Svelte work and `good-css` and `modern-css` for CSS when
-available. Run the Svelte autofixer on affected components. Reuse [styles](web/src/main.css), the
+available. Run the Svelte autofixer on affected components. Reuse [styles](web/src/css/main.css), the
 [logo](web/public/logo.svg), existing controls, and both themes. Keep user PDFs and document-derived values out of the
 offline cache.
 

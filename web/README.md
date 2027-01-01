@@ -25,15 +25,15 @@ layout and interaction requirements.
 
 ## Development
 
-| Entry point                                                       | Responsibility                                        |
-| ----------------------------------------------------------------- | ----------------------------------------------------- |
-| [App.svelte](src/App.svelte)                                      | Input opening, Input choices, and owner coordination. |
-| [Composer.svelte](src/Composer.svelte)                            | Pane views, Output edit interactions, and transfers.  |
-| [model.ts](src/model.ts) and [styles.ts](src/styles.ts)           | Output structure, Plan validation, and style rules.   |
-| [output.svelte.ts](src/output.svelte.ts)                          | Accepted Parts, selection, and inspection.            |
-| [Recipe.svelte](src/Recipe.svelte) and [recipe.ts](src/recipe.ts) | Portable Recipe capture, Input IDs, and JSON export.  |
-| [preview.svelte.ts](src/preview.svelte.ts)                        | Input preview processing, cancellation, and handoff.  |
-| [pdf.ts](src/pdf.ts) and [processor.ts](src/processor.ts)         | PDF.js resources and cancellable processor workers.   |
+| Entry point                                                                     | Responsibility                                        |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| [App.svelte](src/App.svelte)                                                    | Input opening, Input choices, and owner coordination. |
+| [Composer.svelte](src/workspace/Composer.svelte)                                | Pane views, Output edit interactions, and transfers.  |
+| [workspace.ts](src/model/workspace.ts) and [styles.ts](src/model/styles.ts)     | Output structure, Plan validation, and style rules.   |
+| [output.svelte.ts](src/state/output.svelte.ts)                                  | Accepted Parts, selection, and inspection.            |
+| [Recipe.svelte](src/dialogs/Recipe.svelte) and [recipe.ts](src/model/recipe.ts) | Portable Recipe capture, Input IDs, and JSON export.  |
+| [preview.svelte.ts](src/state/preview.svelte.ts)                                | Input preview processing, cancellation, and handoff.  |
+| [pdf.ts](src/runtime/pdf.ts) and [processor.ts](src/runtime/processor.ts)       | PDF.js resources and cancellable processor workers.   |
 
 [Alef UI](https://github.com/elifba/alef/blob/v0.6.0/doc/ui.md) supplies the landing page layout, logo motion, theme
 control and palette. Toji owns the logo artwork, file handling, workspace and offline behavior.
@@ -54,7 +54,7 @@ Before the workspace or feedback browser tests, run `make fixtures-recipe` with 
 This generates the nine shared Recipe cases.
 
 Open the Vite URL and choose or drop PDFs. Add `?demo` to open the examples menu or `?demo=single` to open four sample
-pages with eight Output occurrences. See the [fixture guide](test/fixtures/README.md) for the demo files.
+pages with eight Output occurrences. See the [fixture guide](demos/README.md) for the demo files.
 
 Restart Vite after changing packaged WASM, public files, or demo assets. See [AGENTS.md](../AGENTS.md#web) for web
 checks and preview rules. See the [test guide](../doc/test.md#asset-snapshots) for asset snapshots.

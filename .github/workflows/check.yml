@@ -18,6 +18,7 @@ jobs:
     env:
       BUNDLE_PATH: ${{ github.workspace }}/.local/var/ruby
       BUNDLE_APP_CONFIG: ${{ github.workspace }}/.local/var/ruby
+      BUNDLE_GEMFILE: ${{ github.workspace }}/test/Gemfile
       BUNDLE_FROZEN: "true"
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
       CXX: ccache clang++
@@ -70,7 +71,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .local/var/ruby
-          key: ruby-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'Gemfile.lock') }}
+          key: ruby-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'test/Gemfile.lock') }}
       - name: Install Ruby check dependencies
         if: inputs.preset != 'web'
         run: bundle install
@@ -79,9 +80,9 @@ jobs:
         with:
           path: .local/var/cache/ccache
           key:
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ hashFiles('Makefile', 'VERSION',
-            'cli/src/**', 'lib/src/**', 'lib/engine/**', 'tools/preserve/contents.cpp', '.github/workflows/check.yml')
-            }}
+            ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ hashFiles('Makefile',
+            'cli/svg/entry.cpp', 'lib/native/**', 'lib/svg/**', 'test/preserve/contents.cpp',
+            '.github/workflows/check.yml') }}
           restore-keys: |
             ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-
             ${{ inputs.preset == 'native' && format('ccache-{0}-{1}-web-', runner.os, runner.arch) || '' }}
@@ -101,6 +102,9 @@ jobs:
         with:
           name: wasm
           path: .local/var/package/wasm
+      - name: Check C++ and Blood sources
+        if: inputs.preset == 'native'
+        run: make -j4 format-check lint test-blood
       - name: Check native processor and WASM parity
         if: inputs.preset == 'native'
         env:
@@ -108,9 +112,6 @@ jobs:
         run: |
           make -j4 test-native
           make test-wasm
-      - name: Check C++ and Blood sources
-        if: inputs.preset == 'native'
-        run: make -j4 format-check lint test-blood
       - name: Build and check core CLI without Imprinter
         if: inputs.preset == 'native'
         run: make TOJI_IMPRINTER=OFF -j4 test-native

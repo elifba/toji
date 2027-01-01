@@ -7,9 +7,9 @@ updated: 2026-12-17
 # Toji graphical interface
 
 This document owns visual rules, layout references, focus presentation, motion, and the [UI glossary](#ui-glossary). The
-[workspace contract](web.md) owns behavior and product terminology. [Stylesheets](../../web/src/main.css) and component
-styles own exact CSS values, breakpoints, and animation keyframes. The [test guide](../test.md) owns browser setup,
-native measurement, and retained evidence.
+[workspace contract](web.md) owns behavior and product terminology. [Stylesheets](../../web/src/css/main.css) and
+component styles own exact CSS values, breakpoints, and animation keyframes. The [test guide](../test.md) owns browser
+setup, native measurement, and retained evidence.
 
 ## Contents
 
@@ -967,7 +967,7 @@ list has a bounded height and supports keyboard scrolling.
 
 The [browser suites](../../web/test/) own automated visual and interaction assertions. [AGENTS.md](../../AGENTS.md#web)
 owns execution commands. Layout changes exercise both themes, keyboard focus, normal and 200% text, and widths of 320,
-390, and 768 px. The [feedback tests](../../web/test/feedback.test.js) also cover header layout boundaries, long
+390, and 768 px. The [feedback tests](../../web/test/browser/feedback.test.js) also cover header layout boundaries, long
 filenames, modal cancellation and recovery, and matching desktop landing/workspace edges. Desktop changes exercise
 scroll geometry, mixed page sizes, Pages layouts, and Grid/Page alignment. Relevant cases include empty and selected
 states, long filenames, five-digit page numbers, loading, errors, cancellation, and reduced motion. No layout introduces
@@ -1001,8 +1001,8 @@ pointers. Verify that only matching calibration entries change card geometry. Me
 margins, distributed column gaps, and row gaps against the [card rules](#card-proportions-and-spacing). Keep card
 positions and widths stable across scroll windows and partial final rows. Test documents above 240 pages to verify
 window bounds, keyboard navigation, and the final page. Compare Grid and Page alignment. The
-[Grid tests](../../web/test/grid.test.js) own scroll geometry; the [Page tests](../../web/test/geometry.test.js) own
-fitted images.
+[Grid tests](../../web/test/browser/grid.test.js) own scroll geometry; the
+[Page tests](../../web/test/browser/geometry.test.js) own fitted images.
 
 Page zoom items share one centerline, with less than 1 CSS px of vertical deviation. Control targets stay inside their
 heading and do not overlap. Card headers and footers each occupy one row, including the counter. Check these rules at
@@ -1430,19 +1430,19 @@ than interchangeable visual effects.
 
 #### Project documents and components
 
-| Reference                                                                                                                                                                       | Responsibility                                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [workspace contract](web.md) and [glossary](web.md#glossary)                                                                                                                    | Workspace behavior and product terminology.                                          |
-| [Design rules](#tokens-and-assets)                                                                                                                                              | Visual rules and layout references.                                                  |
-| [App](../../web/src/App.svelte), [Landing](../../web/src/Landing.svelte), and [Theme](../../web/src/Theme.svelte)                                                               | Application shell, pane header controls, landing page, and theme control.            |
-| [Composer](../../web/src/Composer.svelte)                                                                                                                                       | Shared workspace frame, pane switching, and page edits across panes.                 |
-| [InputPane](../../web/src/InputPane.svelte) and [OutputPane](../../web/src/OutputPane.svelte)                                                                                   | Pane views, navigation, and page controls.                                           |
-| [Selection](../../web/src/Selection.svelte), [Origin](../../web/src/Origin.svelte), and [Repetition](../../web/src/Repetition.svelte)                                           | Shared selection bars, page details, and repetition.                                 |
-| [Grid](../../web/src/Grid.svelte), [Page](../../web/src/Page.svelte), [Jump](../../web/src/Jump.svelte), [Pdf](../../web/src/Pdf.svelte), and [Lens](../../web/src/Lens.svelte) | Scrollable thumbnails, page viewer, page entry, page images, and magnifier.          |
-| [Style](../../web/src/Style.svelte), [Quartet](../../web/src/Quartet.svelte), [Control](../../web/src/Control.svelte), and [Guidance](../../web/src/Guidance.svelte)            | Profiles, groups, Style objects, property summaries, editors, and authored guidance. |
-| [Help](../../web/src/Help.svelte), [Tour](../../web/src/Tour.svelte), [Settings](../../web/src/Settings.svelte), and [Examples](../../web/src/Examples.svelte)                  | Help, welcome, Product tour, Settings, and examples.                                 |
-| [Export](../../web/src/Export.svelte), [Print](../../web/src/Print.svelte), and [Filename](../../web/src/Filename.svelte)                                                       | Shared Output preparation, download, native PDF printing, and filename editing.      |
-| [Offline](../../web/src/Offline.svelte) and [drag](../../web/src/drag.ts)                                                                                                       | Offline/update status and drag images.                                               |
+| Reference                                                                                                                                                                                                                         | Responsibility                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [workspace contract](web.md) and [glossary](web.md#glossary)                                                                                                                                                                      | Workspace behavior and product terminology.                                          |
+| [Design rules](#tokens-and-assets)                                                                                                                                                                                                | Visual rules and layout references.                                                  |
+| [App](../../web/src/App.svelte) and [Landing](../../web/src/shell/Landing.svelte)                                                                                                                                                 | Application shell, pane header controls, and landing page.                           |
+| [Composer](../../web/src/workspace/Composer.svelte)                                                                                                                                                                               | Shared workspace frame, pane switching, and page edits across panes.                 |
+| [InputPane](../../web/src/workspace/InputPane.svelte) and [OutputPane](../../web/src/workspace/OutputPane.svelte)                                                                                                                 | Pane views, navigation, and page controls.                                           |
+| [Selection](../../web/src/workspace/Selection.svelte), [Origin](../../web/src/workspace/Origin.svelte), and [Repetition](../../web/src/workspace/Repetition.svelte)                                                               | Shared selection bars, page details, and repetition.                                 |
+| [Grid](../../web/src/workspace/Grid.svelte), [Page](../../web/src/workspace/Page.svelte), [Jump](../../web/src/workspace/Jump.svelte), [Pdf](../../web/src/workspace/Pdf.svelte), and [Lens](../../web/src/workspace/Lens.svelte) | Scrollable thumbnails, page viewer, page entry, page images, and magnifier.          |
+| [Editor](../../web/src/style/Editor.svelte), [Quartet](../../web/src/style/Quartet.svelte), [Control](../../web/src/style/Control.svelte), and [Guidance](../../web/src/ui/Guidance.svelte)                                       | Profiles, groups, Style objects, property summaries, editors, and authored guidance. |
+| [Help](../../web/src/help/Help.svelte), [Tour](../../web/src/help/Tour.svelte), [Settings](../../web/src/shell/Settings.svelte), and [Examples](../../web/src/dialogs/Examples.svelte)                                            | Help, welcome, Product tour, Settings, and examples.                                 |
+| [Export](../../web/src/dialogs/Export.svelte), [Print](../../web/src/dialogs/Print.svelte), and [Filename](../../web/src/dialogs/Filename.svelte)                                                                                 | Shared Output preparation, download, native PDF printing, and filename editing.      |
+| [Offline](../../web/src/shell/Offline.svelte) and [drag](../../web/src/dom/drag.ts)                                                                                                                                               | Offline/update status and drag images.                                               |
 
 #### Standard terminology
 

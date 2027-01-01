@@ -1,0 +1,57 @@
+namespace cli
+
+pub struct SvgArtwork {
+    pub pdf: std.bytes.Bytes,
+    pub layout: std.bytes.Bytes,
+}
+
+pub service Renderer default DisabledRenderer {
+    fn enabled() -> bool;
+    fn versions() -> Option<str>;
+    fn render(
+        svg: [u8], targets: [u8], width: Option<f64>, height: Option<f64>, dpi: f64,
+    ) -> SvgArtwork fails { engine.Error, HostError };
+    fn cleanup();
+}
+
+pub layer DisabledRenderer: Renderer {
+    fn enabled() -> bool { false }
+    fn versions() -> Option<str> { .None }
+    fn render(
+        _svg: [u8], _targets: [u8], _width: Option<f64>, _height: Option<f64>, _dpi: f64,
+    ) -> SvgArtwork fails { engine.Error, HostError } {
+        fail HostError { message: "SVG production is disabled in this build." }
+    }
+    fn cleanup() {}
+}
+
+pub fn run_imprint(
+    args: Args, mut cancel: Cancel,
+) needs { Renderer, std.os.Libc, std.sys.Signals, std.sys.Random } fails { CancelError, HostError, StdoutError, engine.Error } {
+    validate_args(args, ["--declaration", "--output"], ["--width", "--height", "--dpi", "--preview"])?
+    let width: Option<f64> = if args.options.contains("--width") {
+        .Some(parse_dimension("--width", option_bytes(args, "--width")?)?)
+    } else { .None }
+    let height: Option<f64> = if args.options.contains("--height") {
+        .Some(parse_dimension("--height", option_bytes(args, "--height")?)?)
+    } else { .None }
+    let dpi = if args.options.contains("--dpi") {
+        parse_dimension("--dpi", option_bytes(args, "--dpi")?)?
+    } else { 96.0 }
+    let declaration = read_input(option_bytes(args, "--declaration")?, engine.REQUEST_LIMIT, mut cancel)?
+    let preview: Option<std.bytes.Bytes> = if args.options.contains("--preview") {
+        .Some(read_input(option_bytes(args, "--preview")?, engine.PDF_LIMIT, mut cancel)?)
+    } else { .None }
+    let svg = read_input(args.input.view_of(), engine.PDF_LIMIT, mut cancel)?
+    check_cancel(mut cancel)?
+    let (source, targets) = if preview is .Some(p) {
+        imprint.read_declaration(declaration.view_of(), .Some(p.view_of()))?
+    } else {
+        imprint.read_declaration(declaration.view_of(), .None)?
+    }
+    defer Renderer.cleanup()
+    let artwork = Renderer.render(svg.view_of(), targets.view_of(), width, height, dpi)?
+    let pdf = imprint.produce(move source, artwork.pdf.view_of(), artwork.layout.view_of())?
+    install_output(option_bytes(args, "--output")?, pdf.view_of(), [], mut cancel)?
+    write_stdout("{\"ok\":true}\n")?
+}

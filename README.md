@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Demo files
 
-The [demo catalog](web/test/fixtures/README.md) lists the PDFs and Recipes that ship with the web app. The optional
+The [demo catalog](web/demos/README.md) lists the PDFs and Recipes that ship with the web app. The optional
 [demo sources](doc/demo/README.md) can regenerate them.
 
 ## Build and checks

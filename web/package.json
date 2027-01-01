@@ -3,15 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "measure": "node test/viewport.js",
-    "measure:simulator": "node test/simulator.js",
+    "measure": "node test/measure/viewport.js",
+    "measure:simulator": "node test/measure/simulator.js",
     "test:viewport": "node test/run.ts full viewport",
     "dev": "vite --host 127.0.0.1",
     "format": "npm --prefix .. run format --",
     "format:check": "npm --prefix .. run format:check --",
     "lint": "npm --prefix .. run lint --",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && node_modules/@typescript/native/bin/tsc --project tsconfig.worker.json && node_modules/@typescript/native/bin/tsc --project tsconfig.node.json",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test test/unit/*.test.ts",
     "test:browser": "node test/run.ts",
     "build": "npm run check && vite build",
     "preview": "vite preview --host 127.0.0.1"
