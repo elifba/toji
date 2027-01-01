@@ -19,7 +19,7 @@
   "dependencies": {
     "@elifba/alef": "https://github.com/elifba/alef/releases/download/v0.6.0/elifba-alef-0.6.0.tgz",
     "pdfjs-dist": "6.5.438",
-    "svelte": "5.60.2"
+    "svelte": "5.63.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
