@@ -682,8 +682,8 @@ test(
                     bubbles: true,
                     cancelable: true,
                     detail: 1,
-                    clientX: x + dx,
-                    clientY: y + dy,
+                    clientX: x + offsetX,
+                    clientY: y + offsetY,
                   }),
                 )
             },

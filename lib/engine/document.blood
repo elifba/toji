@@ -30,6 +30,8 @@ priv const COVER_PIXELS_LIMIT: u32 = 512
 priv const XMP_LIMIT: u64 = 32
 priv const XMP_KEY_LIMIT: u64 = 128
 priv const MM_PER_PT: f64 = 25.4 / 72.0
+priv const MM_PER_INCH: f64 = 25.4
+priv const PT_PER_INCH: f64 = 72.0
 
 @derive(Copy)
 pub struct Budget {

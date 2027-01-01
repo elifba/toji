@@ -168,15 +168,11 @@ pub fn run_recipe(
         if result_bytes.len() > PIPELINE_LIMIT - prefix.len() - 1 {
             fail engine.limit("Serialized JSON exceeds the trusted byte limit.")
         }
-        let line = std.bytes.Bytes.with_capacity(prefix.len() + result_bytes.len() + 2)
+        let line = std.bytes.Bytes.with_capacity(prefix.len() + result_bytes.len() + 1)
         line.push_str(prefix)
         line.push_bytes(result_bytes.view_of())
-        line.push_str("}\n")
-        if !has_json_controls(line.view_of()) {
-            write_stdout(line.view_of())?
-        } else {
-            write_stdout(escape_json_controls(line.view_of()).view_of())?
-        }
+        line.push_byte('}')
+        write_json_line(line.view_of())?
     } else {
         write_json_line(result_bytes.view_of())?
     }

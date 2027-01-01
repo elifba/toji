@@ -103,8 +103,8 @@ priv fn occurrences(
             size_cache[index] = .Some(computed)
             computed
         }
-        pages[pos].width = size.width * MM_PER_PT
-        pages[pos].height = size.height * MM_PER_PT
+        pages[pos].width = size.width * MM_PER_INCH / PT_PER_INCH
+        pages[pos].height = size.height * MM_PER_INCH / PT_PER_INCH
         if result.indices.len() != index { result.selected.identity = false }
         result.indices.push(index.to_i64())
         if result.selected.index[index] is .Some(id) {
@@ -139,7 +139,7 @@ priv fn add_blanks(mut output: x.pdf.Draft, mut order: Vec<i64>, mut pages: Vec<
             pages[i].width = pages[i - 1].width
             pages[i].height = pages[i - 1].height
         }
-        let size = x.pdf.Size { width: pages[i].width * PT_PER_MM, height: pages[i].height * PT_PER_MM }
+        let size = x.pdf.Size { width: pages[i].width * PT_PER_INCH / MM_PER_INCH, height: pages[i].height * PT_PER_INCH / MM_PER_INCH }
         order[i] = tree.len().to_i64()
         let _ = tree.add_blank(size) catch { e => fail pdf_error(e) }
     }

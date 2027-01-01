@@ -676,7 +676,7 @@ test(
             caption = getComputedStyle(panel.querySelector("small"))
           return {
             headings: [physicalStyle.fontSize, logicalStyle.fontSize],
-            divider: logical.borderBlockStartWidth,
+            divider: logicalStyle.borderBlockStartWidth,
             colors: [number.color, caption.color],
             ink: getComputedStyle(panel).color,
           }

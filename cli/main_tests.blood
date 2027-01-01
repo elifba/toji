@@ -72,8 +72,11 @@ test "quoting and control escaping handle non-UTF-8 and DEL/C1" {
     assert(q == "\"çizim-\u{fffd}.json\"")
 
     let with_ctrl = std.bytes.Bytes.from_vec([0x22u8, 'a', 0x7f, 0xc2, 0x9b, 0x22])
-    let escaped = escape_json_controls(with_ctrl.view_of())
+    let escaped = compact_json(with_ctrl.view_of())
     assert(std.bytes.eq(escaped.view_of(), "\"a\\u007f\\u009b\""))
+
+    let pretty = "{\"a\": \"hi \\\"there\\\"\",\n  \"b\": {\n    \"id\": \"x\"\n  }\n}"
+    assert(std.bytes.eq(compact_json(pretty).view_of(), "{\"a\":\"hi \\\"there\\\"\",\"b\":{\"id\":\"x\"}}"))
 
     let human = sanitize_controls("bad\x7f\u{009b}ok")
     assert(human == "bad\\u007f\\u009bok")
@@ -105,6 +108,7 @@ test "read_at enforces relative regular-file lookup and symlink rejection" {
         }
         let root = dir.path()
         std.sys.Fs.write("$root/book.pdf", [1u8, 2, 3])?
+        std.sys.Fs.write("$root/upper.PDF", [8u8, 9])?
         std.sys.Fs.write("$root/..pdf", [4u8, 5])?
         std.sys.Fs.make_dir_all("$root/folder")?
         std.sys.Fs.make_dir_all("$root/dir.pdf")?
@@ -114,7 +118,7 @@ test "read_at enforces relative regular-file lookup and symlink rejection" {
         defer close_cancel(move cancel)
 
         assert(std.bytes.eq(read_at(root, "book", 64, mut cancel)?.view_of(), [1u8, 2, 3]))
-        assert(std.bytes.eq(read_at(root, "book.PDF", 64, mut cancel)?.view_of(), [1u8, 2, 3]))
+        assert(std.bytes.eq(read_at(root, "upper.PDF", 64, mut cancel)?.view_of(), [8u8, 9]))
         assert(std.bytes.eq(read_at(root, "..pdf", 64, mut cancel)?.view_of(), [4u8, 5]))
         assert(std.bytes.eq(read_at(root, "folder/.pdf", 64, mut cancel)?.view_of(), [6u8, 7]))
         let r1: Option<std.bytes.Bytes> = try read_at(root, "../book", 64, mut cancel)

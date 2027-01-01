@@ -162,16 +162,8 @@
       selected = new Map(selected).set(id, { id, input, opening: job, check, accepted: false })
     } catch (reason) {
       job.dispose()
-      if (generation === revision) {
-        const previous = selected.get(id)
-        if (previous) {
-          previous.opening.dispose()
-          const next = new Map(selected)
-          next.delete(id)
-          selected = next
-        }
+      if (generation === revision)
         failures = new Map(failures).set(id, { name: file.name, message: diagnostic(reason) })
-      }
     } finally {
       if (generation === revision) {
         if (manageBusy) busy = false

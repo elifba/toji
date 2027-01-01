@@ -36,12 +36,12 @@ pub fn parse_bindings(
 }
 
 priv fn write_json_line(data: [u8]) needs { std.os.Libc } fails { StdoutError } {
-    if !has_json_controls(data) {
+    if !needs_json_compact(data) {
         write_stdout(data)?
         write_stdout("\n")?
         return
     }
-    let out = escape_json_controls(data)
+    let out = compact_json(data)
     out.push_byte('\n')
     write_stdout(out.view_of())?
 }
@@ -118,7 +118,7 @@ pub fn run_style(
         let overrides = read_input(option_bytes(args, "--overrides")?, engine.REQUEST_LIMIT, mut cancel)?
         let active = open_validated(args.input.view_of(), mut cancel)?
         defer engine.Validated.release(.Some(move active))
-        let (pdf, next) = active.style(overrides.view_of(), .None, false)?
+        let (pdf, next) = active.style(overrides.view_of(), .Some("[]"), false)?
         engine.Validated.release(move next)
         finish_changed(args, pdf.view_of(), mut cancel)?
         return
