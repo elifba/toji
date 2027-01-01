@@ -411,8 +411,9 @@ export function thumbnail(pdf: PDFDocument, page: number): Promise<HTMLCanvasEle
 const rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 function xmpFields(packet: string) {
   const fields = new Map<string, string>()
-  if (!packet || packet.includes("<!DOCTYPE")) return fields
-  const xml = new DOMParser().parseFromString(packet, "application/xml")
+  const source = packet.replace(/^\uFEFF/, "")
+  if (!source || source.includes("<!DOCTYPE")) return fields
+  const xml = new DOMParser().parseFromString(source, "application/xml")
   if (xml.querySelector("parsererror")) return fields
   const encoder = new TextEncoder()
   function add(property: Attr | Element, raw: string) {
@@ -438,7 +439,14 @@ function xmpFields(packet: string) {
           const usable = items.filter((item) => !titleError(item.textContent.trim()))
           const preferred = usable.find((item) => item.getAttribute("xml:lang") === "x-default")
           add(property, (preferred ?? usable[0])?.textContent ?? "")
-        } else add(property, items.map((item) => item.textContent.trim()).join(", "))
+        } else
+          add(
+            property,
+            items
+              .map((item) => item.textContent.trim())
+              .filter(Boolean)
+              .join(", "),
+          )
       }
     }
   }

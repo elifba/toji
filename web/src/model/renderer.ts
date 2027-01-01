@@ -1,6 +1,4 @@
-// Describes the live PDF handles retained by the workspace without importing the browser renderer.
+// Describes the live PDF handles retained by the workspace without importing a browser renderer.
 
-import type { PDFPageProxy } from "pdfjs-dist"
-
-export type PDFPage = Pick<PDFPageProxy, "getViewport" | "render" | "cleanup">
+export type PDFPage = { cleanup(): void }
 export type PDFDocument = { readonly numPages: number; getPage(number: number): Promise<PDFPage> }

@@ -131,8 +131,8 @@ pub fn inspection(doc: x.pdf.Document) -> std.bytes.Bytes fails { Error } {
         let page = pages.get(i.to_i64()) catch { e => fail pdf_error(e) }
         let size = page.visible_size()
         out.begin_object()
-        out.field_f64("width", size.width * MM_PER_PT)
-        out.field_f64("height", size.height * MM_PER_PT)
+        out.field_f64("width", size.width * MM_PER_INCH / PT_PER_INCH)
+        out.field_f64("height", size.height * MM_PER_INCH / PT_PER_INCH)
         out.end_object()
     }
     out.end_array()

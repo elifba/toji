@@ -56,12 +56,12 @@ test("Input metadata keeps bounded fields and uses valid title fallbacks", async
         <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:t="https://github.com/roktas/toji/ns/1.0/"
           xmlns:x="adobe:ns:meta/" dc:description="Practice pages">
           <dc:title><rdf:Alt><rdf:li xml:lang="fr">Titre</rdf:li><rdf:li xml:lang="x-default">XMP title</rdf:li></rdf:Alt></dc:title>
-          <dc:creator><rdf:Seq><rdf:li>One</rdf:li><rdf:li>Two</rdf:li></rdf:Seq></dc:creator>
+          <dc:creator><rdf:Seq><rdf:li>One</rdf:li><rdf:li>   </rdf:li><rdf:li>Two</rdf:li></rdf:Seq></dc:creator>
           <dc:rights>© Example</dc:rights><t:coverPage>3</t:coverPage>
           <x:${"界".repeat(43)}>Oversized key</x:${"界".repeat(43)}>
           <x:long>${"界".repeat(1366)}</x:long>
         </rdf:Description></rdf:RDF>`
-      const first = metadata({ packet, title: "Info title" }, "file.pdf", 4)
+      const first = metadata({ packet: `\uFEFF${packet}`, title: "Info title" }, "file.pdf", 4)
       const fallback = metadata({ packet: "<broken", title: "Info title" }, "file.pdf", 4)
       const localized = metadata({ packet: packet.replace("XMP title", " ") }, "file.pdf", 4)
       const filename = metadata(

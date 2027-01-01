@@ -1,7 +1,11 @@
 // Loads PDF.js on demand and translates page, cover, inspection, and lens requests into cancellable draws.
 
+import type { PDFPageProxy } from "pdfjs-dist"
 import type { PDFDocument, PDFPage } from "./model/renderer.ts"
 import type { Size } from "./model/types.ts"
+
+type RawPage = Pick<PDFPageProxy, "getViewport" | "render" | "cleanup">
+const raw = (page: PDFPage) => page as RawPage
 
 export type { PDFDocument, PDFPage }
 export type PDFLoading = { readonly promise: Promise<PDFDocument>; destroy(): Promise<void> }
@@ -46,10 +50,11 @@ function configure({ GlobalWorkerOptions, AnnotationMode, getDocument }: typeof 
       })
     },
     draw(page, canvas, scale, mode) {
-      const viewport = page.getViewport({ scale })
+      const target = raw(page)
+      const viewport = target.getViewport({ scale })
       canvas.width = Math.ceil(viewport.width)
       canvas.height = Math.ceil(viewport.height)
-      return page.render({
+      return target.render({
         canvas,
         viewport,
         annotationMode,
@@ -59,9 +64,10 @@ function configure({ GlobalWorkerOptions, AnnotationMode, getDocument }: typeof 
       })
     },
     crop(page, canvas, scale, center) {
-      const viewport = page.getViewport({ scale })
+      const target = raw(page)
+      const viewport = target.getViewport({ scale })
       const { width, height } = viewport
-      const task = page.render({
+      const task = target.render({
         canvas,
         viewport,
         annotationMode,
@@ -90,7 +96,7 @@ export async function openPDF(bytes: Uint8Array): Promise<PDFLoading> {
 }
 
 export function pageSize(page: PDFPage): Size {
-  const { width, height } = page.getViewport({ scale: 1 })
+  const { width, height } = raw(page).getViewport({ scale: 1 })
   return { width, height }
 }
 

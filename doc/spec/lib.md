@@ -385,8 +385,8 @@ accept local page indexes as well as page references. For display, the processor
 up to 64 levels within a 16 MiB response. Invalid titles and targets can still have usable children. A failed outline
 read returns an empty list.
 
-Optional `title` and `author` come from PDF Info. Optional `packet` contains the UTF-8 catalog XMP packet, limited to 1
-MiB after decoding. The processor omits unreadable or oversized metadata. The host reads printed labels from the
+Optional `title` and `author` come from PDF Info. Optional `packet` contains the catalog XMP packet decoded to UTF-8,
+limited to 1 MiB. The processor omits unreadable or oversized metadata. The host reads printed labels from the
 [Description](#description-record). Inspection leaves the active document and its Description unchanged.
 
 `toji_fingerprint(session, handle)` returns the active document's SHA-256 as 64 lowercase ASCII hexadecimal bytes
